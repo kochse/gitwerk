@@ -11,6 +11,38 @@
   }
   let { branch, stagedCount, busy, getLastMessage, onCommit, onGenerate, onAiKey }: Props = $props()
 
+  // Height of the box, changed by dragging the grip at its top edge (null = default)
+  const HEIGHT_KEY = 'gitwerk.commitBoxHeight'
+  const MIN_HEIGHT = 150
+  const stored = Number(localStorage.getItem(HEIGHT_KEY))
+  let height = $state<number | null>(stored >= MIN_HEIGHT ? stored : null)
+  let box: HTMLDivElement
+
+  function startResize(e: MouseEvent) {
+    e.preventDefault()
+    const startY = e.clientY
+    const startH = box.getBoundingClientRect().height
+    // leave room for the file list above
+    const max = Math.max(MIN_HEIGHT, (box.parentElement?.getBoundingClientRect().height ?? 600) - 140)
+    const move = (ev: MouseEvent) => {
+      height = Math.round(Math.min(max, Math.max(MIN_HEIGHT, startH + startY - ev.clientY)))
+    }
+    const up = () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      document.body.classList.remove('resizing-row')
+      if (height) localStorage.setItem(HEIGHT_KEY, String(height))
+    }
+    document.body.classList.add('resizing-row')
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }
+
+  function resetHeight() {
+    height = null
+    localStorage.removeItem(HEIGHT_KEY)
+  }
+
   let generating = $state(false)
   async function generate() {
     generating = true
@@ -55,7 +87,9 @@
   }
 </script>
 
-<div class="commitbox">
+<div class="commitbox" class:sized={height !== null} style:height={height ? `${height}px` : undefined} bind:this={box}>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="cb-grip" title="Ziehen, um die Commit-Box zu vergrößern – Doppelklick setzt zurück" onmousedown={startResize} ondblclick={resetHeight}></div>
   <input class="input" placeholder="Zusammenfassung (erforderlich)" bind:value={summary} onkeydown={onKey} />
   <textarea class="input" placeholder="Beschreibung (optional)…" bind:value={body} onkeydown={onKey}></textarea>
   <div class="row">

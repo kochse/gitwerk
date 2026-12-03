@@ -135,7 +135,13 @@ select.btn { appearance: none; padding-right: 22px; background-image: linear-gra
 .dl.add { background: #13261d; color: #a6e3bf }
 .dl.del { background: #2b1619; color: #f3a9ae }
 .dl.meta { color: var(--dim); font-style: italic }
-.commitbox { border-top: 1px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 8px; flex: none }
+.commitbox { position: relative; border-top: 1px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 8px; flex: none }
+.commitbox.sized textarea.input { flex: 1; height: auto; min-height: 40px }
+.cb-grip { position: absolute; left: 0; right: 0; top: -4px; height: 8px; cursor: row-resize; z-index: 1 }
+.cb-grip::after { content: ''; position: absolute; left: 50%; top: 2px; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: #2f3644; opacity: 0; transition: opacity .15s }
+.commitbox:hover .cb-grip::after, .cb-grip:hover::after, body.resizing-row .cb-grip::after { opacity: 1 }
+.cb-grip:hover::after, body.resizing-row .cb-grip::after { background: var(--acc) }
+body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-select: none !important }
 .input { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; outline: none; width: 100%; user-select: text }
 textarea.input { height: 58px; resize: none }
 .row { display: flex; gap: 8px; align-items: center }
