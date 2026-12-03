@@ -1,4 +1,4 @@
-import type { Result } from '@shared/types'
+import type { Result } from '../../shared/types'
 
 export async function unwrap<T>(p: Promise<Result<T>>): Promise<T> {
   const r = await p

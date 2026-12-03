@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
-import type { CommitDetails, FileChange, StatusInfo } from '@shared/types'
+import type { CommitDetails, FileChange, StatusInfo } from '../../../shared/types'
 import { splitPath } from '../util'
 
 function FileRow({ f, on, onClick, children }: { f: FileChange; on: boolean; onClick: () => void; children?: ReactNode }) {

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { BranchInfo, RefsInfo } from '@shared/types'
+import type { BranchInfo, RefsInfo } from '../../../shared/types'
 
 interface Props {
   refs: RefsInfo

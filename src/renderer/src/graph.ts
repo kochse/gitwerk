@@ -1,4 +1,4 @@
-import type { Commit } from '@shared/types'
+import type { Commit } from '../../shared/types'
 
 export const LANE_COLORS = ['#6ea8fe', '#4fc28b', '#b48cf2', '#e6b450', '#ef6b73', '#56c7d8', '#f29b6c', '#a3d36a']
 

@@ -1,23 +1,35 @@
 # Gitwerk
 
-Ein Git-Client als Electron-App (electron-vite, React, TypeScript, simple-git).
+Ein Git-Client als [Electrobun](https://electrobun.dev)-App: Bun im Hauptprozess, React + Vite in der
+Oberfläche, Git über simple-git.
+
+## Voraussetzungen
+
+Electrobun 2 bringt seine Werkzeuge über **Hutch** mit. Beim ersten Aufruf lädt `npx electrobun` Hutch,
+die passende Bun-Version und das Electrobun-SDK herunter (nach `~/.hutch`).
+
+```bash
+npx electrobun@2.0.8 prepare   # einmalig: installiert Hutch und richtet .hutch/devkit ein
+```
+
+Danach steht der Befehl `hutch` zur Verfügung (ggf. neues Terminal öffnen).
 
 ## Starten
 
 ```bash
-npm install
-node node_modules/electron/install.js   # lädt das Electron-Binary, falls npm das Install-Script blockiert hat
-npm run dev                              # Entwicklung mit Hot Reload
-npm run build && npm start               # Produktions-Build lokal starten
-npm run dist                             # Installer (.dmg / .exe / AppImage) bauen
+hutch install        # Abhängigkeiten installieren
+hutch run dev        # bauen und starten, baut bei Änderungen neu
+hutch run typecheck  # TypeScript prüfen
+hutch run build      # fertige App für die Verteilung bauen
 ```
 
-Ein Repository kann direkt beim Start übergeben werden: `npm start -- /pfad/zum/repo`.
+Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo hutch run dev`.
 
 ## Funktionen
 
 - Verlauf aller Branches mit Commit-Graph (virtualisiert, bis 5000 Commits), Suche nach Nachricht, Autor, Ref oder SHA
-- Änderungen: Stage / Unstage einzeln oder alle, Änderungen verwerfen, Diff-Ansicht
+- Änderungen: Stage / Unstage einzeln oder alle, Änderungen verwerfen
+- Diff groß in der Mitte, Schriftgröße per A−/A+ einstellbar
 - Commit mit Beschreibung, Amend, ⌘/Strg + Enter
 - Commit-Details mit Dateiliste und Diff je Datei
 - Branches: erstellen, auschecken (auch Remote-Branches), mergen, löschen
@@ -25,10 +37,13 @@ Ein Repository kann direkt beim Start übergeben werden: `npm start -- /pfad/zum
 - Stashes: anlegen, anwenden, pop, verwerfen
 - Repository öffnen, klonen, zuletzt geöffnete Repositories
 - Automatische Aktualisierung bei Dateiänderungen (chokidar)
+- Menü Darstellung: Text größer / kleiner / Originalgröße (⌘+ / ⌘− / ⌘0)
 
 ## Aufbau
 
-- `src/main/git.ts` – alle Git-Befehle über simple-git (nur im Main-Prozess)
-- `src/main/index.ts` – Fenster, IPC-Handler, Dateiüberwachung
-- `src/preload/index.ts` – schmale API `window.git` über `contextBridge`
+- `src/bun/git.ts` – alle Git-Befehle über simple-git (nur im Bun-Prozess)
+- `src/bun/index.ts` – Fenster, Menü, RPC-Handler, Dateiüberwachung
+- `src/shared/rpc.ts` – RPC-Vertrag zwischen Bun und Oberfläche
+- `src/renderer/src/api.ts` – RPC-Client in der Oberfläche (`Electroview`)
 - `src/renderer/` – React-Oberfläche (Graph-Layout in `graph.ts`)
+- `electrobun.config.ts`, `hutch.config.ts` – App- und Build-Konfiguration

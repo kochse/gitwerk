@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { BranchInfo, Commit, CommitDetails, DiffSource, FileChange, RefsInfo, RepoInfo, StatusInfo } from '@shared/types'
+import type { BranchInfo, Commit, CommitDetails, DiffSource, FileChange, RefsInfo, RepoInfo, StatusInfo } from '../../shared/types'
 import { History } from './components/History'
 import { Sidebar } from './components/Sidebar'
 import { DiffView } from './components/DiffView'
 import { ChangesList, CommitBox, CommitMeta, type FileKey } from './components/Panels'
 import { PromptModal, type PromptSpec } from './components/Modal'
 import { unwrap } from './util'
+import { api as gitApi } from './api'
 
-const api = window.git
+const api = gitApi
 const LOG_LIMIT = 5000
 const EMPTY_REFS: RefsInfo = { branches: [], tags: [], remotes: [], stashes: [] }
 
@@ -223,7 +224,7 @@ export default function App() {
   if (!repo) {
     return (
       <div className="app">
-        <div className={`titlebar ${isMac ? 'mac' : ''}`}><div className="spacer" /></div>
+        <div className={`titlebar electrobun-webkit-app-region-drag ${isMac ? 'mac' : ''}`}><div className="spacer" /></div>
         <div className="welcome">
           <div className="card">
             <h1>Git<span>werk</span></h1>
@@ -267,7 +268,7 @@ export default function App() {
   const hasRemote = refs.remotes.length > 0
   return (
     <div className="app">
-      <div className={`titlebar ${isMac ? 'mac' : ''}`}>
+      <div className={`titlebar electrobun-webkit-app-region-drag ${isMac ? 'mac' : ''}`}>
         <button className="repo-name" title="Anderes Repository öffnen" onClick={async () => { await api.close(); setRepo(null); setStatus(null); setCommits([]); setRefs(EMPTY_REFS) }}>
           📁 {repo.name} <span className="dim">▾</span>
         </button>

@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import type { Commit } from '@shared/types'
+import type { Commit } from '../../../shared/types'
 import { layoutGraph, LANE_COLORS, type GraphRow } from '../graph'
 import { relTime } from '../util'
 
