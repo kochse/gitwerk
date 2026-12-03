@@ -1,29 +1,23 @@
 # Gitwerk
 
-Ein Git-Client als [Electrobun](https://electrobun.dev)-App: Bun im Hauptprozess, Svelte 5 + Vite in der
-Oberfläche, Git über simple-git.
+Ein Git-Client als [Electron](https://www.electronjs.org)-App: Node im Hauptprozess, Svelte 5 + Vite in der
+Oberfläche (gebaut mit electron-vite), Git über simple-git.
 
 ## Voraussetzungen
 
-Electrobun 2 bringt seine Werkzeuge über **Hutch** mit. Beim ersten Aufruf lädt `npx electrobun` Hutch,
-die passende Bun-Version und das Electrobun-SDK herunter (nach `~/.hutch`).
-
-```bash
-npx electrobun@2.0.8 prepare   # einmalig: installiert Hutch und richtet .hutch/devkit ein
-```
-
-Danach steht der Befehl `hutch` zur Verfügung (ggf. neues Terminal öffnen).
+Node.js 22 oder neuer und Git.
 
 ## Starten
 
 ```bash
-hutch install        # Abhängigkeiten installieren
-hutch run dev        # bauen und starten, baut bei Änderungen neu
-hutch run typecheck  # TypeScript und Svelte prüfen (svelte-check)
-hutch run build      # fertige App für die Verteilung bauen
+npm install          # Abhängigkeiten installieren (Electron lädt sein Binary beim ersten Start)
+npm run dev          # starten, lädt Änderungen an der Oberfläche sofort neu
+npm run typecheck    # TypeScript und Svelte prüfen (svelte-check)
+npm run build        # Haupt-, Preload- und Oberflächen-Code nach out/ bauen
+npm run dist         # fertige App für die Verteilung bauen (electron-builder)
 ```
 
-Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo hutch run dev`.
+Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo npm run dev`.
 
 ## Funktionen
 
@@ -63,16 +57,17 @@ und Stil richten sich nach den letzten Commits des Repositorys. Dafür werden de
 Dateiübersicht, der Branch-Name und die letzten Commit-Betreffs an die Anthropic API gesendet; sehr große
 Diffs werden gekürzt (Hinweis in der App).
 
-Den API-Schlüssel legt man über ⚙ neben dem Button fest; er wird im macOS-Schlüsselbund gespeichert
-(`Bun.secrets`). Ohne gespeicherten Schlüssel wird `ANTHROPIC_API_KEY` bzw. ein `ant auth login`-Profil verwendet.
+Den API-Schlüssel legt man über ⚙ neben dem Button fest; er wird mit Electrons `safeStorage`
+verschlüsselt gespeichert (macOS: Schlüssel im Schlüsselbund). Ohne gespeicherten Schlüssel wird `ANTHROPIC_API_KEY` bzw. ein `ant auth login`-Profil verwendet.
 
 ## Aufbau
 
-- `src/bun/git.ts` – alle Git-Befehle über simple-git (nur im Bun-Prozess)
-- `src/bun/index.ts` – Fenster, Menü, RPC-Handler, Undo, Dateiüberwachung
-- `src/bun/ai.ts` – KI-Commit-Nachrichten über das Anthropic-SDK, API-Schlüssel im Schlüsselbund
-- `src/shared/rpc.ts` – RPC-Vertrag zwischen Bun und Oberfläche
-- `src/renderer/src/api.ts` – RPC-Client in der Oberfläche (`Electroview`)
+- `src/main/git.ts` – alle Git-Befehle über simple-git (nur im Hauptprozess)
+- `src/main/index.ts` – Fenster, Menü, IPC-Handler, Undo, Dateiüberwachung
+- `src/main/ai.ts` – KI-Commit-Nachrichten über das Anthropic-SDK, API-Schlüssel verschlüsselt per `safeStorage`
+- `src/preload/index.ts` – stellt der Oberfläche `window.gitwerk` bereit (contextIsolation, Sandbox)
+- `src/shared/rpc.ts` – IPC-Kanäle und Brücke zwischen Hauptprozess und Oberfläche
+- `src/renderer/src/api.ts` – Git-API der Oberfläche auf Basis von `window.gitwerk`
 - `src/renderer/` – Svelte-Oberfläche (Graph-Layout in `graph.ts`, Diff-Parser und Teil-Patches in `diff.ts`,
   Konfliktmarker in `conflict.ts`)
-- `electrobun.config.ts`, `hutch.config.ts` – App- und Build-Konfiguration
+- `electron.vite.config.ts`, `package.json` (`build`) – Build- und Paket-Konfiguration

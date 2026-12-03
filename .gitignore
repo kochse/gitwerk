@@ -1,7 +1,4 @@
 node_modules/
-.hutch/
-.cottontail-tmp/
-build/
+out/
 dist/
-artifacts/
 *.tsbuildinfo

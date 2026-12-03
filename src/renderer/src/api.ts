@@ -1,30 +1,19 @@
-import Electrobun, { Electroview } from 'electrobun/view'
 import type { GitApi } from '../../shared/types'
-import type { GitMethod, GitwerkRPC } from '../../shared/rpc'
+import type { Bridge, GitMethod } from '../../shared/rpc'
 import { setTheme } from './theme.svelte'
 
-const listeners = new Set<() => void>()
+/** Set by the preload script (src/preload/index.ts). */
+const bridge = (window as unknown as { gitwerk: Bridge }).gitwerk
 
-const rpc = Electroview.defineRPC<GitwerkRPC>({
-  // Clone, fetch and push can take a while; dialogs wait for the user.
-  maxRequestTime: 15 * 60 * 1000,
-  handlers: {
-    requests: {},
-    messages: {
-      repoChanged: () => listeners.forEach((l) => l()),
-      setTheme: ({ mode }) => setTheme(mode),
-    },
-  },
-})
-
-const view = new Electrobun.Electroview({ rpc })
+// the Darstellung menu in the main process picks the theme
+bridge.onTheme((mode) => setTheme(mode))
 
 const call =
   (method: GitMethod) =>
   (...args: unknown[]): Promise<any> =>
-    view.rpc!.request.invoke({ method, args }) as Promise<any>
+    bridge.invoke(method, args)
 
-/** The bridge to the Bun main process, with the same shape the UI used under Electron. */
+/** The bridge to the Electron main process. */
 export const api: GitApi = {
   openDialog: call('openDialog'),
   open: call('open'),
@@ -73,9 +62,6 @@ export const api: GitApi = {
   setAiKey: call('setAiKey'),
   copy: call('copy'),
   confirm: call('confirm'),
-  onChanged(cb) {
-    listeners.add(cb)
-    return () => listeners.delete(cb)
-  },
-  platform: /Mac/i.test(navigator.platform || navigator.userAgent) ? 'darwin' : /Win/i.test(navigator.platform) ? 'win32' : 'linux',
+  onChanged: (cb) => bridge.onChanged(cb),
+  platform: bridge.platform,
 }

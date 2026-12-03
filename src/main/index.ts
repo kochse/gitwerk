@@ -1,10 +1,10 @@
-import { ApplicationMenu, BrowserView, BrowserWindow, Utils } from 'electrobun/main'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'electron'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
 import { Repo, type Snap } from './git'
 import { generateCommitMessage, setStoredKey } from './ai'
-import type { GitwerkRPC, GitMethod } from '../shared/rpc'
+import { CHANNEL, type GitMethod, type ThemeMode } from '../shared/rpc'
 import type { DiffSource, FileChange, PatchMode, ResetMode, Result } from '../shared/types'
 
 let win: BrowserWindow | null = null
@@ -12,7 +12,7 @@ let repo: Repo | null = null
 let watcher: FSWatcher | null = null
 let changeTimer: ReturnType<typeof setTimeout> | null = null
 
-const dataDir = Utils.paths.userData
+const dataDir = app.getPath('userData')
 const recentFile = join(dataDir, 'recent.json')
 const settingsFile = join(dataDir, 'settings.json')
 
@@ -45,7 +45,7 @@ let zoom = 1
 
 function setZoom(value: number) {
   zoom = Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value)) * 10) / 10
-  win?.setPageZoom(zoom)
+  win?.webContents.setZoomFactor(zoom)
   writeJson(settingsFile, { zoom }).catch(() => {})
 }
 
@@ -69,18 +69,14 @@ function needRepo(): Repo {
 }
 
 async function chooseFolder(): Promise<string | null> {
-  const paths = await Utils.openFileDialog({
-    startingFolder: Utils.paths.home,
-    canChooseFiles: false,
-    canChooseDirectory: true,
-    allowsMultipleSelection: false,
-  })
-  return paths[0] ? paths[0] : null
+  const opts: Electron.OpenDialogOptions = { defaultPath: app.getPath('home'), properties: ['openDirectory', 'createDirectory'] }
+  const { canceled, filePaths } = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+  return !canceled && filePaths[0] ? filePaths[0] : null
 }
 
 function notifyChanged() {
   if (changeTimer) clearTimeout(changeTimer)
-  changeTimer = setTimeout(() => rpc.send.repoChanged({}), 250)
+  changeTimer = setTimeout(() => win?.webContents.send(CHANNEL.changed), 250)
 }
 
 // ---- undo ------------------------------------------------------------------------
@@ -328,7 +324,7 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     return generateCommitMessage({ branch, recent, stat, diff })
   },
   setAiKey: async (key: string) => (await setStoredKey(String(key ?? '')), null),
-  copy: async (text: string) => (Utils.clipboardWriteText(String(text)), null),
+  copy: async (text: string) => (clipboard.writeText(String(text)), null),
 
   fetch: async () => (await needRepo().fetch(), null),
   pull: async () => (await needRepo().pull(), null),
@@ -339,47 +335,43 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
 }
 
 async function confirm(message: string, detail: string, okLabel: string): Promise<boolean> {
-  const { response } = await Utils.showMessageBox({
+  const opts: Electron.MessageBoxOptions = {
     type: 'warning',
     message,
     detail,
     buttons: [okLabel, 'Abbrechen'],
     defaultId: 1,
     cancelId: 1,
-  })
+  }
+  const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
   return response === 0
 }
 
-const rpc = BrowserView.defineRPC<GitwerkRPC>({
-  // Clone, fetch and push can take a while; dialogs wait for the user.
-  maxRequestTime: 15 * 60 * 1000,
-  handlers: {
-    requests: {
-      invoke: async ({ method, args }) => {
-        if (method === 'confirm') {
-          const [m, d, ok] = args as [string, string, string]
-          return confirm(String(m), String(d ?? ''), String(ok ?? 'OK'))
-        }
-        const fn = handlers[method]
-        if (!fn) return { ok: false, error: `Unbekannte Aktion: ${String(method)}` } satisfies Result<never>
-        try {
-          return { ok: true, data: await fn(...(Array.isArray(args) ? args : [])) }
-        } catch (e) {
-          return { ok: false, error: cleanError(e) }
-        }
-      },
-    },
-    messages: {},
-  },
+// Every UI call arrives on one channel as (method, args) and answers with a Result.
+ipcMain.handle(CHANNEL.invoke, async (event, method: GitMethod, args: unknown) => {
+  if (event.sender !== win?.webContents) return { ok: false, error: 'Unbekannter Absender' } satisfies Result<never>
+  const list = Array.isArray(args) ? args : []
+  if (method === 'confirm') {
+    const [m, d, ok] = list as [string, string, string]
+    return confirm(String(m), String(d ?? ''), String(ok ?? 'OK'))
+  }
+  const fn = Object.hasOwn(handlers, method) ? handlers[method as keyof typeof handlers] : undefined
+  if (!fn) return { ok: false, error: `Unbekannte Aktion: ${String(method)}` } satisfies Result<never>
+  try {
+    return { ok: true, data: await fn(...list) }
+  } catch (e) {
+    return { ok: false, error: cleanError(e) }
+  }
 })
 
 // ---- menu ----------------------------------------------------------------------
 
+const sendTheme = (mode: ThemeMode) => win?.webContents.send(CHANNEL.theme, mode)
+
 function buildMenu() {
-  ApplicationMenu.setApplicationMenu([
-    {
-      submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'showAll' }, { type: 'separator' }, { role: 'quit' }],
-    },
+  const isMac = process.platform === 'darwin'
+  const template: Electron.MenuItemConstructorOptions[] = [
+    ...(isMac ? [{ role: 'appMenu' as const }] : []),
     {
       label: 'Bearbeiten',
       submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }],
@@ -387,55 +379,85 @@ function buildMenu() {
     {
       label: 'Darstellung',
       submenu: [
-        { label: 'Text größer', action: 'zoom-in', accelerator: 'CommandOrControl+=' },
-        { label: 'Text kleiner', action: 'zoom-out', accelerator: 'CommandOrControl+-' },
-        { label: 'Originalgröße', action: 'zoom-reset', accelerator: 'CommandOrControl+0' },
+        { label: 'Text größer', accelerator: 'CommandOrControl+=', click: () => setZoom(zoom + 0.1) },
+        // also catch ⌘+ on layouts where + needs Shift
+        { label: 'Text größer', accelerator: 'CommandOrControl+Plus', click: () => setZoom(zoom + 0.1), visible: false },
+        { label: 'Text kleiner', accelerator: 'CommandOrControl+-', click: () => setZoom(zoom - 0.1) },
+        { label: 'Originalgröße', accelerator: 'CommandOrControl+0', click: () => setZoom(1) },
         { type: 'separator' },
-        { label: 'Erscheinungsbild: System', action: 'theme-system' },
-        { label: 'Erscheinungsbild: Hell', action: 'theme-light' },
-        { label: 'Erscheinungsbild: Dunkel', action: 'theme-dark' },
+        { label: 'Erscheinungsbild: System', click: () => sendTheme('system') },
+        { label: 'Erscheinungsbild: Hell', click: () => sendTheme('light') },
+        { label: 'Erscheinungsbild: Dunkel', click: () => sendTheme('dark') },
         { type: 'separator' },
-        { role: 'toggleFullScreen' },
+        { role: 'toggleDevTools' },
+        { role: 'togglefullscreen' },
       ],
     },
-    {
-      label: 'Fenster',
-      submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'close' }, { type: 'separator' }, { role: 'bringAllToFront' }],
-    },
-  ])
-  ApplicationMenu.on('application-menu-clicked', (event: unknown) => {
-    const action = (event as { data?: { action?: string } })?.data?.action
-    if (action === 'zoom-in') setZoom(zoom + 0.1)
-    else if (action === 'zoom-out') setZoom(zoom - 0.1)
-    else if (action === 'zoom-reset') setZoom(1)
-    else if (action === 'theme-system' || action === 'theme-light' || action === 'theme-dark')
-      rpc.send.setTheme({ mode: action.slice(6) as 'system' | 'light' | 'dark' })
-  })
+    { role: 'windowMenu' },
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
 // ---- start -----------------------------------------------------------------------
 
-zoom = (await readJson<{ zoom?: number }>(settingsFile, {})).zoom ?? 1
+function createWindow(title: string) {
+  const isMac = process.platform === 'darwin'
+  win = new BrowserWindow({
+    width: 1440,
+    height: 880,
+    minWidth: 980,
+    minHeight: 600,
+    title,
+    show: false,
+    titleBarStyle: isMac ? 'hiddenInset' : 'default',
+    trafficLightPosition: { x: 14, y: 15 },
+    webPreferences: {
+      preload: join(import.meta.dirname, '../preload/index.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  })
+  win.once('ready-to-show', () => win?.show())
+  // keep the repository name as the window title instead of the page's <title>
+  win.on('page-title-updated', (e) => e.preventDefault())
+  win.webContents.on('did-finish-load', () => {
+    win?.webContents.setZoomFactor(zoom)
+    // Optional UI steps for automated checks.
+    if (process.env.GITWERK_EVAL) setTimeout(() => win?.webContents.executeJavaScript(process.env.GITWERK_EVAL!).catch(() => {}), 1500)
+  })
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (e) => e.preventDefault())
+  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+  win.on('closed', () => (win = null))
+}
 
-// A repository can be passed on the command line or via GITWERK_OPEN;
-// otherwise the most recently opened one is reopened. If it no longer
-// exists the start page is shown.
-const startPath =
-  process.env.GITWERK_OPEN || process.argv.slice(2).find((a) => !a.startsWith('-')) || (await loadRecent())[0]
-if (startPath) await openPath(startPath).catch(() => {})
+async function start() {
+  await app.whenReady()
+  zoom = (await readJson<{ zoom?: number }>(settingsFile, {})).zoom ?? 1
 
-buildMenu()
+  // A repository can be passed on the command line or via GITWERK_OPEN;
+  // otherwise the most recently opened one is reopened. If it no longer
+  // exists the start page is shown.
+  const cliArgs = process.argv.slice(app.isPackaged ? 1 : 2).filter((a) => !a.startsWith('-'))
+  const startPath = process.env.GITWERK_OPEN || cliArgs[0] || (await loadRecent())[0]
+  if (startPath) await openPath(startPath).catch(() => {})
 
-const opened = repo as Repo | null
-win = new BrowserWindow({
-  title: opened ? `${opened.info.name} — Gitwerk` : 'Gitwerk',
-  url: 'views://mainview/index.html',
-  rpc,
-  titleBarStyle: 'hiddenInset',
-  frame: { width: 1440, height: 880, x: 80, y: 60 },
+  buildMenu()
+  const opened = repo as Repo | null
+  createWindow(opened ? `${opened.info.name} — Gitwerk` : 'Gitwerk')
+
+  app.on('activate', () => {
+    if (!win) createWindow(repo ? `${repo.info.name} — Gitwerk` : 'Gitwerk')
+  })
+}
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
 })
-win.webview.on('dom-ready', () => {
-  if (zoom !== 1) win?.setPageZoom(zoom)
-  // Optional UI steps for automated checks.
-  if (process.env.GITWERK_EVAL) setTimeout(() => win?.webview.executeJavascript(process.env.GITWERK_EVAL!), 1500)
-})
+
+start()

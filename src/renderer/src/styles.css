@@ -59,7 +59,6 @@ button, input, textarea, select { font: inherit; color: inherit }
 }
 .titlebar.mac { padding-left: 84px }
 .titlebar > * { -webkit-app-region: no-drag }
-/* the title bar is draggable via the electrobun-webkit-app-region-drag class */
 .titlebar .spacer { -webkit-app-region: drag; align-self: stretch }
 .repo-name { font-weight: 600; display: flex; align-items: center; gap: 6px; background: none; border: 0; padding: 4px 6px; border-radius: 6px }
 .repo-name:hover { background: var(--hover) }

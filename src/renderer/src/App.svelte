@@ -534,7 +534,7 @@
 
 <div class="app">
   {#if !repo}
-    <div class="titlebar electrobun-webkit-app-region-drag" class:mac={isMac}><div class="spacer"></div></div>
+    <div class="titlebar" class:mac={isMac}><div class="spacer"></div></div>
     <div class="welcome">
       <div class="card">
         <h1>Git<span>werk</span></h1>
@@ -558,7 +558,7 @@
       </div>
     </div>
   {:else}
-    <div class="titlebar electrobun-webkit-app-region-drag" class:mac={isMac}>
+    <div class="titlebar" class:mac={isMac}>
       <button class="repo-name" title="Anderes Repository öffnen" onclick={closeRepo}>
         📁 {repo.name} <span class="dim">▾</span>
       </button>

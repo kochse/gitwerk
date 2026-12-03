@@ -1,9 +1,12 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { secrets } from 'bun'
+import { app, safeStorage } from 'electron'
+import { readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { AiCommitResult } from '../shared/types'
 
-// The API key lives in the OS credential store (macOS: Keychain), never in a file.
-const SECRET = { service: 'dev.gitwerk.app', name: 'anthropic-api-key' }
+// The API key is stored encrypted with Electron's safeStorage (macOS: a key in
+// the Keychain, Windows: DPAPI, Linux: the secret service); never in plain text.
+const keyFile = () => join(app.getPath('userData'), 'anthropic-api-key.bin')
 
 const MODEL = 'claude-opus-5-5'
 /** About 40k tokens of diff; larger diffs are cut and the user is told so. */
@@ -11,7 +14,8 @@ const MAX_DIFF_CHARS = 150_000
 
 export async function getStoredKey(): Promise<string | null> {
   try {
-    return await secrets.get(SECRET)
+    if (!safeStorage.isEncryptionAvailable()) return null
+    return safeStorage.decryptString(await readFile(keyFile())) || null
   } catch {
     return null
   }
@@ -19,8 +23,9 @@ export async function getStoredKey(): Promise<string | null> {
 
 export async function setStoredKey(key: string): Promise<void> {
   const k = key.trim()
-  if (k) await secrets.set({ ...SECRET, value: k })
-  else await secrets.delete(SECRET)
+  if (!k) return rm(keyFile(), { force: true })
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('Auf diesem System kann der Schlüssel nicht verschlüsselt gespeichert werden.')
+  await writeFile(keyFile(), safeStorage.encryptString(k), { mode: 0o600 })
 }
 
 /** Stored key first; otherwise the SDK's own lookup (ANTHROPIC_API_KEY, `ant auth login` profile). */
