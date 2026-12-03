@@ -103,7 +103,6 @@
     >
       {#if generating}<span class="spin"></span> Schreibe…{:else}✨ KI-Nachricht{/if}
     </button>
-    <button class="iconbtn" title="Anthropic-API-Schlüssel festlegen" onclick={onAiKey}>⚙</button>
     <div class="spacer"></div>
     <button class="btn primary cb-commit" disabled={!can} onclick={submit} title="{commitLabel} (⌘/Strg + Enter)">
       <span>{commitLabel}</span>
