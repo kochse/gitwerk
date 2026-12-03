@@ -1,0 +1,26 @@
+import type { Result } from '@shared/types'
+
+export async function unwrap<T>(p: Promise<Result<T>>): Promise<T> {
+  const r = await p
+  if (!r.ok) throw new Error(r.error)
+  return r.data
+}
+
+export function relTime(ms: number): string {
+  const s = Math.round((Date.now() - ms) / 1000)
+  if (s < 60) return 'gerade eben'
+  const m = Math.round(s / 60)
+  if (m < 60) return `vor ${m} Min`
+  const h = Math.round(m / 60)
+  if (h < 24) return `vor ${h} Std`
+  const d = Math.round(h / 24)
+  if (d === 1) return 'gestern'
+  if (d < 7) return `vor ${d} Tagen`
+  if (d < 30) return `vor ${Math.round(d / 7)} Wo`
+  return new Date(ms).toLocaleDateString('de-DE')
+}
+
+export function splitPath(p: string): { dir: string; base: string } {
+  const i = p.lastIndexOf('/')
+  return i === -1 ? { dir: '', base: p } : { dir: p.slice(0, i + 1), base: p.slice(i + 1) }
+}
