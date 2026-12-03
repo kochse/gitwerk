@@ -5,6 +5,11 @@
     okLabel: string
     initial?: string
     checkbox?: string
+    /** hide the typed text (API keys) */
+    secret?: boolean
+    /** an empty value may be submitted */
+    allowEmpty?: boolean
+    hint?: string
     onSubmit: (value: string, checked: boolean) => void
   }
 </script>
@@ -22,7 +27,7 @@
   $effect(() => input.focus())
 
   function submit() {
-    if (!value.trim() && !spec.checkbox) return
+    if (!value.trim() && !spec.checkbox && !spec.allowEmpty) return
     spec.onSubmit(value.trim(), checked)
     onClose()
   }
@@ -37,7 +42,8 @@
 <div class="backdrop" onmousedown={onClose}>
   <div class="modal" onmousedown={(e) => e.stopPropagation()}>
     <h2>{spec.title}</h2>
-    <input bind:this={input} class="input" placeholder={spec.placeholder} bind:value onkeydown={onKey} />
+    {#if spec.hint}<p class="dim hint">{spec.hint}</p>{/if}
+    <input bind:this={input} class="input" type={spec.secret ? 'password' : 'text'} placeholder={spec.placeholder} bind:value onkeydown={onKey} />
     {#if spec.checkbox}
       <label class="check"><input type="checkbox" bind:checked /> {spec.checkbox}</label>
     {/if}

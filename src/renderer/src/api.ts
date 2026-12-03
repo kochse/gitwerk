@@ -67,6 +67,8 @@ export const api: GitApi = {
   saveResolved: call('saveResolved'),
   applyPatch: call('applyPatch'),
   undo: call('undo'),
+  aiCommitMessage: call('aiCommitMessage'),
+  setAiKey: call('setAiKey'),
   copy: call('copy'),
   confirm: call('confirm'),
   onChanged(cb) {

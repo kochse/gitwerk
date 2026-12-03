@@ -347,6 +347,38 @@
 
   const continueOp = () => run('Fortsetzen…', () => unwrap(api.continueOperation()), 'Fortgesetzt')
 
+  // ---- AI commit messages -------------------------------------------------------
+
+  function askAiKey(invalid: boolean) {
+    prompt = {
+      title: invalid ? 'API-Schlüssel ungültig' : 'Anthropic-API-Schlüssel',
+      hint: invalid
+        ? 'Der gespeicherte Schlüssel wurde abgelehnt. Bitte einen gültigen Schlüssel eingeben.'
+        : 'Für KI-Commit-Nachrichten. Wird im macOS-Schlüsselbund gespeichert. Leer speichern, um ihn zu entfernen.',
+      placeholder: 'sk-ant-…',
+      okLabel: 'Speichern',
+      secret: true,
+      allowEmpty: true,
+      onSubmit: (key) => run('Speichere…', () => unwrap(api.setAiKey(key)), key ? 'API-Schlüssel gespeichert' : 'API-Schlüssel entfernt'),
+    }
+  }
+
+  async function generateMessage(amend: boolean): Promise<{ summary: string; body: string } | null> {
+    try {
+      const r = await unwrap(api.aiCommitMessage(amend))
+      if ('needKey' in r) {
+        askAiKey(r.invalid)
+        toast(r.invalid ? 'Der API-Schlüssel wurde abgelehnt.' : 'Für KI-Nachrichten wird ein Anthropic-API-Schlüssel benötigt.')
+        return null
+      }
+      if (r.truncated) toast('Sehr großer Diff – Claude hat nur den Anfang und die Dateiübersicht gesehen.', true)
+      return r
+    } catch (e) {
+      toast((e as Error).message)
+      return null
+    }
+  }
+
   // ---- context menus -----------------------------------------------------------
 
   const copy = (text: string, what: string) => run('Kopiere…', () => unwrap(api.copy(text)), `${what} kopiert`)
@@ -651,6 +683,8 @@
             busy={!!busy}
             getLastMessage={() => unwrap(api.lastMessage())}
             onCommit={(msg, amend) => run('Commit…', () => unwrap(api.commit(msg, amend)), amend ? 'Commit geändert' : 'Commit erstellt')}
+            onGenerate={generateMessage}
+            onAiKey={() => askAiKey(false)}
           />
         {/if}
         {#if tab === 'commit'}

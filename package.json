@@ -5,6 +5,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "chokidar": "^6.0.0",
     "simple-git": "^4.1.0"
   },

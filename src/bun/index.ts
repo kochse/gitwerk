@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
 import { Repo, type Snap } from './git'
+import { generateCommitMessage, setStoredKey } from './ai'
 import type { GitwerkRPC, GitMethod } from '../shared/rpc'
 import type { DiffSource, FileChange, PatchMode, ResetMode, Result } from '../shared/types'
 
@@ -320,6 +321,13 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   saveResolved: async (path: string, content: string) => (await needRepo().saveResolved(arg(path, 'Pfad'), String(content)), null),
 
   undo: () => undo(),
+  aiCommitMessage: async (amend: boolean) => {
+    const r = needRepo()
+    const [{ stat, diff }, recent, { branch }] = await Promise.all([r.commitPreview(!!amend), r.recentSubjects(15), r.snap()])
+    if (!diff.trim()) throw new Error('Keine gestagten Änderungen – erst Dateien stagen.')
+    return generateCommitMessage({ branch, recent, stat, diff })
+  },
+  setAiKey: async (key: string) => (await setStoredKey(String(key ?? '')), null),
   copy: async (text: string) => (Utils.clipboardWriteText(String(text)), null),
 
   fetch: async () => (await needRepo().fetch(), null),

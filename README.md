@@ -54,10 +54,22 @@ Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo h
 - **Konflikte:** Banner bei laufendem Merge, Rebase, Cherry-Pick oder Revert mit „Abbrechen“ und „Fortsetzen“;
   Konflikt-Editor je Datei (unsere / deren / beide pro Konfliktblock) oder ganze Datei übernehmen
 
+### KI-Commit-Nachrichten
+
+„✨ KI-Nachricht“ in der Commit-Box lässt Claude (Claude Opus 5.5 über die Anthropic API) Zusammenfassung
+und Beschreibung aus den gestagten Änderungen schreiben – bei Amend inklusive des letzten Commits. Sprache
+und Stil richten sich nach den letzten Commits des Repositorys. Dafür werden der gestagte Diff, die
+Dateiübersicht, der Branch-Name und die letzten Commit-Betreffs an die Anthropic API gesendet; sehr große
+Diffs werden gekürzt (Hinweis in der App).
+
+Den API-Schlüssel legt man über ⚙ neben dem Button fest; er wird im macOS-Schlüsselbund gespeichert
+(`Bun.secrets`). Ohne gespeicherten Schlüssel wird `ANTHROPIC_API_KEY` bzw. ein `ant auth login`-Profil verwendet.
+
 ## Aufbau
 
 - `src/bun/git.ts` – alle Git-Befehle über simple-git (nur im Bun-Prozess)
-- `src/bun/index.ts` – Fenster, Menü, RPC-Handler, Dateiüberwachung
+- `src/bun/index.ts` – Fenster, Menü, RPC-Handler, Undo, Dateiüberwachung
+- `src/bun/ai.ts` – KI-Commit-Nachrichten über das Anthropic-SDK, API-Schlüssel im Schlüsselbund
 - `src/shared/rpc.ts` – RPC-Vertrag zwischen Bun und Oberfläche
 - `src/renderer/src/api.ts` – RPC-Client in der Oberfläche (`Electroview`)
 - `src/renderer/` – Svelte-Oberfläche (Graph-Layout in `graph.ts`, Diff-Parser und Teil-Patches in `diff.ts`,

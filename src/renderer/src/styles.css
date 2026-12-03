@@ -213,3 +213,8 @@ textarea.input { height: 58px; resize: none }
 .dl.ours { background: #15213a; color: #b9d2ff }
 .dl.theirs { background: #241c38; color: #d8c4fb }
 .conflict .dl .tx { padding-left: 14px }
+
+/* AI commit message */
+.btn.ai { color: #d6c2ff; border-color: #3d3358 }
+.btn.ai:hover:not(:disabled) { background: #2a2340; border-color: #5a4a85 }
+.modal .hint { font-size: 12px; margin-top: -4px }

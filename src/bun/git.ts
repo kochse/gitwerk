@@ -440,6 +440,28 @@ export class Repo {
     await this.g.raw(['add', '--', path])
   }
 
+  // ---- input for AI commit messages ------------------------------------------
+
+  /** What the next commit would contain: staged changes, plus the last commit when amending. */
+  async commitPreview(amend: boolean): Promise<{ stat: string; diff: string }> {
+    let base: string[] = ['--cached']
+    if (amend) {
+      const parent = await this.g.raw(['rev-parse', '--verify', '-q', 'HEAD~1']).then((x) => x.trim(), () => '')
+      base = parent ? ['--cached', parent] : ['--cached', '--root']
+    }
+    if (!(await this.hasHead())) base = ['--cached', '--root']
+    const [stat, diff] = await Promise.all([
+      this.g.raw(['diff', ...base, '--stat', '--find-renames']),
+      this.g.raw(['diff', ...base, '--find-renames', '--no-color', '--no-ext-diff']),
+    ])
+    return { stat, diff }
+  }
+
+  async recentSubjects(n: number): Promise<string[]> {
+    if (!(await this.hasHead())) return []
+    return (await this.g.raw(['log', `-n${n}`, '--no-merges', '--format=%s'])).split('\n').filter(Boolean)
+  }
+
   // ---- partial staging -------------------------------------------------------
 
   /**

@@ -28,6 +28,10 @@ export interface StatusInfo {
   undo: string | null
 }
 
+export type AiCommitResult =
+  | { summary: string; body: string; /** the diff was too large and was cut */ truncated: boolean }
+  | { needKey: true; /** a key was found but rejected */ invalid: boolean }
+
 export type Operation = 'merge' | 'rebase' | 'cherry-pick' | 'revert' | null
 export type ResetMode = 'soft' | 'mixed' | 'hard'
 export type PatchMode = 'stage' | 'unstage' | 'discard'
@@ -107,6 +111,8 @@ export interface GitApi {
   saveResolved(path: string, content: string): Promise<Result<null>>
   applyPatch(patch: string, mode: PatchMode): Promise<Result<null>>
   undo(): Promise<Result<string>>
+  aiCommitMessage(amend: boolean): Promise<Result<AiCommitResult>>
+  setAiKey(key: string): Promise<Result<null>>
   copy(text: string): Promise<Result<null>>
   deleteBranch(name: string): Promise<Result<null>>
   merge(branch: string): Promise<Result<null>>
