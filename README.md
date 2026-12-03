@@ -38,6 +38,7 @@ Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo h
 - Repository öffnen, klonen, zuletzt geöffnete Repositories
 - Automatische Aktualisierung bei Dateiänderungen (chokidar)
 - Menü Darstellung: Text größer / kleiner / Originalgröße (⌘+ / ⌘− / ⌘0)
+- Erscheinungsbild Hell, Dunkel oder wie das System: im Menü Darstellung oder mit dem ◐-Knopf in der Statusleiste (wird gespeichert)
 
 ### Wie in GitKraken
 

@@ -11,7 +11,7 @@ export default {
 		bun: {
 			entrypoint: "src/bun/index.ts",
 		},
-		// Vite builds the React view to dist/, Electrobun copies it into the bundle.
+		// Vite builds the Svelte view to dist/, Electrobun copies it into the bundle.
 		copy: {
 			"dist/index.html": "views/mainview/index.html",
 			"dist/assets": "views/mainview/assets",

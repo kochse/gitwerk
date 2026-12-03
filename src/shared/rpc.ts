@@ -15,6 +15,8 @@ export type GitwerkRPC = {
     requests: {}
     messages: {
       repoChanged: {}
+      /** from the Darstellung menu */
+      setTheme: { mode: 'system' | 'light' | 'dark' }
     }
   }
 }

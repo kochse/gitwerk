@@ -1,6 +1,7 @@
 import type { Commit } from '../../shared/types'
 
-export const LANE_COLORS = ['#6ea8fe', '#4fc28b', '#b48cf2', '#e6b450', '#ef6b73', '#56c7d8', '#f29b6c', '#a3d36a']
+/** Lane colors come from the theme (--lane0 … --lane7 in styles.css). */
+export const LANE_COLORS = Array.from({ length: 8 }, (_, i) => `var(--lane${i})`)
 
 /** A line inside one row. y: 0 = top edge, 1 = node height, 2 = bottom edge. */
 export interface Segment {

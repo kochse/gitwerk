@@ -106,12 +106,12 @@
           {#if showGraph}
             <svg width={gw} height={ROW}>
               {#each g.segments as s, i (i)}
-                <path d={path(s)} stroke={LANE_COLORS[s.color]} stroke-width="2" fill="none" />
+                <path d={path(s)} style:stroke={LANE_COLORS[s.color]} stroke-width="2" fill="none" />
               {/each}
               {#if g.merge}
-                <circle cx={lx(g.lane)} cy={ROW / 2} r="4.5" fill="#0f1115" stroke={LANE_COLORS[g.color]} stroke-width="2" />
+                <circle cx={lx(g.lane)} cy={ROW / 2} r="4.5" style:fill="var(--bg)" style:stroke={LANE_COLORS[g.color]} stroke-width="2" />
               {:else}
-                <circle cx={lx(g.lane)} cy={ROW / 2} r="4.5" fill={LANE_COLORS[g.color]} />
+                <circle cx={lx(g.lane)} cy={ROW / 2} r="4.5" style:fill={LANE_COLORS[g.color]} />
               {/if}
             </svg>
           {/if}

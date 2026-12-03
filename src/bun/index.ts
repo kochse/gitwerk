@@ -391,6 +391,10 @@ function buildMenu() {
         { label: 'Text kleiner', action: 'zoom-out', accelerator: 'CommandOrControl+-' },
         { label: 'Originalgröße', action: 'zoom-reset', accelerator: 'CommandOrControl+0' },
         { type: 'separator' },
+        { label: 'Erscheinungsbild: System', action: 'theme-system' },
+        { label: 'Erscheinungsbild: Hell', action: 'theme-light' },
+        { label: 'Erscheinungsbild: Dunkel', action: 'theme-dark' },
+        { type: 'separator' },
         { role: 'toggleFullScreen' },
       ],
     },
@@ -404,6 +408,8 @@ function buildMenu() {
     if (action === 'zoom-in') setZoom(zoom + 0.1)
     else if (action === 'zoom-out') setZoom(zoom - 0.1)
     else if (action === 'zoom-reset') setZoom(1)
+    else if (action === 'theme-system' || action === 'theme-light' || action === 'theme-dark')
+      rpc.send.setTheme({ mode: action.slice(6) as 'system' | 'light' | 'dark' })
   })
 }
 

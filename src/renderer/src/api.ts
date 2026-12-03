@@ -1,6 +1,7 @@
 import Electrobun, { Electroview } from 'electrobun/view'
 import type { GitApi } from '../../shared/types'
 import type { GitMethod, GitwerkRPC } from '../../shared/rpc'
+import { setTheme } from './theme.svelte'
 
 const listeners = new Set<() => void>()
 
@@ -11,6 +12,7 @@ const rpc = Electroview.defineRPC<GitwerkRPC>({
     requests: {},
     messages: {
       repoChanged: () => listeners.forEach((l) => l()),
+      setTheme: ({ mode }) => setTheme(mode),
     },
   },
 })

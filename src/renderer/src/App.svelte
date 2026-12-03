@@ -13,6 +13,7 @@
   import ContextMenu, { type MenuItem, type MenuSpec } from './components/ContextMenu.svelte'
   import ConflictView from './components/ConflictView.svelte'
   import { drag, type DragBranch } from './dnd.svelte'
+  import { cycleTheme, theme, THEME_LABEL } from './theme.svelte'
   import type { FileKey } from './components/types'
 
   const LOG_LIMIT = 5000
@@ -702,6 +703,7 @@
       {#if status?.tracking}<span>↑{status.ahead} ↓{status.behind} gegenüber {status.tracking}</span>{/if}
       {#if status}<span>{status.staged.length} staged · {status.unstaged.length} geändert</span>{/if}
       <div class="spacer"></div>
+      <button class="theme-btn" onclick={cycleTheme} title="Erscheinungsbild wechseln (System → Hell → Dunkel)">◐ {THEME_LABEL[theme.mode]}</button>
       <span>{commits.length >= LOG_LIMIT ? `${LOG_LIMIT}+ Commits` : `${commits.length} Commits`}</span>
       <span title={repo.path}>{repo.path}</span>
     </div>
