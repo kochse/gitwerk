@@ -1,6 +1,6 @@
 # Gitwerk
 
-Ein Git-Client als [Electrobun](https://electrobun.dev)-App: Bun im Hauptprozess, React + Vite in der
+Ein Git-Client als [Electrobun](https://electrobun.dev)-App: Bun im Hauptprozess, Svelte 5 + Vite in der
 Oberfläche, Git über simple-git.
 
 ## Voraussetzungen
@@ -19,7 +19,7 @@ Danach steht der Befehl `hutch` zur Verfügung (ggf. neues Terminal öffnen).
 ```bash
 hutch install        # Abhängigkeiten installieren
 hutch run dev        # bauen und starten, baut bei Änderungen neu
-hutch run typecheck  # TypeScript prüfen
+hutch run typecheck  # TypeScript und Svelte prüfen (svelte-check)
 hutch run build      # fertige App für die Verteilung bauen
 ```
 
@@ -45,5 +45,5 @@ Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo h
 - `src/bun/index.ts` – Fenster, Menü, RPC-Handler, Dateiüberwachung
 - `src/shared/rpc.ts` – RPC-Vertrag zwischen Bun und Oberfläche
 - `src/renderer/src/api.ts` – RPC-Client in der Oberfläche (`Electroview`)
-- `src/renderer/` – React-Oberfläche (Graph-Layout in `graph.ts`)
+- `src/renderer/` – Svelte-Oberfläche (Graph-Layout in `graph.ts`, Diff-Parser in `diff.ts`)
 - `electrobun.config.ts`, `hutch.config.ts` – App- und Build-Konfiguration

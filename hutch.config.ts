@@ -4,7 +4,7 @@ export default {
 		install: ["hutch", "install", "--frozen-lockfile"],
 		start: "hutch electrobun prepare && hutch pm exec -- vite build && hutch electrobun dev",
 		dev: "hutch electrobun prepare && hutch pm exec -- vite build && hutch electrobun dev --watch",
-		typecheck: "hutch electrobun prepare && hutch pm exec -- tsc --noEmit",
+		typecheck: "hutch electrobun prepare && hutch pm exec -- svelte-check --tsconfig ./tsconfig.json",
 		build: "hutch electrobun prepare && hutch pm exec -- vite build && hutch electrobun build --env=stable",
 	},
 	electrobun: {

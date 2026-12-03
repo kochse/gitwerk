@@ -1,0 +1,119 @@
+<script lang="ts">
+  import { untrack } from 'svelte'
+  import type { Commit } from '../../../shared/types'
+  import { layoutGraph, LANE_COLORS, type Segment } from '../graph'
+  import { relTime } from '../util'
+
+  interface Props {
+    commits: Commit[]
+    filter: string
+    selected: string | null
+    /** Scroll target; `n` makes repeated jumps to the same commit work. */
+    scrollTo: { hash: string; n: number } | null
+    onSelect: (hash: string) => void
+  }
+  let { commits, filter, selected, scrollTo, onSelect }: Props = $props()
+
+  const ROW = 28
+  const LANE_W = 14
+  const PAD = 12
+  const OVERSCAN = 15
+
+  const graph = $derived(layoutGraph(commits))
+  const q = $derived(filter.trim().toLowerCase())
+  const rows = $derived.by(() => {
+    const all = commits.map((c, i) => ({ c, g: graph.rows[i] }))
+    if (!q) return all
+    return all.filter(
+      ({ c }) =>
+        c.subject.toLowerCase().includes(q) ||
+        c.author.toLowerCase().includes(q) ||
+        c.hash.startsWith(q) ||
+        c.refs.some((r) => r.toLowerCase().includes(q))
+    )
+  })
+  const showGraph = $derived(!q)
+  const gw = $derived(showGraph ? Math.max(56, Math.min(PAD * 2 + (graph.width - 1) * LANE_W, 220)) : 0)
+
+  // Only the rows in view (plus a margin) are rendered.
+  let scroller: HTMLDivElement
+  let scrollTop = $state(0)
+  let height = $state(600)
+  const start = $derived(Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN))
+  const end = $derived(Math.min(rows.length, Math.ceil((scrollTop + height) / ROW) + OVERSCAN))
+  const visible = $derived(rows.slice(start, end).map((r, i) => ({ ...r, index: start + i })))
+
+  $effect(() => {
+    if (!scrollTo) return
+    const target = scrollTo.hash
+    untrack(() => {
+      const i = rows.findIndex((r) => r.c.hash === target)
+      if (i >= 0) scroller.scrollTop = Math.max(0, i * ROW - height / 2 + ROW / 2)
+    })
+  })
+
+  const lx = (lane: number) => PAD + lane * LANE_W
+  const ly = (y: 0 | 1 | 2) => (y === 0 ? 0 : y === 1 ? ROW / 2 : ROW)
+  function path(s: Segment): string {
+    const x1 = lx(s.x1)
+    const x2 = lx(s.x2)
+    const y1 = ly(s.y1)
+    const y2 = ly(s.y2)
+    if (x1 === x2) return `M${x1} ${y1}L${x2} ${y2}`
+    const mid = (y1 + y2) / 2
+    return `M${x1} ${y1}C${x1} ${mid + 4},${x2} ${mid - 4},${x2} ${y2}`
+  }
+
+  function refLabel(r: string): { cls: string; text: string } {
+    if (r.startsWith('HEAD -> ')) return { cls: 'head', text: r.slice(8) }
+    if (r === 'HEAD') return { cls: 'HEAD', text: 'HEAD' }
+    if (r.startsWith('tag: ')) return { cls: 'tag', text: r.slice(5) }
+    if (r.includes('/')) return { cls: 'remote', text: r }
+    return { cls: 'head', text: r }
+  }
+</script>
+
+<div class="thead" style:--gw="{gw}px">
+  <div style="padding-left: 10px">{showGraph ? 'Graph' : ''}</div>
+  <div>Nachricht</div>
+  <div>Autor</div>
+  <div>Datum</div>
+  <div>SHA</div>
+</div>
+<div class="scroller" bind:this={scroller} bind:clientHeight={height} onscroll={() => (scrollTop = scroller.scrollTop)}>
+  {#if rows.length === 0}
+    <div class="empty">{q ? 'Keine Treffer' : 'Noch keine Commits'}</div>
+  {/if}
+  <div style="height: {rows.length * ROW}px; position: relative">
+    {#each visible as { c, g, index } (c.hash)}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div class="crow" class:sel={c.hash === selected} style:top="{index * ROW}px" style:--gw="{gw}px" onclick={() => onSelect(c.hash)}>
+        <div>
+          {#if showGraph}
+            <svg width={gw} height={ROW}>
+              {#each g.segments as s, i (i)}
+                <path d={path(s)} stroke={LANE_COLORS[s.color]} stroke-width="2" fill="none" />
+              {/each}
+              {#if g.merge}
+                <circle cx={lx(g.lane)} cy={ROW / 2} r="4.5" fill="#0f1115" stroke={LANE_COLORS[g.color]} stroke-width="2" />
+              {:else}
+                <circle cx={lx(g.lane)} cy={ROW / 2} r="4.5" fill={LANE_COLORS[g.color]} />
+              {/if}
+            </svg>
+          {/if}
+        </div>
+        <div title={c.subject}>
+          {#each c.refs as r (r)}
+            {@const l = refLabel(r)}
+            <span class="ref {l.cls}">{l.text}</span>
+          {/each}
+          {c.subject}
+        </div>
+        <div class="dim" title={c.email}>{c.author}</div>
+        <div class="dim" title={new Date(c.date).toLocaleString('de-DE')}>{relTime(c.date)}</div>
+        <div class="mono dim">{c.hash.slice(0, 7)}</div>
+      </div>
+    {/each}
+  </div>
+</div>

@@ -1,22 +1,19 @@
 {
   "name": "gitwerk",
   "version": "0.2.0",
-  "description": "Ein Git-Client als Electrobun-App",
+  "description": "Ein Git-Client als Electrobun-App mit Svelte",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@tanstack/react-virtual": "^3.14.32",
     "chokidar": "^6.0.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
     "simple-git": "^4.1.0"
   },
   "devDependencies": {
     "@types/bun": "latest",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
     "typescript": "~5.9.3",
-    "vite": "^8.4.1"
+    "vite": "^8.4.1",
+    "svelte": "^5.60.1",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "svelte-check": "^4.7.9"
   }
 }

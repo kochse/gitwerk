@@ -1,0 +1,97 @@
+<script lang="ts">
+  import type { BranchInfo, RefsInfo } from '../../../shared/types'
+
+  interface Props {
+    refs: RefsInfo
+    changeCount: number
+    tab: 'changes' | 'commit'
+    onTab: (t: 'changes' | 'commit') => void
+    onCheckout: (b: BranchInfo) => void
+    onNewBranch: () => void
+    onMerge: (b: BranchInfo) => void
+    onDeleteBranch: (b: BranchInfo) => void
+    onJump: (name: string) => void
+    onStashApply: (index: number, pop: boolean) => void
+    onStashDrop: (index: number) => void
+  }
+  let p: Props = $props()
+
+  let open = $state<Record<string, boolean>>({})
+  const local = $derived(p.refs.branches.filter((b) => !b.remote))
+  const remote = $derived(p.refs.branches.filter((b) => b.remote))
+  const stop = (fn: () => void) => (e: MouseEvent) => {
+    e.stopPropagation()
+    fn()
+  }
+</script>
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- svelte-ignore a11y_click_events_have_key_events -->
+<aside class="side">
+  <div class="sec">Workspace</div>
+  <div class="item" class:active={p.tab === 'changes'} onclick={() => p.onTab('changes')}>
+    <span class="ico">◉</span>Änderungen<span class="n">{p.changeCount || ''}</span>
+  </div>
+  <div class="item" class:active={p.tab === 'commit'} onclick={() => p.onTab('commit')}>
+    <span class="ico">≡</span>Commit-Details
+  </div>
+
+  <div class="sec">Branches <button title="Neuer Branch" onclick={p.onNewBranch}>＋</button></div>
+  {#each local as b (b.name)}
+    <div
+      class="item"
+      class:current={b.current}
+      title={b.current ? 'Aktueller Branch' : 'Doppelklick zum Auschecken'}
+      onclick={() => p.onJump(b.name)}
+      ondblclick={() => !b.current && p.onCheckout(b)}
+    >
+      <span class="ico">{b.current ? '●' : '○'}</span>
+      <span class="label">{b.name}</span>
+      {#if !b.current}
+        <span class="acts">
+          <button class="iconbtn" title="Auschecken" onclick={stop(() => p.onCheckout(b))}>⎇</button>
+          <button class="iconbtn" title="In aktuellen Branch mergen" onclick={stop(() => p.onMerge(b))}>⤵</button>
+          <button class="iconbtn" title="Löschen" onclick={stop(() => p.onDeleteBranch(b))}>✕</button>
+        </span>
+      {/if}
+    </div>
+  {/each}
+
+  {#if p.refs.remotes.length > 0}<div class="sec">Remotes</div>{/if}
+  {#each p.refs.remotes as r (r)}
+    {@const list = remote.filter((b) => b.name.startsWith(r + '/'))}
+    <div class="item" onclick={() => (open[r] = !open[r])}>
+      <span class="ico">{open[r] ? '▾' : '▸'}</span>
+      <span class="label">{r}</span>
+      <span class="n">{list.length}</span>
+    </div>
+    {#if open[r]}
+      {#each list as b (b.name)}
+        <div class="item sub" title="Doppelklick: lokalen Branch auschecken" onclick={() => p.onJump(b.name)} ondblclick={() => p.onCheckout(b)}>
+          <span class="ico">☁</span>
+          <span class="label">{b.name.slice(r.length + 1)}</span>
+        </div>
+      {/each}
+    {/if}
+  {/each}
+
+  {#if p.refs.tags.length > 0}<div class="sec">Tags</div>{/if}
+  {#each p.refs.tags.slice(0, 50) as t (t)}
+    <div class="item" onclick={() => p.onJump(t)}>
+      <span class="ico">⌂</span><span class="label">{t}</span>
+    </div>
+  {/each}
+
+  {#if p.refs.stashes.length > 0}<div class="sec">Stashes</div>{/if}
+  {#each p.refs.stashes as s (s.hash)}
+    <div class="item" title={s.message}>
+      <span class="ico">⊟</span>
+      <span class="label">{s.message.replace(/^(WIP )?[Oo]n [^:]+: /, '')}</span>
+      <span class="acts">
+        <button class="iconbtn" title="Anwenden und entfernen (pop)" onclick={() => p.onStashApply(s.index, true)}>↥</button>
+        <button class="iconbtn" title="Anwenden (behalten)" onclick={() => p.onStashApply(s.index, false)}>⧉</button>
+        <button class="iconbtn" title="Verwerfen" onclick={() => p.onStashDrop(s.index)}>✕</button>
+      </span>
+    </div>
+  {/each}
+</aside>
