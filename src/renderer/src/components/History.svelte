@@ -3,7 +3,7 @@
   import type { Commit } from '../../../shared/types'
   import { layoutGraph, LANE_COLORS, type Segment } from '../graph'
   import { relTime } from '../util'
-  import { dropSource, endDrag, startDrag, type DragBranch } from '../dnd'
+  import { canDrop, drag, dragLeave, dragOver, endDrag, startDrag, takeDrop, type DragBranch } from '../dnd.svelte'
 
   interface Props {
     commits: Commit[]
@@ -18,7 +18,6 @@
     onBranchDrop: (source: DragBranch, target: string, e: DragEvent) => void
   }
   let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop }: Props = $props()
-  let dropOver = $state<string | null>(null)
 
   const ROW = 28
   const LANE_W = 14
@@ -79,19 +78,9 @@
     return { cls: r.includes('/') ? 'remote' : 'head', text: r }
   }
 
-  function over(e: DragEvent, name: string) {
-    if (!dropSource(name)) return
-    e.preventDefault()
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
-    dropOver = name
-  }
   function drop(e: DragEvent, name: string) {
-    const src = dropSource(name)
-    dropOver = null
-    if (!src) return
-    e.preventDefault()
-    endDrag()
-    onBranchDrop(src, name, e)
+    const src = takeDrop(e, name)
+    if (src) onBranchDrop(src, name, e)
   }
 </script>
 
@@ -134,14 +123,16 @@
               {@const b = l.branch}
               <span
                 class="ref {l.cls}"
-                class:drop={dropOver === b.name}
+                class:droppable={!b.remote && canDrop(b.name)}
+                class:drop={!b.remote && drag.over === b.name}
+                class:dragging={drag.branch?.name === b.name}
                 role="listitem"
                 draggable="true"
                 title="Auf einen anderen Branch ziehen zum Mergen oder Rebasen"
                 ondragstart={(e) => startDrag(e, b)}
-                ondragend={() => ((dropOver = null), endDrag())}
-                ondragover={(e) => !b.remote && over(e, b.name)}
-                ondragleave={() => dropOver === b.name && (dropOver = null)}
+                ondragend={endDrag}
+                ondragover={(e) => !b.remote && dragOver(e, b.name)}
+                ondragleave={() => dragLeave(b.name)}
                 ondrop={(e) => !b.remote && drop(e, b.name)}>{l.text}</span
               >
             {:else}

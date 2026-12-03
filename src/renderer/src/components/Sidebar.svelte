@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { BranchInfo, RefsInfo } from '../../../shared/types'
-  import { dropSource, endDrag, startDrag, type DragBranch } from '../dnd'
+  import { canDrop, drag, dragLeave, dragOver, endDrag, startDrag, takeDrop, type DragBranch } from '../dnd.svelte'
 
   interface Props {
     refs: RefsInfo
@@ -28,24 +28,9 @@
     fn()
   }
 
-  let dropOver = $state<string | null>(null)
-  function over(e: DragEvent, name: string) {
-    if (!dropSource(name)) return
-    e.preventDefault()
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
-    dropOver = name
-  }
   function drop(e: DragEvent, name: string) {
-    const src = dropSource(name)
-    dropOver = null
-    if (!src) return
-    e.preventDefault()
-    endDrag()
-    p.onBranchDrop(src, name, e)
-  }
-  function dragEnd() {
-    dropOver = null
-    endDrag()
+    const src = takeDrop(e, name)
+    if (src) p.onBranchDrop(src, name, e)
   }
 </script>
 
@@ -65,16 +50,18 @@
     <div
       class="item"
       class:current={b.current}
-      class:drop={dropOver === b.name}
+      class:droppable={canDrop(b.name)}
+      class:drop={drag.over === b.name}
+      class:dragging={drag.branch?.name === b.name}
       title={b.current ? 'Aktueller Branch – auf einen anderen Branch ziehen zum Mergen/Rebasen' : 'Doppelklick zum Auschecken, ziehen zum Mergen/Rebasen'}
       draggable="true"
       onclick={() => p.onJump(b.name)}
       ondblclick={() => !b.current && p.onCheckout(b)}
       oncontextmenu={(e) => p.onBranchMenu(b, e)}
       ondragstart={(e) => startDrag(e, { name: b.name, remote: false })}
-      ondragend={dragEnd}
-      ondragover={(e) => over(e, b.name)}
-      ondragleave={() => dropOver === b.name && (dropOver = null)}
+      ondragend={endDrag}
+      ondragover={(e) => dragOver(e, b.name)}
+      ondragleave={() => dragLeave(b.name)}
       ondrop={(e) => drop(e, b.name)}
     >
       <span class="ico">{b.current ? '●' : '○'}</span>
@@ -107,7 +94,8 @@
           ondblclick={() => p.onCheckout(b)}
           oncontextmenu={(e) => p.onBranchMenu(b, e)}
           ondragstart={(e) => startDrag(e, { name: b.name, remote: true })}
-          ondragend={dragEnd}
+          ondragend={endDrag}
+          class:dragging={drag.branch?.name === b.name}
         >
           <span class="ico">☁</span>
           <span class="label">{b.name.slice(r.length + 1)}</span>

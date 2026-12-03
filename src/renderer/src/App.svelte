@@ -12,7 +12,7 @@
   import PromptModal, { type PromptSpec } from './components/PromptModal.svelte'
   import ContextMenu, { type MenuItem, type MenuSpec } from './components/ContextMenu.svelte'
   import ConflictView from './components/ConflictView.svelte'
-  import type { DragBranch } from './dnd'
+  import { drag, type DragBranch } from './dnd.svelte'
   import type { FileKey } from './components/types'
 
   const LOG_LIMIT = 5000
@@ -192,6 +192,21 @@
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
+  })
+
+  // While a branch is dragged, a hint follows the cursor
+  $effect(() => {
+    const move = (e: DragEvent) => {
+      if (!drag.branch) return
+      drag.x = e.clientX
+      drag.y = e.clientY
+    }
+    window.addEventListener('dragover', move)
+    window.addEventListener('drop', move)
+    return () => {
+      window.removeEventListener('dragover', move)
+      window.removeEventListener('drop', move)
+    }
   })
 
   async function openRepo(fn: () => Promise<RepoInfo | null>) {
@@ -660,6 +675,15 @@
 
   {#if prompt}
     <PromptModal spec={prompt} onClose={() => (prompt = null)} />
+  {/if}
+  {#if drag.branch && (drag.x || drag.y)}
+    <div class="drag-hint" class:ok={!!drag.over} style:left="{drag.x + 18}px" style:top="{drag.y + 16}px">
+      {#if drag.over}
+        <div><b>{drag.branch.name}</b> → <b>{drag.over}</b></div><span>Loslassen: mergen{drag.branch.remote ? '' : ' oder rebasen'}</span>
+      {:else}
+        <b>{drag.branch.name}</b><span>Auf einen lokalen Branch ziehen</span>
+      {/if}
+    </div>
   {/if}
   {#if menu}
     <ContextMenu spec={menu} onClose={() => (menu = null)} />
