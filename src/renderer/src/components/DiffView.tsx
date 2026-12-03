@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useState } from 'react'
 
 interface Line { kind: 'ctx' | 'add' | 'del' | 'h' | 'meta'; text: string; a?: number; b?: number }
 
@@ -39,6 +39,14 @@ function parse(diff: string): Line[] {
 }
 
 const MAX_LINES = 5000
+const SIZE_KEY = 'gitwerk.diffFontSize'
+const MIN_SIZE = 10
+const MAX_SIZE = 24
+
+function loadSize(): number {
+  const n = Number(localStorage.getItem(SIZE_KEY))
+  return n >= MIN_SIZE && n <= MAX_SIZE ? n : 13
+}
 
 interface Props {
   title: string
@@ -49,15 +57,26 @@ interface Props {
 }
 
 export const DiffView = memo(function DiffView({ title, subtitle, diff, loading, onClose }: Props) {
+  const [size, setSize] = useState(loadSize)
+  const changeSize = (delta: number) => {
+    const next = Math.min(MAX_SIZE, Math.max(MIN_SIZE, size + delta))
+    setSize(next)
+    localStorage.setItem(SIZE_KEY, String(next))
+  }
   const lines = diff ? parse(diff) : []
   const shown = lines.slice(0, MAX_LINES)
   return (
-    <div className="diff mono">
+    <div className="diff mono" style={{ ['--diff-size' as string]: `${size}px` }}>
       <div className="dh">
         <span className="dh-title">{title}</span>
         {subtitle && <span className="dh-sub">{subtitle}</span>}
         {loading && <span className="spin" />}
         <span className="spacer" />
+        <span className="sizer" title="Schriftgröße im Diff">
+          <button className="btn small" onClick={() => changeSize(-1)} disabled={size <= MIN_SIZE}>A−</button>
+          <span className="dim">{size}</span>
+          <button className="btn small" onClick={() => changeSize(1)} disabled={size >= MAX_SIZE}>A+</button>
+        </span>
         {onClose && (
           <button className="btn small" onClick={onClose} title="Zurück zum Verlauf (Esc)">✕ Schließen</button>
         )}

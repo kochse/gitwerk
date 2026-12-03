@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
@@ -12,6 +12,50 @@ let watcher: FSWatcher | null = null
 let changeTimer: NodeJS.Timeout | null = null
 
 const recentFile = () => join(app.getPath('userData'), 'recent.json')
+const settingsFile = () => join(app.getPath('userData'), 'settings.json')
+
+// App-wide text size (Chromium zoom level: 0 = 100 %, each step ≈ 20 %)
+const ZOOM_MIN = -3
+const ZOOM_MAX = 5
+let zoomLevel = 0
+
+async function loadSettings(): Promise<void> {
+  try {
+    const s = JSON.parse(await readFile(settingsFile(), 'utf8'))
+    if (typeof s.zoomLevel === 'number') zoomLevel = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, s.zoomLevel))
+  } catch {
+    // no settings yet
+  }
+}
+
+function setZoom(level: number) {
+  zoomLevel = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, level))
+  win?.webContents.setZoomLevel(zoomLevel)
+  writeFile(settingsFile(), JSON.stringify({ zoomLevel })).catch(() => {})
+}
+
+function buildMenu() {
+  const isMac = process.platform === 'darwin'
+  const template: Electron.MenuItemConstructorOptions[] = [
+    ...(isMac ? [{ role: 'appMenu' as const }] : []),
+    { role: 'fileMenu' },
+    { role: 'editMenu' },
+    {
+      label: 'Darstellung',
+      submenu: [
+        { label: 'Text größer', accelerator: 'CmdOrCtrl+=', click: () => setZoom(zoomLevel + 0.5) },
+        { label: 'Text größer', accelerator: 'CmdOrCtrl+Plus', click: () => setZoom(zoomLevel + 0.5), visible: false, acceleratorWorksWhenHidden: true },
+        { label: 'Text kleiner', accelerator: 'CmdOrCtrl+-', click: () => setZoom(zoomLevel - 0.5) },
+        { label: 'Originalgröße', accelerator: 'CmdOrCtrl+0', click: () => setZoom(0) },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+        { role: 'toggleDevTools' }
+      ]
+    },
+    { role: 'windowMenu' }
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
 
 async function loadRecent(): Promise<string[]> {
   try {
@@ -176,6 +220,7 @@ function createWindow() {
     }
   })
   win.once('ready-to-show', () => win?.show())
+  win.webContents.on('did-finish-load', () => win?.webContents.setZoomLevel(zoomLevel))
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url)
     return { action: 'deny' }
@@ -188,6 +233,8 @@ function createWindow() {
 
 app.whenReady().then(async () => {
   registerIpc()
+  await loadSettings()
+  buildMenu()
   // A repository can be passed on the command line or via GITWERK_OPEN.
   const startPath = process.env.GITWERK_OPEN || process.argv.slice(app.isPackaged ? 1 : 2).find((a) => !a.startsWith('-'))
   if (startPath) await openPath(startPath).catch(() => {})
