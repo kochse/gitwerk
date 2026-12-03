@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { BranchInfo, RefsInfo } from '../../../shared/types'
+  import type { BranchInfo, PullRequest, RefsInfo, Submodule, Worktree } from '../../../shared/types'
   import { canDrop, drag, dragLeave, dragOver, endDrag, startDrag, takeDrop, type DragBranch } from '../dnd.svelte'
 
   interface Props {
@@ -17,11 +17,22 @@
     onBranchMenu: (b: BranchInfo, e: MouseEvent) => void
     onTagMenu: (tag: string, e: MouseEvent) => void
     onBranchDrop: (source: DragBranch, target: string, e: DragEvent) => void
+    worktrees: Worktree[]
+    submodules: Submodule[]
+    pulls: PullRequest[]
+    onOpenRepo: (path: string) => void
+    onAddWorktree: () => void
+    onWorktreeMenu: (w: Worktree, e: MouseEvent) => void
+    onUpdateSubmodules: () => void
+    onPull: (pr: PullRequest) => void
+    onPullMenu: (pr: PullRequest, e: MouseEvent) => void
   }
   let p: Props = $props()
 
   let open = $state<Record<string, boolean>>({})
   const local = $derived(p.refs.branches.filter((b) => !b.remote))
+  const SUB_STATE = { ' ': 'aktuell', '-': 'nicht initialisiert', '+': 'anderer Commit ausgecheckt', U: 'Konflikt' } as const
+  const base = (path: string) => path.split(/[\\/]/).pop() ?? path
   const remote = $derived(p.refs.branches.filter((b) => b.remote))
   const stop = (fn: () => void) => (e: MouseEvent) => {
     e.stopPropagation()
@@ -103,6 +114,42 @@
       {/each}
     {/if}
   {/each}
+
+  {#if p.pulls.length > 0}<div class="sec">Pull Requests</div>{/if}
+  {#each p.pulls as pr (pr.number)}
+    <div class="item" title="{pr.title}\n{pr.branch} → {pr.base} · {pr.author}{pr.draft ? ' · Entwurf' : ''}\nKlicken: auf GitHub öffnen" onclick={() => p.onPull(pr)} oncontextmenu={(e) => p.onPullMenu(pr, e)}>
+      <span class="ico pr-ico" class:draft={pr.draft}>⇄</span>
+      <span class="label"><span class="dim">#{pr.number}</span> {pr.title}</span>
+    </div>
+  {/each}
+
+  {#if p.worktrees.length > 1}
+    <div class="sec">Worktrees <button title="Neuer Worktree" onclick={p.onAddWorktree}>＋</button></div>
+    {#each p.worktrees as w (w.path)}
+      <div class="item" class:current={w.current} title="{w.path}{w.locked ? ' (gesperrt)' : ''}{w.current ? '' : '\nDoppelklick: als Tab öffnen'}"
+        ondblclick={() => !w.current && p.onOpenRepo(w.path)} oncontextmenu={(e) => p.onWorktreeMenu(w, e)}>
+        <span class="ico">{w.current ? '●' : '▣'}</span>
+        <span class="label">{w.branch ?? `detached ${w.head.slice(0, 7)}`} <span class="dim">{base(w.path)}</span></span>
+        {#if !w.current}
+          <span class="acts"><button class="iconbtn" title="Als Tab öffnen" onclick={stop(() => p.onOpenRepo(w.path))}>↗</button></span>
+        {/if}
+      </div>
+    {/each}
+  {/if}
+
+  {#if p.submodules.length > 0}
+    <div class="sec">Submodule <button title="Alle initialisieren und aktualisieren" onclick={p.onUpdateSubmodules}>↻</button></div>
+    {#each p.submodules as m (m.path)}
+      <div class="item" title="{m.path} · {SUB_STATE[m.state]} · {m.sha.slice(0, 7)}{m.state === '-' ? '' : '\nDoppelklick: als Tab öffnen'}"
+        ondblclick={() => m.state !== '-' && p.onOpenRepo(m.path)}>
+        <span class="ico sub-state s{m.state === ' ' ? 'ok' : m.state === '-' ? 'off' : m.state === '+' ? 'mod' : 'cf'}">◫</span>
+        <span class="label">{m.path}</span>
+        {#if m.state !== '-'}
+          <span class="acts"><button class="iconbtn" title="Als Tab öffnen" onclick={stop(() => p.onOpenRepo(m.path))}>↗</button></span>
+        {/if}
+      </div>
+    {/each}
+  {/if}
 
   {#if p.refs.tags.length > 0}<div class="sec">Tags</div>{/if}
   {#each p.refs.tags.slice(0, 50) as t (t)}

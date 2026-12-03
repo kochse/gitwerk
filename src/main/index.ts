@@ -2,10 +2,24 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'ele
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
-import { Repo, type Snap } from './git'
-import { generateCommitMessage, setStoredKey } from './ai'
+import { Repo, type RemoteOpts, type Snap } from './git'
+import { generateCommitMessage, proposeSplit, resolveConflict, setStoredKey, summarize } from './ai'
+import * as github from './github'
 import { CHANNEL, type GitMethod, type ThemeMode } from '../shared/rpc'
-import type { DiffSource, FileChange, PatchMode, ResetMode, Result } from '../shared/types'
+import { buildHunkPatch, itemIds, parsePatch, type FilePatch } from '../shared/patch'
+import type {
+  DiffSource,
+  FileChange,
+  GitHubInfo,
+  PatchMode,
+  RebaseStep,
+  RemoteProgress,
+  ResetMode,
+  Result,
+  SplitCommit,
+  SummarySpec,
+  Tabs,
+} from '../shared/types'
 
 let win: BrowserWindow | null = null
 let repo: Repo | null = null
@@ -15,6 +29,9 @@ let changeTimer: ReturnType<typeof setTimeout> | null = null
 const dataDir = app.getPath('userData')
 const recentFile = join(dataDir, 'recent.json')
 const settingsFile = join(dataDir, 'settings.json')
+const tabsFile = join(dataDir, 'tabs.json')
+/** Started for a test with GITWERK_OPEN: leave the user's recent list and tabs alone. */
+const ephemeral = !!process.env.GITWERK_OPEN
 
 // ---- persisted state -------------------------------------------------------
 
@@ -34,6 +51,7 @@ async function writeJson(file: string, value: unknown): Promise<void> {
 const loadRecent = () => readJson<string[]>(recentFile, [])
 
 async function addRecent(path: string): Promise<void> {
+  if (ephemeral) return
   const list = [path, ...(await loadRecent()).filter((p) => p !== path)].slice(0, 10)
   await writeJson(recentFile, list)
 }
@@ -91,6 +109,23 @@ type UndoFn = UndoEntry['run']
 
 let undoStack: UndoEntry[] = []
 
+// ---- tabs: every open repository keeps its own undo history --------------------
+
+interface Session {
+  repo: Repo
+  undo: UndoEntry[]
+}
+/** Open repositories by path, in tab order. */
+const sessions = new Map<string, Session>()
+
+function tabs(): Tabs {
+  return { tabs: [...sessions.values()].map((s) => s.repo.info), active: repo?.info.path ?? null }
+}
+
+function saveTabs() {
+  if (!ephemeral) writeJson(tabsFile, { open: [...sessions.keys()], active: repo?.info.path ?? null }).catch(() => {})
+}
+
 /** If a command stopped on conflicts, explain the next step instead of git's output. */
 async function conflictError(r: Repo, e: unknown): Promise<unknown> {
   const op = await r.operation().catch(() => null)
@@ -139,10 +174,15 @@ async function undo(): Promise<string> {
 }
 
 async function setRepo(next: Repo | null) {
-  undoStack = []
+  const prev = repo && sessions.get(repo.info.path)
+  if (prev) prev.undo = undoStack
   await watcher?.close()
   watcher = null
   repo = next
+  if (next && !sessions.has(next.info.path)) sessions.set(next.info.path, { repo: next, undo: [] })
+  undoStack = next ? sessions.get(next.info.path)!.undo : []
+  splitPlan = null
+  saveTabs()
   if (!repo) {
     win?.setTitle('Gitwerk')
     return
@@ -166,9 +206,133 @@ async function setRepo(next: Repo | null) {
 }
 
 async function openPath(path: string) {
-  const r = await Repo.open(path)
-  await setRepo(r)
+  const opened = await Repo.open(path)
+  // an open tab keeps its Repo (and undo history)
+  const r = sessions.get(opened.info.path)?.repo ?? opened
+  if (r !== repo) await setRepo(r)
   return r.info
+}
+
+async function closeTab(path: string): Promise<Tabs> {
+  const keys = [...sessions.keys()]
+  const i = keys.indexOf(path)
+  if (i === -1) return tabs()
+  if (repo?.info.path === path) {
+    const next = keys[i + 1] ?? keys[i - 1]
+    undoStack = []
+    sessions.delete(path)
+    await setRepo(next ? sessions.get(next)!.repo : null)
+  } else sessions.delete(path)
+  saveTabs()
+  return tabs()
+}
+
+// ---- network commands: progress in the window, one at a time, can be cancelled ----
+
+let remoteAbort: AbortController | null = null
+
+async function remote<T>(label: string, quiet: boolean, fn: (o: RemoteOpts) => Promise<T>): Promise<T> {
+  if (remoteAbort) throw new Error('Es läuft bereits eine Netzwerkaktion.')
+  const ac = new AbortController()
+  remoteAbort = ac
+  const send = (p: RemoteProgress) => !quiet && win?.webContents.send(CHANNEL.progress, p)
+  send({ label, stage: '', percent: null })
+  try {
+    return await fn({ signal: ac.signal, onProgress: quiet ? undefined : (stage, percent) => send({ label, stage, percent }) })
+  } catch (e) {
+    if (ac.signal.aborted) throw new Error(`${label} abgebrochen.`)
+    throw e
+  } finally {
+    remoteAbort = null
+    send(null)
+  }
+}
+
+// ---- splitting the working tree into commits (AI) --------------------------------
+
+/** The changes the last proposal was made for; applying checks they are unchanged. */
+let splitPlan: { diff: string; untracked: string[]; files: FilePatch[] } | null = null
+
+async function splitFiles(r: Repo) {
+  const { diff, untracked } = await r.workingChanges()
+  const files = parsePatch(diff)
+  const tracked = new Set(files.map((f) => f.path))
+  for (const path of untracked)
+    if (!tracked.has(path)) files.push({ path, header: [], hunks: [], whole: true, kind: 'neu' })
+  return { diff, untracked, files }
+}
+
+async function applySplit(commits: SplitCommit[]) {
+  const r = needRepo()
+  if (!splitPlan) throw new Error('Kein Vorschlag vorhanden.')
+  const now = await splitFiles(r)
+  if (now.diff !== splitPlan.diff || now.untracked.join('\0') !== splitPlan.untracked.join('\0'))
+    throw new Error('Die Änderungen haben sich seit dem Vorschlag geändert – bitte neu aufteilen lassen.')
+  const ids = new Map(itemIds(now.files).map((i) => [i.id, i]))
+  const used = new Set<string>()
+  for (const c of commits) {
+    if (!String(c.summary ?? '').trim()) throw new Error('Jeder Commit braucht eine Zusammenfassung.')
+    for (const id of c.items) {
+      if (!ids.has(id) || used.has(id)) throw new Error(`Ungültige Zuordnung: ${id}`)
+      used.add(id)
+    }
+  }
+  const files = now.files
+  splitPlan = null
+  return record(commits.length === 1 ? 'Commit' : `${commits.length} Commits`, async (r, before) => {
+    await r.unstageAll()
+    for (const c of commits) {
+      const whole: string[] = []
+      const pick = new Map<number, Set<number>>()
+      for (const id of c.items) {
+        const it = ids.get(id)!
+        if (it.hunk === null) whole.push(files[it.file].path)
+        else (pick.get(it.file) ?? pick.set(it.file, new Set()).get(it.file)!).add(it.hunk)
+      }
+      if (whole.length) await r.stage(whole)
+      const patch = buildHunkPatch(files, pick)
+      if (patch) await r.applyPatch(patch, 'stage')
+      await r.commit([c.summary.trim(), String(c.body ?? '').trim()].filter(Boolean).join('\n\n'), false)
+    }
+    const old = before.head
+    // undo: back to the old commit, all changes stay in the working tree
+    return old ? (r) => r.reset(old, 'mixed') : null
+  })
+}
+
+// ---- GitHub ------------------------------------------------------------------------
+
+async function githubRepo(r: Repo) {
+  const url = await r.remoteUrl()
+  return url ? github.parseGitHubRemote(url) : null
+}
+
+async function githubInfo(): Promise<GitHubInfo | null> {
+  const r = needRepo()
+  const gh = await githubRepo(r)
+  if (!gh) return null
+  const base: GitHubInfo = { ...gh, url: `https://github.com/${gh.owner}/${gh.repo}`, auth: false, pulls: [], current: null, compareUrl: null, checks: null, error: null }
+  const [{ branch, head }, status, def] = await Promise.all([r.snap(), r.status(), r.defaultBranch()])
+  const defName = def?.replace(/^origin\//, '') ?? null
+  if (branch && status.tracking && branch !== defName)
+    base.compareUrl = `${base.url}/compare/${defName ? encodeURIComponent(defName) + '...' : ''}${encodeURIComponent(status.tracking.replace(/^[^/]+\//, ''))}?expand=1`
+  try {
+    const p = await github.pulls(gh.owner, gh.repo)
+    base.pulls = p.pulls
+    base.auth = p.auth
+    base.current = branch ? (p.pulls.find((x) => x.branch === branch) ?? null) : null
+    if (base.current) base.compareUrl = null
+    if (head && status.tracking) base.checks = await github.checks(gh.owner, gh.repo, head)
+  } catch (e) {
+    base.error = cleanError(e)
+  }
+  return base
+}
+
+function openUrl(url: string) {
+  // only web pages, and only GitHub, so a crafted link cannot start other programs
+  if (!/^https:\/\/github\.com\//.test(url)) throw new Error('Nur GitHub-Links werden geöffnet.')
+  return shell.openExternal(url)
 }
 
 // ---- RPC handlers ------------------------------------------------------------
@@ -185,13 +349,15 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     const u = arg(url, 'URL')
     const dir = await chooseFolder()
     if (!dir) return null
-    const r = await Repo.clone(u, dir)
+    const r = await remote('Klonen', false, (o) => Repo.clone(u, dir, o))
     await setRepo(r)
     return r.info
   },
   recent: () => loadRecent(),
   current: async () => repo?.info ?? null,
   close: async () => (await setRepo(null), null),
+  tabs: async () => tabs(),
+  closeTab: (path: string) => closeTab(String(path)),
 
   status: async () => ({ ...(await needRepo().status()), undo: undoStack.at(-1)?.label ?? null }),
   log: (o: { all: boolean; limit: number }) => needRepo().log(!!o.all, Math.min(Number(o.limit) || 5000, 20000)),
@@ -326,9 +492,97 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   setAiKey: async (key: string) => (await setStoredKey(String(key ?? '')), null),
   copy: async (text: string) => (clipboard.writeText(String(text)), null),
 
-  fetch: async () => (await needRepo().fetch(), null),
-  pull: async () => (await needRepo().pull(), null),
-  push: async () => (await needRepo().push(), null),
+  fetch: async (quiet?: boolean) => {
+    const r = needRepo()
+    await remote('Fetch', !!quiet, (o) => r.fetch(o))
+    return null
+  },
+  pull: async () => {
+    const r = needRepo()
+    await remote('Pull', false, (o) => r.pull(o))
+    return null
+  },
+  push: async () => {
+    const r = needRepo()
+    await remote('Push', false, (o) => r.push(o))
+    return null
+  },
+  cancelRemote: async () => (remoteAbort?.abort(), null),
+
+  fileLog: (path: string) => needRepo().fileLog(arg(path, 'Pfad')),
+  blame: (path: string, rev?: string) => needRepo().blame(arg(path, 'Pfad'), rev ? arg(rev, 'Commit') : undefined),
+  rebasePlan: (from: string) => needRepo().rebasePlan(arg(from, 'Commit')),
+  interactiveRebase: (from: string, steps: RebaseStep[]) =>
+    record('Interaktiver Rebase', async (r, before) => {
+      if (!Array.isArray(steps)) throw new Error('Ungültige Schritte.')
+      const clean = steps.map((s) => ({ hash: arg(s.hash, 'Commit'), action: s.action, message: s.message }))
+      await r.interactiveRebase(arg(from, 'Commit'), clean)
+      return moveBack(r, before)
+    }),
+
+  worktrees: () => needRepo().worktrees(),
+  addWorktree: async (path: string, branch: string, create: boolean) => {
+    await needRepo().addWorktree(arg(path, 'Pfad'), arg(branch, 'Branch'), !!create)
+    return null
+  },
+  removeWorktree: async (path: string) => (await needRepo().removeWorktree(arg(path, 'Pfad')), null),
+  submodules: () => needRepo().submodules(),
+  updateSubmodules: async () => {
+    const r = needRepo()
+    await remote('Submodule aktualisieren', false, (o) => r.updateSubmodules(o))
+    return null
+  },
+
+  aiSplit: async () => {
+    const r = needRepo()
+    const plan = await splitFiles(r)
+    if (plan.files.length === 0) throw new Error('Keine Änderungen zum Aufteilen.')
+    const items = itemIds(plan.files).map(({ id, file, hunk }) => {
+      const f = plan.files[file]
+      const text = hunk === null ? (f.hunks.length ? [...f.header, ...f.hunks.flat()].join('\n') : `(${f.kind} file)`) : f.hunks[hunk].join('\n')
+      return { id, path: f.path, label: hunk === null ? `Datei ${f.kind}` : f.hunks[hunk][0].replace(/^(@@[^@]*@@).*$/, '$1'), text }
+    })
+    const res = await proposeSplit({ recent: await r.recentSubjects(15), items })
+    if (!('needKey' in res)) splitPlan = plan
+    return res
+  },
+  applySplit: (commits: SplitCommit[]) => {
+    if (!Array.isArray(commits) || commits.length === 0) throw new Error('Keine Commits angegeben.')
+    return applySplit(commits)
+  },
+  aiResolveConflict: async (path: string) => {
+    const r = needRepo()
+    const p = arg(path, 'Pfad')
+    const [content, ours, theirs] = await Promise.all([r.readWorkFile(p), r.sideSummary('ours'), r.sideSummary('theirs')])
+    return resolveConflict({ path: p, content, ours, theirs })
+  },
+  aiSummarize: async (spec: SummarySpec) => {
+    const r = needRepo()
+    if (spec?.kind === 'since') {
+      const from = arg(spec.from, 'Commit')
+      const parent = await r.refSha(`${from}^`).catch(() => null)
+      const t = await r.rangeText(parent, 'HEAD')
+      return summarize({ what: `${from.slice(0, 7)} bis HEAD`, ...t })
+    }
+    if (spec?.kind === 'branch') {
+      const b = arg(spec.branch, 'Branch')
+      const def = await r.defaultBranch()
+      if (!def) throw new Error('Kein Standard-Branch (main/master) gefunden.')
+      const base = await r.mergeBase(def, b)
+      const t = await r.rangeText(base, b)
+      if (!t.log.trim()) throw new Error(`„${b}“ hat keine eigenen Commits gegenüber ${def}.`)
+      return summarize({ what: `Branch ${b} gegenüber ${def}`, ...t })
+    }
+    throw new Error('Ungültiger Bereich.')
+  },
+
+  github: () => githubInfo(),
+  githubChecks: async (sha: string) => {
+    const gh = await githubRepo(needRepo())
+    return gh ? github.checks(gh.owner, gh.repo, arg(sha, 'Commit')) : null
+  },
+  setGithubToken: async (token: string) => (await github.setToken(String(token ?? '')), null),
+  openUrl: async (url: string) => (await openUrl(String(url)), null),
   stash: async (msg: string) => (await needRepo().stash(String(msg ?? '')), null),
   stashApply: async (i: number, pop: boolean) => (await needRepo().stashApply(Number(i), !!pop), null),
   stashDrop: async (i: number) => (await needRepo().stashDrop(Number(i)), null),
@@ -398,6 +652,18 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
+// ---- updates ----------------------------------------------------------------------
+
+/** Signed release builds update themselves from GitHub Releases (see package.json "publish"). */
+async function checkForUpdates() {
+  try {
+    const { default: updater } = await import('electron-updater')
+    updater.autoUpdater.checkForUpdatesAndNotify().catch(() => {})
+  } catch {
+    // no updater in this build
+  }
+}
+
 // ---- start -----------------------------------------------------------------------
 
 function createWindow(title: string) {
@@ -444,8 +710,14 @@ async function start() {
   // otherwise the most recently opened one is reopened. If it no longer
   // exists the start page is shown.
   const cliArgs = process.argv.slice(app.isPackaged ? 1 : 2).filter((a) => !a.startsWith('-'))
-  const startPath = process.env.GITWERK_OPEN || cliArgs[0] || (await loadRecent())[0]
+  const saved = ephemeral ? null : await readJson<{ open?: string[]; active?: string | null } | null>(tabsFile, null)
+  for (const p of saved?.open ?? []) {
+    const r = await Repo.open(p).catch(() => null)
+    if (r && !sessions.has(r.info.path)) sessions.set(r.info.path, { repo: r, undo: [] })
+  }
+  const startPath = process.env.GITWERK_OPEN || cliArgs[0] || (saved ? saved.active : (await loadRecent())[0])
   if (startPath) await openPath(startPath).catch(() => {})
+  if (app.isPackaged) checkForUpdates()
 
   buildMenu()
   const opened = repo as Repo | null

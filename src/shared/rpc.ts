@@ -1,7 +1,7 @@
-import type { GitApi } from './types'
+import type { GitApi, RemoteProgress } from './types'
 
 /** Methods of GitApi that are carried out in the Electron main process. */
-export type GitMethod = Exclude<keyof GitApi, 'onChanged' | 'platform'>
+export type GitMethod = Exclude<keyof GitApi, 'onChanged' | 'onProgress' | 'platform'>
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
@@ -13,6 +13,8 @@ export const CHANNEL = {
   changed: 'gitwerk:changed',
   /** main → renderer: theme chosen in the Darstellung menu */
   theme: 'gitwerk:theme',
+  /** main → renderer: progress of a network command (null when done) */
+  progress: 'gitwerk:progress',
 } as const
 
 /** What the preload script exposes as window.gitwerk. */
@@ -20,5 +22,6 @@ export interface Bridge {
   invoke(method: GitMethod, args: unknown[]): Promise<unknown>
   onChanged(cb: () => void): () => void
   onTheme(cb: (mode: ThemeMode) => void): () => void
+  onProgress(cb: (p: RemoteProgress) => void): () => void
   platform: string
 }

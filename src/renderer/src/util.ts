@@ -1,4 +1,4 @@
-import type { Result } from '../../shared/types'
+import type { Commit, Result } from '../../shared/types'
 
 export async function unwrap<T>(p: Promise<Result<T>>): Promise<T> {
   const r = await p
@@ -23,4 +23,16 @@ export function relTime(ms: number): string {
 export function splitPath(p: string): { dir: string; base: string } {
   const i = p.lastIndexOf('/')
   return i === -1 ? { dir: '', base: p } : { dir: p.slice(0, i + 1), base: p.slice(i + 1) }
+}
+
+/** Search in the history: message, author, refs or the start of the SHA. */
+export function matchesCommit(c: Commit, query: string): boolean {
+  const q = query.trim().toLowerCase()
+  return (
+    !q ||
+    c.subject.toLowerCase().includes(q) ||
+    c.author.toLowerCase().includes(q) ||
+    c.hash.startsWith(q) ||
+    c.refs.some((r) => r.toLowerCase().includes(q))
+  )
 }

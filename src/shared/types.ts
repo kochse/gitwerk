@@ -75,6 +75,105 @@ export type DiffSource =
   | { kind: 'working'; path: string; staged: boolean; untracked: boolean }
   | { kind: 'commit'; hash: string; path: string }
 
+export interface Tabs {
+  tabs: RepoInfo[]
+  /** path of the shown repository; null while the start page is shown */
+  active: string | null
+}
+
+/** Progress of fetch, pull, push, clone; null when it finished. */
+export type RemoteProgress = { label: string; stage: string; percent: number | null } | null
+
+export interface BlameLine {
+  /** line number in the file (1-based) */
+  line: number
+  text: string
+  hash: string
+  author: string
+  date: number
+  summary: string
+}
+
+export type RebaseAction = 'pick' | 'reword' | 'squash' | 'fixup' | 'drop'
+export interface RebaseStep {
+  hash: string
+  action: RebaseAction
+  /** new message for reword */
+  message?: string
+}
+
+export interface Worktree {
+  path: string
+  branch: string | null
+  head: string
+  /** the worktree this window shows */
+  current: boolean
+  locked: boolean
+}
+
+export interface Submodule {
+  path: string
+  sha: string
+  /** ' ' ok, '-' not initialized, '+' other commit checked out, 'U' conflict */
+  state: ' ' | '-' | '+' | 'U'
+}
+
+export interface SplitCommit {
+  summary: string
+  body: string
+  /** item ids: "F2" (whole file) or "F2H1" (hunk 1 of file 2) */
+  items: string[]
+}
+export interface SplitItem {
+  id: string
+  path: string
+  /** hunk header or what happens to the whole file */
+  label: string
+}
+export type AiSplitResult =
+  | { commits: SplitCommit[]; items: SplitItem[]; truncated: boolean }
+  | { needKey: true; invalid: boolean }
+
+export type AiTextResult = { text: string; truncated: boolean } | { needKey: true; invalid: boolean }
+
+export type SummarySpec = { kind: 'since'; from: string } | { kind: 'branch'; branch: string }
+
+export interface PullRequest {
+  number: number
+  title: string
+  url: string
+  /** head branch name */
+  branch: string
+  base: string
+  author: string
+  draft: boolean
+}
+
+export interface ChecksInfo {
+  state: 'success' | 'failure' | 'pending' | 'none'
+  total: number
+  failed: number
+  pending: number
+  /** page listing the checks */
+  url: string
+}
+
+export interface GitHubInfo {
+  owner: string
+  repo: string
+  url: string
+  /** whether requests are authenticated (gh CLI or stored token) */
+  auth: boolean
+  pulls: PullRequest[]
+  /** open pull request for the current branch */
+  current: PullRequest | null
+  /** where "PR erstellen" leads; null on the default branch or without a pushed branch */
+  compareUrl: string | null
+  /** checks of HEAD */
+  checks: ChecksInfo | null
+  error: string | null
+}
+
 export interface GitApi {
   openDialog(): Promise<Result<RepoInfo | null>>
   open(path: string): Promise<Result<RepoInfo>>
@@ -116,7 +215,28 @@ export interface GitApi {
   copy(text: string): Promise<Result<null>>
   deleteBranch(name: string): Promise<Result<null>>
   merge(branch: string): Promise<Result<null>>
-  fetch(): Promise<Result<null>>
+  /** quiet: no progress events (automatic fetch in the background) */
+  fetch(quiet?: boolean): Promise<Result<null>>
+  cancelRemote(): Promise<Result<null>>
+  tabs(): Promise<Result<Tabs>>
+  closeTab(path: string): Promise<Result<Tabs>>
+  fileLog(path: string): Promise<Result<Commit[]>>
+  blame(path: string, rev?: string): Promise<Result<BlameLine[]>>
+  rebasePlan(from: string): Promise<Result<Commit[]>>
+  interactiveRebase(from: string, steps: RebaseStep[]): Promise<Result<null>>
+  worktrees(): Promise<Result<Worktree[]>>
+  addWorktree(path: string, branch: string, create: boolean): Promise<Result<null>>
+  removeWorktree(path: string): Promise<Result<null>>
+  submodules(): Promise<Result<Submodule[]>>
+  updateSubmodules(): Promise<Result<null>>
+  aiSplit(): Promise<Result<AiSplitResult>>
+  applySplit(commits: SplitCommit[]): Promise<Result<null>>
+  aiResolveConflict(path: string): Promise<Result<AiTextResult>>
+  aiSummarize(spec: SummarySpec): Promise<Result<AiTextResult>>
+  github(): Promise<Result<GitHubInfo | null>>
+  githubChecks(sha: string): Promise<Result<ChecksInfo | null>>
+  setGithubToken(token: string): Promise<Result<null>>
+  openUrl(url: string): Promise<Result<null>>
   pull(): Promise<Result<null>>
   push(): Promise<Result<null>>
   stash(message: string): Promise<Result<null>>
@@ -124,5 +244,6 @@ export interface GitApi {
   stashDrop(index: number): Promise<Result<null>>
   confirm(message: string, detail: string, okLabel: string): Promise<boolean>
   onChanged(cb: () => void): () => void
+  onProgress(cb: (p: RemoteProgress) => void): () => void
   platform: string
 }

@@ -107,3 +107,104 @@ export function buildPatch(diff: string, selected: Set<number>, reverse: boolean
 export function hunkLines(lines: DiffLine[], hunk: number): number[] {
   return lines.filter((l) => l.hunk === hunk && (l.kind === 'add' || l.kind === 'del')).map((l) => l.idx)
 }
+
+// ---- word highlighting and side-by-side layout ----------------------------------
+
+export interface Span {
+  text: string
+  changed: boolean
+}
+
+const TOKEN = /\w+|\s+|[^\w\s]/g
+const MAX_TOKENS = 300
+
+function merge(spans: Span[]): Span[] {
+  const out: Span[] = []
+  for (const s of spans) {
+    const last = out[out.length - 1]
+    if (last && last.changed === s.changed) last.text += s.text
+    else if (s.text) out.push({ ...s })
+  }
+  return out
+}
+
+/** Which words differ between an old and a new line (both without the +/- marker). */
+export function wordDiff(a: string, b: string): [Span[], Span[]] {
+  const x = a.match(TOKEN) ?? []
+  const y = b.match(TOKEN) ?? []
+  if (x.length > MAX_TOKENS || y.length > MAX_TOKENS) return [[{ text: a, changed: true }], [{ text: b, changed: true }]]
+  // longest common subsequence of tokens
+  const n = x.length
+  const m = y.length
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1))
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--) dp[i][j] = x[i] === y[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
+  const left: Span[] = []
+  const right: Span[] = []
+  let i = 0
+  let j = 0
+  while (i < n && j < m) {
+    if (x[i] === y[j]) {
+      left.push({ text: x[i++], changed: false })
+      right.push({ text: y[j++], changed: false })
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) left.push({ text: x[i++], changed: true })
+    else right.push({ text: y[j++], changed: true })
+  }
+  while (i < n) left.push({ text: x[i++], changed: true })
+  while (j < m) right.push({ text: y[j++], changed: true })
+  // a line with almost nothing in common reads better without highlighting
+  // whitespace in common does not count
+  const words = (t: string[]) => t.filter((x) => /\S/.test(x)).length
+  const common = words(left.filter((s) => !s.changed).map((s) => s.text))
+  if (common === 0 || common < Math.min(words(x), words(y)) / 4) return [[{ text: a, changed: false }], [{ text: b, changed: false }]]
+  return [merge(left), merge(right)]
+}
+
+/**
+ * Pairs removed and added lines that replace each other (a run of "-" lines followed by a run of "+" lines),
+ * by raw index in both directions.
+ */
+export function pairLines(lines: DiffLine[]): Map<number, number> {
+  const pairs = new Map<number, number>()
+  for (let i = 0; i < lines.length; ) {
+    if (lines[i].kind !== 'del') {
+      i++
+      continue
+    }
+    const dels: DiffLine[] = []
+    while (i < lines.length && lines[i].kind === 'del') dels.push(lines[i++])
+    const adds: DiffLine[] = []
+    while (i < lines.length && lines[i].kind === 'add') adds.push(lines[i++])
+    for (let k = 0; k < Math.min(dels.length, adds.length); k++) {
+      pairs.set(dels[k].idx, adds[k].idx)
+      pairs.set(adds[k].idx, dels[k].idx)
+    }
+  }
+  return pairs
+}
+
+export type SideRow =
+  | { kind: 'full'; line: DiffLine }
+  | { kind: 'pair'; left: DiffLine | null; right: DiffLine | null }
+
+/** Rows for the side-by-side view: old version left, new version right. */
+export function sideBySide(lines: DiffLine[]): SideRow[] {
+  const rows: SideRow[] = []
+  for (let i = 0; i < lines.length; ) {
+    const l = lines[i]
+    if (l.kind === 'h' || l.kind === 'meta') {
+      rows.push({ kind: 'full', line: l })
+      i++
+    } else if (l.kind === 'ctx') {
+      rows.push({ kind: 'pair', left: l, right: l })
+      i++
+    } else {
+      const dels: DiffLine[] = []
+      while (i < lines.length && lines[i].kind === 'del') dels.push(lines[i++])
+      const adds: DiffLine[] = []
+      while (i < lines.length && lines[i].kind === 'add') adds.push(lines[i++])
+      for (let k = 0; k < Math.max(dels.length, adds.length); k++) rows.push({ kind: 'pair', left: dels[k] ?? null, right: adds[k] ?? null })
+    }
+  }
+  return rows
+}

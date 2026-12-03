@@ -13,8 +13,12 @@
     conflict: string | null
     onOpenConflict: (path: string) => void
     onResolve: (path: string, side: 'ours' | 'theirs') => void
+    onFileMenu: (f: FileChange, staged: boolean, e: MouseEvent) => void
+    /** asks Claude to split all changes into commits */
+    onSplit: () => void
+    splitting: boolean
   }
-  let { status, selected, onSelect, onStage, onUnstage, onDiscard, conflict, onOpenConflict, onResolve }: Props = $props()
+  let { status, selected, onSelect, onStage, onUnstage, onDiscard, conflict, onOpenConflict, onResolve, onFileMenu, onSplit, splitting }: Props = $props()
 
   const isSel = (f: FileChange, staged: boolean) =>
     selected?.kind === 'working' && selected.staged === staged && selected.path === f.path
@@ -22,6 +26,11 @@
 </script>
 
 <div class="files">
+  {#if status.staged.length + status.unstaged.length > 1 && !status.operation}
+    <button class="split-btn" disabled={splitting} onclick={onSplit} title="Claude schlägt vor, wie sich alle Änderungen auf mehrere sinnvolle Commits verteilen">
+      {#if splitting}<span class="spin"></span> Claude gruppiert die Änderungen…{:else}✨ In Commits aufteilen…{/if}
+    </button>
+  {/if}
   {#if status.conflicted.length > 0}
     <div class="sec">Konflikte ({status.conflicted.length})</div>
     {#each status.conflicted as p (p)}
@@ -40,7 +49,7 @@
     {/if}
   </div>
   {#each status.staged as f ('s' + f.path)}
-    <FileRow {f} on={isSel(f, true)} onclick={() => onSelect(f, true)}>
+    <FileRow {f} on={isSel(f, true)} onclick={() => onSelect(f, true)} oncontext={(e) => onFileMenu(f, true, e)}>
       <button class="iconbtn" title="Unstage" onclick={(e) => { e.stopPropagation(); onUnstage([f.path]) }}>−</button>
     </FileRow>
   {/each}
@@ -52,7 +61,7 @@
     {/if}
   </div>
   {#each status.unstaged as f ('u' + f.path)}
-    <FileRow {f} on={isSel(f, false)} onclick={() => onSelect(f, false)}>
+    <FileRow {f} on={isSel(f, false)} onclick={() => onSelect(f, false)} oncontext={(e) => onFileMenu(f, false, e)}>
       <button class="iconbtn" title="Änderungen verwerfen" onclick={(e) => { e.stopPropagation(); onDiscard(f) }}>↺</button>
       <button class="iconbtn" title="Stage" onclick={(e) => { e.stopPropagation(); onStage([f.path]) }}>＋</button>
     </FileRow>

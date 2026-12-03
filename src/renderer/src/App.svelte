@@ -1,8 +1,35 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import type { BranchInfo, Commit, CommitDetails, DiffSource, FileChange, PatchMode, RefsInfo, RepoInfo, ResetMode, StatusInfo } from '../../shared/types'
+  import type {
+    AiSplitResult,
+    BranchInfo,
+    ChecksInfo,
+    Commit,
+    CommitDetails,
+    DiffSource,
+    FileChange,
+    GitHubInfo,
+    PatchMode,
+    PullRequest,
+    RebaseStep,
+    RefsInfo,
+    RemoteProgress,
+    RepoInfo,
+    ResetMode,
+    SplitCommit,
+    StatusInfo,
+    Submodule,
+    SummarySpec,
+    Tabs,
+    Worktree,
+  } from '../../shared/types'
   import { api } from './api'
-  import { unwrap } from './util'
+  import { matchesCommit, unwrap } from './util'
+  import CommandPalette, { type Command } from './components/CommandPalette.svelte'
+  import RebaseModal from './components/RebaseModal.svelte'
+  import FileView from './components/FileView.svelte'
+  import SplitModal from './components/SplitModal.svelte'
+  import TextModal from './components/TextModal.svelte'
   import History from './components/History.svelte'
   import Sidebar from './components/Sidebar.svelte'
   import DiffView from './components/DiffView.svelte'
@@ -13,7 +40,7 @@
   import ContextMenu, { type MenuItem, type MenuSpec } from './components/ContextMenu.svelte'
   import ConflictView from './components/ConflictView.svelte'
   import { drag, type DragBranch } from './dnd.svelte'
-  import { cycleTheme, theme, THEME_LABEL } from './theme.svelte'
+  import { cycleTheme, setTheme, theme, THEME_LABEL } from './theme.svelte'
   import type { FileKey } from './components/types'
 
   const LOG_LIMIT = 5000
@@ -34,7 +61,7 @@
   let filter = $state('')
   let tab = $state<'changes' | 'commit'>('changes')
   let selCommit = $state<string | null>(null)
-  let scrollTo = $state<{ hash: string; n: number } | null>(null)
+  let scrollTo = $state<{ hash: string; n: number; nearest?: boolean } | null>(null)
   let details = $state.raw<CommitDetails | null>(null)
   let file = $state.raw<{ key: FileKey; src: DiffSource } | null>(null)
   let diff = $state<string | null>(null)
@@ -46,6 +73,22 @@
   let conflict = $state<string | null>(null) // conflicted file open in the editor
   let tick = $state(0) // bumps whenever the working tree was re-read
   let toastId = 0
+
+  let tabsInfo = $state.raw<Tabs>({ tabs: [], active: null })
+  let progress = $state.raw<RemoteProgress>(null)
+  let palette = $state(false)
+  let rebase = $state.raw<{ from: string; branch: string; commits: Commit[] } | null>(null)
+  let fileView = $state.raw<{ path: string; mode: 'history' | 'blame' } | null>(null)
+  let split = $state.raw<Extract<AiSplitResult, { commits: SplitCommit[] }> | null>(null)
+  let splitting = $state(false)
+  let textOut = $state.raw<{ title: string; text: string; hint?: string } | null>(null)
+  let worktrees = $state.raw<Worktree[]>([])
+  let submodules = $state.raw<Submodule[]>([])
+  let gh = $state.raw<GitHubInfo | null>(null)
+  let selChecks = $state.raw<ChecksInfo | null>(null)
+  const AUTO_FETCH_KEY = 'gitwerk.autoFetch'
+  const AUTO_FETCH_MS = 5 * 60 * 1000
+  let autoFetch = $state(localStorage.getItem(AUTO_FETCH_KEY) !== '0')
 
   const isMac = api.platform === 'darwin'
   const changeCount = $derived(status ? status.staged.length + status.unstaged.length + status.conflicted.length : 0)
@@ -79,6 +122,11 @@
       commits = l
       refs = r
       tick++
+      // side lists: failures here should not hide the main data
+      Promise.all([unwrap(api.worktrees()).catch(() => []), unwrap(api.submodules()).catch(() => [])]).then(([w, m]) => {
+        worktrees = w
+        submodules = m
+      })
     } catch (e) {
       toast((e as Error).message)
     }
@@ -100,10 +148,85 @@
     }
   }
 
-  // A repository may already be open (command line argument)
+  // A repository may already be open (command line argument, restored tabs)
   unwrap(api.current())
     .then((r) => r && (repo = r))
     .catch(() => {})
+
+  // Tabs follow the open repository
+  $effect(() => {
+    repo
+    unwrap(api.tabs())
+      .then((t) => (tabsInfo = t))
+      .catch(() => {})
+  })
+
+  // Progress of fetch, pull, push, clone
+  $effect(() => api.onProgress((p) => (progress = p)))
+
+  // GitHub: pull requests and CI of HEAD; on open, every minute and after network actions
+  let ghSeq = 0
+  function loadGithub() {
+    if (!repo) return
+    const seq = ++ghSeq
+    unwrap(api.github())
+      .then((g) => seq === ghSeq && (gh = g))
+      .catch(() => seq === ghSeq && (gh = null))
+  }
+  $effect(() => {
+    if (!repo) return
+    gh = null
+    untrack(loadGithub)
+    const t = setInterval(loadGithub, 60_000)
+    return () => clearInterval(t)
+  })
+
+  // CI status of the selected commit
+  $effect(() => {
+    const hash = selCommit
+    selChecks = null
+    if (!hash || !gh) return
+    let live = true
+    const t = setTimeout(() => {
+      unwrap(api.githubChecks(hash))
+        .then((c) => live && (selChecks = c))
+        .catch(() => {})
+    }, 300)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  })
+
+  // Automatic fetch in the background, with a note when remote branches moved
+  async function backgroundFetch() {
+    if (!repo || busy || progress || refs.remotes.length === 0) return
+    const before = new Map(refs.branches.filter((b) => b.remote).map((b) => [b.name, b.commit]))
+    try {
+      await unwrap(api.fetch(true))
+    } catch {
+      return // offline or no access: try again next time
+    }
+    await refresh()
+    const moved = refs.branches.filter((b) => b.remote && before.get(b.name) !== b.commit).map((b) => b.name)
+    if (moved.length) toast(`Neue Commits auf ${moved.slice(0, 3).join(', ')}${moved.length > 3 ? ` und ${moved.length - 3} weiteren` : ''}`, true)
+    loadGithub()
+  }
+  $effect(() => {
+    if (!repo || !autoFetch) return
+    const first = setTimeout(backgroundFetch, 15_000)
+    const t = setInterval(backgroundFetch, AUTO_FETCH_MS)
+    return () => {
+      clearTimeout(first)
+      clearInterval(t)
+    }
+  })
+
+  function toggleAutoFetch() {
+    autoFetch = !autoFetch
+    localStorage.setItem(AUTO_FETCH_KEY, autoFetch ? '1' : '0')
+    toast(autoFetch ? 'Automatischer Fetch an (alle 5 Minuten)' : 'Automatischer Fetch aus', true)
+  }
 
   // Recent list for the start page
   $effect(() => {
@@ -170,11 +293,12 @@
 
   // Esc closes the diff or conflict editor and returns to the history
   $effect(() => {
-    if (!file && !conflict) return
+    if (!file && !conflict && !fileView) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !prompt && !menu) {
+      if (e.key === 'Escape' && !prompt && !menu && !palette && !rebase && !split && !textOut) {
         file = null
         conflict = null
+        fileView = null
       }
     }
     window.addEventListener('keydown', onKey)
@@ -194,6 +318,53 @@
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   })
+
+  // ⌘K / Ctrl+K: command palette. Arrow keys / j k move through the history or the file list,
+  // Enter opens the first file of a commit, S stages or unstages the selected file.
+  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut))
+  $effect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = isMac ? e.metaKey : e.ctrlKey
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        if (!prompt && !rebase && !split && !textOut) palette = !palette
+        return
+      }
+      if (mod || e.altKey || !repo || modalOpen || conflict) return
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+      const key = e.key
+      if (key === 'ArrowDown' || key === 'j') move(1)
+      else if (key === 'ArrowUp' || key === 'k') move(-1)
+      else if (key === 'Enter' && tab === 'commit' && details?.files[0] && !file) selectCommitFile(details.files[0])
+      else if ((key === 's' || key === 'S') && file?.key.kind === 'working') {
+        const k = file.key
+        if (k.staged) run('Unstage…', () => unwrap(api.unstage([k.path])))
+        else run('Stage…', () => unwrap(api.stage([k.path])))
+      } else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  function move(delta: number) {
+    if (tab === 'changes' && status) {
+      const list = [...status.staged.map((f) => ({ f, staged: true })), ...status.unstaged.map((f) => ({ f, staged: false }))]
+      if (list.length === 0) return
+      const k = file?.key.kind === 'working' ? file.key : null
+      const i = k ? list.findIndex((x) => x.staged === k.staged && x.f.path === k.path) : -1
+      const next = list[Math.max(0, Math.min(list.length - 1, i === -1 ? (delta > 0 ? 0 : list.length - 1) : i + delta))]
+      selectWorking(next.f, next.staged)
+      return
+    }
+    const list = filter.trim() ? commits.filter((c) => matchesCommit(c, filter)) : commits
+    if (list.length === 0) return
+    const i = selCommit ? list.findIndex((c) => c.hash === selCommit) : -1
+    const next = list[Math.max(0, Math.min(list.length - 1, i === -1 ? 0 : i + delta))]
+    onSelectCommit(next.hash)
+    scrollTo = { hash: next.hash, n: (scrollTo?.n ?? 0) + 1, nearest: true }
+  }
 
   // While a branch is dragged, a hint follows the cursor
   $effect(() => {
@@ -215,11 +386,15 @@
       busy = 'Öffne…'
       const r = await fn()
       if (!r) return
+      if (r.path !== repo?.path) {
+        selCommit = null
+        file = null
+        conflict = null
+        fileView = null
+        filter = ''
+        tab = 'changes'
+      }
       repo = r
-      selCommit = null
-      file = null
-      filter = ''
-      tab = 'changes'
     } catch (e) {
       toast((e as Error).message)
     } finally {
@@ -227,12 +402,38 @@
     }
   }
 
-  async function closeRepo() {
-    await api.close()
+  function clearRepo() {
     repo = null
     status = null
     commits = []
     refs = EMPTY_REFS
+    worktrees = []
+    submodules = []
+    gh = null
+    file = null
+    conflict = null
+    fileView = null
+    selCommit = null
+  }
+
+  /** "+" tab: the start page, the open tabs stay. */
+  async function newTab() {
+    await api.close()
+    clearRepo()
+    tabsInfo = await unwrap(api.tabs()).catch(() => tabsInfo)
+  }
+
+  const switchTab = (path: string) => path !== repo?.path && openRepo(() => unwrap(api.open(path)))
+
+  async function closeTab(path: string) {
+    try {
+      const t = await unwrap(api.closeTab(path))
+      tabsInfo = t
+      if (!t.active) clearRepo()
+      else if (t.active !== repo?.path) await openRepo(() => unwrap(api.current()))
+    } catch (e) {
+      toast((e as Error).message)
+    }
   }
 
   function selectWorking(f: FileChange, staged: boolean) {
@@ -248,10 +449,51 @@
     file = { key: { kind: 'commit', hash: details.hash, path: f.path }, src: { kind: 'commit', hash: details.hash, path: f.path } }
   }
 
+  function openFileView(path: string, mode: 'history' | 'blame') {
+    file = null
+    conflict = null
+    fileView = { path, mode }
+  }
+
+  function fileMenu(path: string, e: MouseEvent, extra: MenuItem[] = []) {
+    openMenu(e, [
+      ...extra,
+      { label: 'Datei-Historie', action: () => openFileView(path, 'history') },
+      { label: 'Blame', action: () => openFileView(path, 'blame') },
+      { sep: true },
+      { label: 'Pfad kopieren', action: () => copy(path, 'Pfad') },
+    ])
+  }
+
+  function workingFileMenu(f: FileChange, staged: boolean, e: MouseEvent) {
+    const extra: MenuItem[] = staged
+      ? [{ label: 'Unstage', action: () => run('Unstage…', () => unwrap(api.unstage([f.path]))) }]
+      : [
+          { label: 'Stage', action: () => run('Stage…', () => unwrap(api.stage([f.path]))) },
+          { label: 'Änderungen verwerfen…', danger: true, action: () => discard(f) },
+        ]
+    fileMenu(f.path, e, [...extra, { sep: true }])
+  }
+
   function onSelectCommit(hash: string) {
     selCommit = hash
     tab = 'commit'
     file = null
+    fileView = null
+  }
+
+  /** From the file history: what a commit changed in that file. */
+  function showFileInCommit(hash: string, path: string) {
+    selCommit = hash
+    tab = 'commit'
+    fileView = null
+    file = { key: { kind: 'commit', hash, path }, src: { kind: 'commit', hash, path } }
+    scrollTo = { hash, n: (scrollTo?.n ?? 0) + 1 }
+  }
+
+  function selectAndShow(hash: string) {
+    onSelectCommit(hash)
+    scrollTo = { hash, n: (scrollTo?.n ?? 0) + 1 }
   }
 
   function jump(name: string) {
@@ -266,6 +508,7 @@
     tab = t
     file = null
     conflict = null
+    fileView = null
   }
 
   function openConflict(path: string) {
@@ -380,6 +623,202 @@
     }
   }
 
+  /** Handles "no API key" answers; returns true if the call can go on. */
+  function keyOk(r: object | { needKey: true; invalid: boolean }): boolean {
+    if (!('needKey' in r)) return true
+    const invalid = !!(r as { invalid?: boolean }).invalid
+    askAiKey(invalid)
+    toast(invalid ? 'Der API-Schlüssel wurde abgelehnt.' : 'Für KI-Funktionen wird ein Anthropic-API-Schlüssel benötigt.')
+    return false
+  }
+
+  async function aiSplit() {
+    if (splitting) return
+    splitting = true
+    try {
+      const r = await unwrap(api.aiSplit())
+      if (keyOk(r) && 'commits' in r) split = r
+    } catch (e) {
+      toast((e as Error).message)
+    } finally {
+      splitting = false
+    }
+  }
+
+  const applySplit = (commits: SplitCommit[]) =>
+    run('Commits…', () => unwrap(api.applySplit(commits)), commits.length === 1 ? 'Commit erstellt' : `${commits.length} Commits erstellt`)
+
+  async function aiConflict(path: string): Promise<string | null> {
+    try {
+      const r = await unwrap(api.aiResolveConflict(path))
+      return keyOk(r) && 'text' in r ? r.text : null
+    } catch (e) {
+      toast((e as Error).message)
+      return null
+    }
+  }
+
+  async function aiSummarize(spec: SummarySpec, title: string) {
+    busy = 'Claude fasst zusammen…'
+    try {
+      const r = await unwrap(api.aiSummarize(spec))
+      if (keyOk(r) && 'text' in r)
+        textOut = { title, text: r.text, hint: r.truncated ? 'Großer Diff – Claude hat nur einen Teil davon gesehen, dazu alle Commit-Nachrichten.' : 'Von Claude geschrieben – vor dem Verwenden prüfen.' }
+    } catch (e) {
+      toast((e as Error).message)
+    } finally {
+      busy = null
+    }
+  }
+
+  // ---- interactive rebase -----------------------------------------------------------
+
+  async function startRebase(c: Commit) {
+    if (!current) return toast('Interaktiver Rebase braucht einen ausgecheckten Branch.')
+    try {
+      const list = await unwrap(api.rebasePlan(c.hash))
+      if (list.length === 0) return toast('Keine Commits zum Umsortieren.')
+      rebase = { from: c.hash, branch: current, commits: list }
+    } catch (e) {
+      toast((e as Error).message)
+    }
+  }
+
+  const doRebase = (from: string, steps: RebaseStep[]) =>
+    run('Rebase…', () => unwrap(api.interactiveRebase(from, steps)), 'Rebase abgeschlossen')
+
+  // ---- worktrees, GitHub ---------------------------------------------------------------
+
+  function addWorktree(branch?: string) {
+    if (!repo) return
+    const parent = repo.path.replace(/[\\/][^\\/]+$/, '')
+    const exists = (b: string) => localSet.has(b)
+    prompt = {
+      title: branch ? `„${branch}“ als Worktree auschecken` : 'Neuer Worktree',
+      hint: branch
+        ? 'Ein zweiter Ordner mit diesem Branch – gleichzeitig mit dem aktuellen bearbeitbar.'
+        : 'Name eines bestehenden oder neuen Branches. Der Ordner entsteht neben dem Repository.',
+      placeholder: 'z. B. feature/neues-feature',
+      initial: branch ?? '',
+      okLabel: 'Worktree anlegen',
+      onSubmit: (name) => {
+        const b = name.trim()
+        if (!b) return
+        const path = `${parent}/${repo!.name}-${b.replace(/[^\w.-]+/g, '-')}`
+        run('Worktree…', async () => {
+          await unwrap(api.addWorktree(path, b, !exists(b)))
+          await openRepo(() => unwrap(api.open(path)))
+        }, `Worktree ${b} angelegt`)
+      },
+    }
+  }
+
+  function worktreeMenu(w: Worktree, e: MouseEvent) {
+    const items: MenuItem[] = [{ label: 'Pfad kopieren', action: () => copy(w.path, 'Pfad') }]
+    if (!w.current) {
+      items.unshift({ label: 'Als Tab öffnen', action: () => openRepo(() => unwrap(api.open(w.path))) }, { sep: true })
+      items.push(
+        { sep: true },
+        {
+          label: 'Worktree entfernen…',
+          danger: true,
+          disabled: w.locked,
+          action: async () => {
+            const ok = await api.confirm(`Worktree „${w.path}“ entfernen?`, 'Der Ordner wird gelöscht. Nur möglich ohne uncommittete Änderungen; der Branch bleibt.', 'Entfernen')
+            if (!ok) return
+            const open = tabsInfo.tabs.find((t) => t.path === w.path)
+            if (open) await closeTab(open.path)
+            run('Entferne…', () => unwrap(api.removeWorktree(w.path)), 'Worktree entfernt')
+          },
+        }
+      )
+    }
+    openMenu(e, items)
+  }
+
+  const openUrl = (url: string) => run('Öffne…', () => unwrap(api.openUrl(url)))
+
+  function pullMenu(pr: PullRequest, e: MouseEvent) {
+    const remoteName = refs.branches.find((b) => b.remote && b.name.endsWith('/' + pr.branch))
+    openMenu(e, [
+      { heading: `#${pr.number} ${pr.branch} → ${pr.base}` },
+      { label: 'Auf GitHub öffnen', action: () => openUrl(pr.url) },
+      ...(remoteName ? [{ label: 'Branch auschecken', action: () => checkout(remoteName) }] : []),
+      { label: 'Link kopieren', action: () => copy(pr.url, 'Link') },
+    ])
+  }
+
+  function setGithubToken() {
+    prompt = {
+      title: 'GitHub-Token',
+      hint: 'Für private Repositories und mehr Anfragen. Ohne Token nutzt Gitwerk „gh auth token“, falls die GitHub CLI angemeldet ist. Leer speichern, um ihn zu entfernen.',
+      placeholder: 'github_pat_…',
+      okLabel: 'Speichern',
+      secret: true,
+      allowEmpty: true,
+      onSubmit: (t) =>
+        run('Speichere…', async () => {
+          await unwrap(api.setGithubToken(t))
+          loadGithub()
+        }, t ? 'GitHub-Token gespeichert' : 'GitHub-Token entfernt'),
+    }
+  }
+
+  // ---- network actions with progress ---------------------------------------------
+
+  const fetchNow = () => run('Fetch…', async () => (await unwrap(api.fetch()), loadGithub()), 'Fetch abgeschlossen')
+  const pullNow = () => run('Pull…', () => unwrap(api.pull()), 'Pull abgeschlossen')
+  const pushNow = () => run('Push…', async () => (await unwrap(api.push()), loadGithub()), 'Push abgeschlossen')
+
+  // ---- command palette --------------------------------------------------------------
+
+  const commands = $derived.by((): Command[] => {
+    const A = 'Aktion'
+    const list: Command[] = [
+      { group: A, label: 'Repository öffnen…', run: () => openRepo(() => unwrap(api.openDialog())) },
+      { group: A, label: 'Repository klonen…', run: clone },
+      { group: A, label: 'Neuer Tab (Startseite)', run: newTab },
+    ]
+    if (repo) {
+      list.push(
+        { group: A, label: 'Fetch', hint: 'alle Remotes', run: fetchNow },
+        { group: A, label: 'Pull', run: pullNow },
+        { group: A, label: 'Push', run: pushNow },
+        { group: A, label: 'Neuer Branch…', run: newBranch },
+        { group: A, label: 'Änderungen stashen…', run: stash },
+        { group: A, label: 'Rückgängig', hint: status?.undo ?? 'nichts', run: () => status?.undo && undo() },
+        { group: A, label: 'Änderungen in Commits aufteilen (KI)', run: aiSplit },
+        { group: A, label: 'Änderungen anzeigen', run: () => setTab('changes') },
+        { group: A, label: 'Neuer Worktree…', run: () => addWorktree() },
+        { group: A, label: autoFetch ? 'Automatischen Fetch ausschalten' : 'Automatischen Fetch einschalten', run: toggleAutoFetch },
+        { group: A, label: `Tab schließen: ${repo.name}`, run: () => closeTab(repo!.path) },
+      )
+      if (submodules.length) list.push({ group: A, label: 'Submodule aktualisieren', run: updateSubmodules })
+      if (current && commits.length) list.push({ group: A, label: `Branch „${current}“ zusammenfassen (KI)`, run: () => aiSummarize({ kind: 'branch', branch: current! }, `Zusammenfassung: ${current}`) })
+      if (gh) {
+        list.push({ group: A, label: 'Repository auf GitHub öffnen', run: () => openUrl(gh!.url) })
+        if (gh.current) list.push({ group: A, label: `Pull Request #${gh.current.number} öffnen`, run: () => openUrl(gh!.current!.url) })
+        if (gh.compareUrl) list.push({ group: A, label: 'Pull Request erstellen', run: () => openUrl(gh!.compareUrl!) })
+        list.push({ group: A, label: 'GitHub-Token festlegen…', run: setGithubToken })
+      }
+    }
+    list.push(
+      { group: A, label: 'Erscheinungsbild: System', run: () => setTheme('system') },
+      { group: A, label: 'Erscheinungsbild: Hell', run: () => setTheme('light') },
+      { group: A, label: 'Erscheinungsbild: Dunkel', run: () => setTheme('dark') },
+      { group: A, label: 'Anthropic-API-Schlüssel festlegen…', run: () => askAiKey(false) },
+    )
+    for (const t of tabsInfo.tabs) if (t.path !== repo?.path) list.push({ group: 'Tab', label: t.name, hint: t.path, run: () => switchTab(t.path) })
+    for (const p of recent) if (!tabsInfo.tabs.some((t) => t.path === p)) list.push({ group: 'Zuletzt', label: p.split(/[\\/]/).pop() ?? p, hint: p, run: () => openRepo(() => unwrap(api.open(p))) })
+    for (const b of refs.branches) if (!b.current) list.push({ group: b.remote ? 'Remote' : 'Branch', label: b.name, hint: 'auschecken', run: () => checkout(b) })
+    for (const t of refs.tags) list.push({ group: 'Tag', label: t, hint: 'springen', run: () => jump(t) })
+    for (const c of commits.slice(0, 2000)) list.push({ group: 'Commit', label: c.subject, hint: `${c.hash.slice(0, 7)} · ${c.author}`, run: () => selectAndShow(c.hash) })
+    if (status) for (const f of [...status.unstaged, ...status.staged]) list.push({ group: 'Datei', label: f.path, hint: 'Historie', run: () => openFileView(f.path, 'history') })
+    return list
+  })
+
+  const updateSubmodules = () => run('Submodule…', () => unwrap(api.updateSubmodules()), 'Submodule aktualisiert')
+
   // ---- context menus -----------------------------------------------------------
 
   const copy = (text: string, what: string) => run('Kopiere…', () => unwrap(api.copy(text)), `${what} kopiert`)
@@ -435,6 +874,7 @@
       { sep: true },
       { label: `Cherry-Pick in „${target}“`, disabled: rewriting, action: () => run('Cherry-Pick…', () => unwrap(api.cherryPick(c.hash)), `${short} übernommen`) },
       { label: 'Commit revertieren', disabled: rewriting, action: () => run('Revert…', () => unwrap(api.revert(c.hash)), `${short} revertiert`) },
+      { label: `Interaktiv rebasen ab hier…`, disabled: rewriting || !current, action: () => startRebase(c) },
       { sep: true },
       { heading: `„${target}“ hierher zurücksetzen` },
       { label: 'Soft – Änderungen bleiben gestaged', disabled: rewriting, action: () => resetTo(c, 'soft') },
@@ -443,6 +883,9 @@
       { sep: true },
       { label: 'SHA kopieren', action: () => copy(c.hash, 'SHA') },
       { label: 'Nachricht kopieren', action: () => copy(c.subject, 'Nachricht') },
+      { sep: true },
+      { label: '✨ Änderungen seit hier zusammenfassen', action: () => aiSummarize({ kind: 'since', from: c.hash }, `Zusammenfassung seit ${short}`) },
+      ...(gh ? [{ label: 'Auf GitHub öffnen', action: () => openUrl(`${gh!.url}/commit/${c.hash}`) }] : []),
     ]
     openMenu(e, items)
   }
@@ -485,8 +928,12 @@
         },
         { label: 'Löschen…', danger: true, disabled: b.current, action: () => deleteBranch(b) }
       )
+      if (!b.current) items.push({ label: 'Als Worktree auschecken…', action: () => addWorktree(b.name) })
     }
-    items.push({ sep: true }, { label: 'Name kopieren', action: () => copy(b.name, 'Name') })
+    items.push({ sep: true }, { label: '✨ Branch zusammenfassen', action: () => aiSummarize({ kind: 'branch', branch: b.name }, `Zusammenfassung: ${b.name}`) })
+    const pr = gh?.pulls.find((p) => p.branch === (b.remote ? b.name.replace(/^[^/]+\//, '') : b.name))
+    if (pr) items.push({ label: `Pull Request #${pr.number} öffnen`, action: () => openUrl(pr.url) })
+    items.push({ label: 'Name kopieren', action: () => copy(b.name, 'Name') })
     openMenu(e, items)
   }
 
@@ -532,9 +979,38 @@
   }
 </script>
 
+{#snippet tabStrip()}
+  <div class="rtabs">
+    {#each tabsInfo.tabs as t (t.path)}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div class="rtab" class:on={t.path === repo?.path} title={t.path} onclick={() => switchTab(t.path)}
+        onauxclick={(e) => e.button === 1 && closeTab(t.path)}>
+        <span class="rtab-name">{t.name}</span>
+        <button class="rtab-x" title="Tab schließen" onclick={(e) => { e.stopPropagation(); closeTab(t.path) }}>×</button>
+      </div>
+    {/each}
+    <button class="rtab-add" class:on={!repo} title="Weiteres Repository öffnen" onclick={newTab}>＋</button>
+  </div>
+{/snippet}
+
+{#snippet progressPill()}
+  {#if progress}
+    <div class="progress" title={progress.stage || progress.label}>
+      <span class="progress-label">{progress.label}{#if progress.stage} · {progress.stage}{/if}{#if progress.percent !== null} {progress.percent} %{/if}</span>
+      <span class="progress-bar"><span class:indet={progress.percent === null} style:width="{progress.percent ?? 30}%"></span></span>
+      <button class="iconbtn" title="Abbrechen" onclick={() => api.cancelRemote()}>✕</button>
+    </div>
+  {/if}
+{/snippet}
+
 <div class="app">
   {#if !repo}
-    <div class="titlebar" class:mac={isMac}><div class="spacer"></div></div>
+    <div class="titlebar" class:mac={isMac}>
+      {#if tabsInfo.tabs.length > 0}{@render tabStrip()}{/if}
+      <div class="spacer"></div>
+      {@render progressPill()}
+    </div>
     <div class="welcome">
       <div class="card">
         <h1>Git<span>werk</span></h1>
@@ -544,6 +1020,7 @@
           <button class="btn" onclick={clone}>Klonen…</button>
           {#if busy}<span class="spin"></span>{/if}
         </div>
+        <p class="dim kbd-hint">{isMac ? '⌘' : 'Strg+'}K öffnet die Befehlspalette</p>
         {#if recent.length > 0}
           <div class="recent">
             <div class="sec" style="padding: 8px 10px 4px">Zuletzt geöffnet</div>
@@ -559,23 +1036,35 @@
     </div>
   {:else}
     <div class="titlebar" class:mac={isMac}>
-      <button class="repo-name" title="Anderes Repository öffnen" onclick={closeRepo}>
-        📁 {repo.name} <span class="dim">▾</span>
-      </button>
+      {@render tabStrip()}
       <div class="chip" title={status?.tracking ? `verfolgt ${status.tracking}` : 'kein Upstream'}>
         <span class="dot" style:background={status?.detached ? 'var(--yellow)' : undefined}></span>
         ⎇ {status?.detached ? 'detached HEAD' : (status?.branch ?? '…')}
       </div>
+      {#if gh?.current}
+        <button class="chip gh-chip" onclick={() => openUrl(gh!.current!.url)} title="{gh.current.title}\nAuf GitHub öffnen">⇄ #{gh.current.number}</button>
+      {:else if gh?.compareUrl}
+        <button class="chip gh-chip" onclick={() => openUrl(gh!.compareUrl!)} title="Pull Request für diesen Branch auf GitHub erstellen">⇄ PR erstellen</button>
+      {/if}
+      {#if gh?.checks && gh.checks.state !== 'none'}
+        <button class="ci-dot ci-{gh.checks.state}" onclick={() => openUrl(gh!.checks!.url)}
+          title="CI für HEAD: {gh.checks.state === 'success' ? 'alle erfolgreich' : gh.checks.state === 'failure' ? `${gh.checks.failed} fehlgeschlagen` : `${gh.checks.pending} laufen noch`} ({gh.checks.total} Checks)">
+          {gh.checks.state === 'success' ? '✓' : gh.checks.state === 'failure' ? '✕' : '●'}
+        </button>
+      {/if}
+      {#if gh?.error}<span class="gh-err" title={gh.error}>GitHub ⚠</span>{/if}
       {#if busy}<span class="spin" title={busy}></span>{/if}
       <div class="spacer"></div>
+      {@render progressPill()}
+      <button class="btn icon-only" onclick={() => (palette = true)} title="Befehlspalette ({isMac ? '⌘' : 'Strg+'}K)">⌘K</button>
       <button class="btn" disabled={!!busy || !status?.undo} onclick={undo} title={status?.undo ? `Rückgängig: ${status.undo} (${isMac ? '⌘' : 'Strg+'}Z)` : 'Nichts zum Rückgängigmachen'}>
         ↶ Rückgängig
       </button>
-      <button class="btn" disabled={!!busy || !hasRemote} onclick={() => run('Fetch…', () => unwrap(api.fetch()), 'Fetch abgeschlossen')}>↓ Fetch</button>
-      <button class="btn" disabled={!!busy || !status?.tracking} onclick={() => run('Pull…', () => unwrap(api.pull()), 'Pull abgeschlossen')}>
+      <button class="btn" disabled={!!busy || !hasRemote} onclick={fetchNow}>↓ Fetch</button>
+      <button class="btn" disabled={!!busy || !status?.tracking} onclick={pullNow}>
         ⇣ Pull {#if status?.behind}<b>{status.behind}</b>{/if}
       </button>
-      <button class="btn" disabled={!!busy || !hasRemote} onclick={() => run('Push…', () => unwrap(api.push()), 'Push abgeschlossen')}>
+      <button class="btn" disabled={!!busy || !hasRemote} onclick={pushNow}>
         ⇡ Push {#if status?.ahead}<b>{status.ahead}</b>{/if}
       </button>
       <button class="btn" disabled={!!busy} onclick={newBranch}>⑂ Branch</button>
@@ -613,6 +1102,15 @@
         onBranchMenu={branchMenu}
         onTagMenu={tagMenu}
         onBranchDrop={branchDrop}
+        {worktrees}
+        {submodules}
+        pulls={gh?.pulls ?? []}
+        onOpenRepo={(p) => openRepo(() => unwrap(api.open(p.startsWith('/') || /^[A-Za-z]:/.test(p) ? p : `${repo!.path}/${p}`)))}
+        onAddWorktree={() => addWorktree()}
+        onWorktreeMenu={worktreeMenu}
+        onUpdateSubmodules={updateSubmodules}
+        onPull={(pr) => openUrl(pr.url)}
+        onPullMenu={pullMenu}
       />
 
       <section class="hist">
@@ -642,6 +1140,20 @@
               onSave={(content) => run('Speichere…', () => unwrap(api.saveResolved(conflict!, content)), 'Konflikt gelöst')}
               onTake={(side) => resolve(conflict!, side)}
               onClose={() => (conflict = null)}
+              onSuggest={() => aiConflict(conflict!)}
+            />
+          </div>
+        {:else if fileView}
+          {@const fv = fileView}
+          <div class="diff-overlay">
+            <FileView
+              path={fv.path}
+              initialMode={fv.mode}
+              loadLog={() => unwrap(api.fileLog(fv.path))}
+              loadBlame={(rev) => unwrap(api.blame(fv.path, rev))}
+              onDiff={(hash) => showFileInCommit(hash, fv.path)}
+              onCommit={selectAndShow}
+              onClose={() => (fileView = null)}
             />
           </div>
         {:else if file}
@@ -654,6 +1166,7 @@
               {stageMode}
               onPatch={applyPatch}
               onClose={() => (file = null)}
+              onFileView={file.key.kind === 'working' && file.src.kind === 'working' && file.src.untracked ? undefined : (mode) => openFileView(file!.key.path, mode)}
             />
           </div>
         {/if}
@@ -677,6 +1190,9 @@
             {conflict}
             onOpenConflict={openConflict}
             onResolve={resolve}
+            onFileMenu={workingFileMenu}
+            onSplit={aiSplit}
+            {splitting}
           />
           <CommitBox
             branch={status.branch}
@@ -690,7 +1206,14 @@
         {/if}
         {#if tab === 'commit'}
           {#if details}
-            <CommitMeta d={details} selected={file?.key ?? null} onSelect={selectCommitFile} />
+            <CommitMeta
+              d={details}
+              selected={file?.key ?? null}
+              onSelect={selectCommitFile}
+              onFileMenu={(f, e) => fileMenu(f.path, e, [{ label: 'Änderung anzeigen', action: () => selectCommitFile(f) }, { sep: true }])}
+              checks={selChecks}
+              onChecks={openUrl}
+            />
           {:else}
             <div class="empty">Commit im Verlauf auswählen</div>
           {/if}
@@ -703,6 +1226,7 @@
       {#if status?.tracking}<span>↑{status.ahead} ↓{status.behind} gegenüber {status.tracking}</span>{/if}
       {#if status}<span>{status.staged.length} staged · {status.unstaged.length} geändert</span>{/if}
       <div class="spacer"></div>
+      <button class="theme-btn" onclick={toggleAutoFetch} title="Automatischer Fetch alle 5 Minuten – klicken zum Umschalten">{autoFetch ? '⟳ Auto-Fetch' : '⟳ aus'}</button>
       <button class="theme-btn" onclick={cycleTheme} title="Erscheinungsbild wechseln (System → Hell → Dunkel)">◐ {THEME_LABEL[theme.mode]}</button>
       <span>{commits.length >= LOG_LIMIT ? `${LOG_LIMIT}+ Commits` : `${commits.length} Commits`}</span>
       <span title={repo.path}>{repo.path}</span>
@@ -723,6 +1247,19 @@
   {/if}
   {#if menu}
     <ContextMenu spec={menu} onClose={() => (menu = null)} />
+  {/if}
+  {#if palette}
+    <CommandPalette {commands} onClose={() => (palette = false)} />
+  {/if}
+  {#if rebase}
+    {@const rb = rebase}
+    <RebaseModal branch={rb.branch} commits={rb.commits} onSubmit={(steps) => doRebase(rb.from, steps)} onClose={() => (rebase = null)} />
+  {/if}
+  {#if split}
+    <SplitModal commits={split.commits} items={split.items} truncated={split.truncated} onSubmit={applySplit} onClose={() => (split = null)} />
+  {/if}
+  {#if textOut}
+    <TextModal title={textOut.title} text={textOut.text} hint={textOut.hint} onCopy={(t) => copy(t, 'Text')} onClose={() => (textOut = null)} />
   {/if}
   <div class="toasts">
     {#each toasts as t (t.id)}

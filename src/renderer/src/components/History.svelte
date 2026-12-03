@@ -2,15 +2,15 @@
   import { untrack } from 'svelte'
   import type { Commit } from '../../../shared/types'
   import { layoutGraph, LANE_COLORS, type Segment } from '../graph'
-  import { relTime } from '../util'
+  import { matchesCommit, relTime } from '../util'
   import { canDrop, drag, dragLeave, dragOver, endDrag, startDrag, takeDrop, type DragBranch } from '../dnd.svelte'
 
   interface Props {
     commits: Commit[]
     filter: string
     selected: string | null
-    /** Scroll target; `n` makes repeated jumps to the same commit work. */
-    scrollTo: { hash: string; n: number } | null
+    /** Scroll target; `n` makes repeated jumps to the same commit work; `nearest` only scrolls if it is out of view. */
+    scrollTo: { hash: string; n: number; nearest?: boolean } | null
     onSelect: (hash: string) => void
     localBranches: Set<string>
     remoteBranches: Set<string>
@@ -29,13 +29,7 @@
   const rows = $derived.by(() => {
     const all = commits.map((c, i) => ({ c, g: graph.rows[i] }))
     if (!q) return all
-    return all.filter(
-      ({ c }) =>
-        c.subject.toLowerCase().includes(q) ||
-        c.author.toLowerCase().includes(q) ||
-        c.hash.startsWith(q) ||
-        c.refs.some((r) => r.toLowerCase().includes(q))
-    )
+    return all.filter(({ c }) => matchesCommit(c, q))
   })
   const showGraph = $derived(!q)
   const gw = $derived(showGraph ? Math.max(56, Math.min(PAD * 2 + (graph.width - 1) * LANE_W, 220)) : 0)
@@ -50,10 +44,14 @@
 
   $effect(() => {
     if (!scrollTo) return
-    const target = scrollTo.hash
+    const { hash: target, nearest } = scrollTo
     untrack(() => {
       const i = rows.findIndex((r) => r.c.hash === target)
-      if (i >= 0) scroller.scrollTop = Math.max(0, i * ROW - height / 2 + ROW / 2)
+      if (i < 0) return
+      const top = i * ROW
+      if (!nearest) scroller.scrollTop = Math.max(0, top - height / 2 + ROW / 2)
+      else if (top < scroller.scrollTop) scroller.scrollTop = top
+      else if (top + ROW > scroller.scrollTop + height) scroller.scrollTop = top + ROW - height
     })
   })
 

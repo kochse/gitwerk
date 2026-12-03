@@ -1,8 +1,9 @@
-import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
-import { simpleGit, type SimpleGit } from 'simple-git'
+import { simpleGit, type SimpleGit, type SimpleGitOptions } from 'simple-git'
 import type {
+  BlameLine,
   BranchInfo,
   Commit,
   CommitDetails,
@@ -13,17 +14,55 @@ import type {
   RefsInfo,
   ResetMode,
   RepoInfo,
+  RebaseStep,
   StashInfo,
-  StatusInfo
+  StatusInfo,
+  Submodule,
+  Worktree
 } from '../shared/types'
 
 const US = '\x1f' // field separator
 const RS = '\x1e' // record separator
 const LOG_FORMAT = ['%H', '%P', '%an', '%ae', '%at', '%D', '%s'].join('%x1f') + '%x1e'
 
-function git(dir?: string): SimpleGit {
-  return simpleGit({ baseDir: dir, maxConcurrentProcesses: 6, trimmed: false })
+function git(dir?: string, extra: Partial<SimpleGitOptions> = {}): SimpleGit {
+  return simpleGit({ baseDir: dir, maxConcurrentProcesses: 6, trimmed: false, ...extra })
 }
+
+/** Progress reporting and cancelling for network commands. */
+export interface RemoteOpts {
+  signal?: AbortSignal
+  onProgress?: (stage: string, percent: number) => void
+}
+
+function remoteGit(dir: string | undefined, o: RemoteOpts = {}): SimpleGit {
+  return git(dir, {
+    ...(o.onProgress ? { progress: ({ stage, progress }: { stage: string; progress: number }) => o.onProgress!(stage, progress) } : {}),
+    ...(o.signal ? { abort: o.signal } : {}),
+  })
+}
+
+function parseLog(out: string): Commit[] {
+  return out
+    .split(RS)
+    .map((r) => r.replace(/^\n/, ''))
+    .filter(Boolean)
+    .map((r) => {
+      const [hash, parents, author, email, at, refs, subject] = r.split(US)
+      return {
+        hash,
+        parents: parents ? parents.split(' ') : [],
+        author,
+        email,
+        date: Number(at) * 1000,
+        refs: refs ? refs.split(', ').filter((x) => x && x !== 'origin/HEAD') : [],
+        subject: subject ?? ''
+      }
+    })
+}
+
+/** Quotes a value for the shell git uses to run editors and `exec` lines. */
+const shq = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`
 
 /** Where HEAD points: the commit and, unless detached, the branch. */
 export interface Snap {
@@ -52,10 +91,10 @@ export class Repo {
     return Repo.create(top)
   }
 
-  static async clone(url: string, parentDir: string): Promise<Repo> {
+  static async clone(url: string, parentDir: string, o: RemoteOpts = {}): Promise<Repo> {
     const name = basename(url.replace(/\/+$/, '')).replace(/\.git$/, '') || 'repo'
     const target = join(parentDir, name)
-    await git(parentDir).clone(url, target)
+    await remoteGit(parentDir, o).clone(url, target)
     return Repo.create(target)
   }
 
@@ -108,22 +147,7 @@ export class Repo {
       if (String(e).includes('does not have any commits')) return []
       throw e
     }
-    return out
-      .split(RS)
-      .map((r) => r.replace(/^\n/, ''))
-      .filter(Boolean)
-      .map((r) => {
-        const [hash, parents, author, email, at, refs, subject] = r.split(US)
-        return {
-          hash,
-          parents: parents ? parents.split(' ') : [],
-          author,
-          email,
-          date: Number(at) * 1000,
-          refs: refs ? refs.split(', ').filter((x) => x && x !== 'origin/HEAD') : [],
-          subject: subject ?? ''
-        }
-      })
+    return parseLog(out)
   }
 
   async refs(): Promise<RefsInfo> {
@@ -268,24 +292,25 @@ export class Repo {
     return this.g.raw(['merge', '--no-edit', branch])
   }
 
-  async fetch(): Promise<void> {
-    await this.g.raw(['fetch', '--all', '--prune'])
+  async fetch(o: RemoteOpts = {}): Promise<void> {
+    await remoteGit(this.info.path, o).raw(['fetch', '--all', '--prune'])
   }
 
-  async pull(): Promise<void> {
-    await this.g.raw(['pull', '--ff-only'])
+  async pull(o: RemoteOpts = {}): Promise<void> {
+    await remoteGit(this.info.path, o).raw(['pull', '--ff-only'])
   }
 
-  async push(): Promise<void> {
+  async push(o: RemoteOpts = {}): Promise<void> {
+    const g = remoteGit(this.info.path, o)
     const s = await this.g.status()
     if (!s.tracking && s.current) {
       const remotes = (await this.g.raw(['remote'])).split('\n').filter(Boolean)
       if (remotes.length === 0) throw new Error('Kein Remote konfiguriert.')
       const remote = remotes.includes('origin') ? 'origin' : remotes[0]
-      await this.g.raw(['push', '-u', remote, s.current])
+      await g.raw(['push', '-u', remote, s.current])
       return
     }
-    await this.g.raw(['push'])
+    await g.raw(['push'])
   }
 
   async stash(message: string): Promise<void> {
@@ -412,6 +437,16 @@ export class Repo {
     await g.raw(['-c', 'core.editor=true', op, '--continue'])
   }
 
+  /** One line about each side of a conflict: ours = HEAD, theirs = the commit being merged/picked/replayed. */
+  async sideSummary(side: 'ours' | 'theirs'): Promise<string> {
+    const refs = side === 'ours' ? ['HEAD'] : ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD']
+    for (const ref of refs) {
+      const line = await this.g.raw(['log', '-1', '--format=%h %s', ref]).then((x) => x.trim(), () => '')
+      if (line) return line
+    }
+    return '(unbekannt)'
+  }
+
   /** Resolves a conflicted file by taking one side completely. */
   async resolveConflict(path: string, side: 'ours' | 'theirs'): Promise<void> {
     try {
@@ -460,6 +495,208 @@ export class Repo {
   async recentSubjects(n: number): Promise<string[]> {
     if (!(await this.hasHead())) return []
     return (await this.g.raw(['log', `-n${n}`, '--no-merges', '--format=%s'])).split('\n').filter(Boolean)
+  }
+
+  // ---- file history and blame ------------------------------------------------
+
+  /** Commits that changed a file, following renames. */
+  async fileLog(path: string, limit = 500): Promise<Commit[]> {
+    if (!(await this.hasHead())) return []
+    return parseLog(await this.g.raw(['log', '--follow', `--format=${LOG_FORMAT}`, `-n${limit}`, '--', path]))
+  }
+
+  /** Who last changed each line; `rev` defaults to the working tree. */
+  async blame(path: string, rev?: string): Promise<BlameLine[]> {
+    const out = await this.g.raw(['blame', '--porcelain', ...(rev ? [rev] : []), '--', path])
+    const info = new Map<string, { author: string; date: number; summary: string }>()
+    const lines: BlameLine[] = []
+    let cur: { hash: string; line: number } | null = null
+    for (const l of out.split('\n')) {
+      if (cur && l.startsWith('\t')) {
+        const i = info.get(cur.hash) ?? { author: '', date: 0, summary: '' }
+        lines.push({ line: cur.line, text: l.slice(1), hash: cur.hash, ...i })
+        cur = null
+        continue
+      }
+      const head = /^([0-9a-f]{40}) \d+ (\d+)/.exec(l)
+      if (head) {
+        cur = { hash: head[1], line: Number(head[2]) }
+        if (!info.has(cur.hash)) info.set(cur.hash, { author: '', date: 0, summary: '' })
+        continue
+      }
+      if (!cur) continue
+      const i = info.get(cur.hash)!
+      if (l.startsWith('author ')) i.author = l.slice(7)
+      else if (l.startsWith('author-time ')) i.date = Number(l.slice(12)) * 1000
+      else if (l.startsWith('summary ')) i.summary = l.slice(8)
+    }
+    return lines
+  }
+
+  // ---- interactive rebase ----------------------------------------------------------
+
+  private async parentOf(hash: string): Promise<string | null> {
+    return this.g.raw(['rev-parse', '--verify', '-q', `${hash}^`]).then((x) => x.trim() || null, () => null)
+  }
+
+  /** Commits from `from` (inclusive) up to HEAD, oldest first. */
+  async rebasePlan(from: string): Promise<Commit[]> {
+    const { branch } = await this.snap()
+    if (!branch) throw new Error('Interaktiver Rebase braucht einen ausgecheckten Branch.')
+    try {
+      await this.g.raw(['merge-base', '--is-ancestor', from, 'HEAD'])
+    } catch {
+      throw new Error(`Der Commit liegt nicht im aktuellen Branch „${branch}“.`)
+    }
+    const parent = await this.parentOf(from)
+    const range = parent ? [`${parent}..HEAD`] : ['HEAD']
+    if ((await this.g.raw(['rev-list', '--merges', ...range])).trim())
+      throw new Error('Im Bereich liegen Merge-Commits – die kann der interaktive Rebase hier nicht umsortieren.')
+    return parseLog(await this.g.raw(['log', '--reverse', `--format=${LOG_FORMAT}`, ...range]))
+  }
+
+  /** Rewrites the commits from `from` to HEAD as `steps` says (order, pick/reword/squash/fixup/drop). */
+  async interactiveRebase(from: string, steps: RebaseStep[]): Promise<void> {
+    if (await this.operation()) throw new Error('Erst den laufenden Merge/Rebase abschließen oder abbrechen.')
+    const plan = await this.rebasePlan(from)
+    const want = new Set(plan.map((c) => c.hash))
+    if (steps.length !== want.size || !steps.every((s) => want.delete(s.hash)))
+      throw new Error('Die Commit-Liste passt nicht mehr zum Branch – bitte neu öffnen.')
+    const kept = steps.filter((s) => s.action !== 'drop')
+    if (kept[0] && (kept[0].action === 'squash' || kept[0].action === 'fixup'))
+      throw new Error('Der erste Commit kann nicht mit einem vorherigen zusammengefasst werden.')
+
+    // The todo and reword messages live in .git so a rebase that stops on conflicts can go on later.
+    const dir = join(this.gitDir, 'gitwerk-rebase')
+    await rm(dir, { recursive: true, force: true })
+    await mkdir(dir, { recursive: true })
+    const todo: string[] = []
+    for (const [i, s] of steps.entries()) {
+      if (!['pick', 'reword', 'squash', 'fixup', 'drop'].includes(s.action)) throw new Error(`Ungültige Aktion: ${s.action}`)
+      if (s.action === 'reword') {
+        const msg = String(s.message ?? '').trim()
+        if (!msg) throw new Error('Leere Commit-Nachricht beim Umbenennen.')
+        const file = join(dir, `msg-${i}.txt`)
+        await writeFile(file, msg + '\n')
+        todo.push(`pick ${s.hash}`, `exec git commit --amend --allow-empty -q -F ${shq(file)}`)
+      } else todo.push(`${s.action} ${s.hash}`)
+    }
+    const todoFile = join(dir, 'todo')
+    await writeFile(todoFile, todo.join('\n') + '\n')
+
+    const parent = await this.parentOf(from)
+    // simple-git only passes guarded variables (GIT_*, EDITOR, …) that are named in allowEnvironment.
+    const env: Record<string, string> = {}
+    for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(GIT_|EDITOR$|VISUAL$|PAGER$)/.test(k)) env[k] = v
+    const g = simpleGit({
+      baseDir: this.info.path,
+      trimmed: false,
+      allowEnvironment: ['GIT_SEQUENCE_EDITOR', 'GIT_EDITOR'],
+      unsafe: { allowUnsafeEditor: true },
+    }).env({
+      ...env,
+      GIT_SEQUENCE_EDITOR: `cp ${shq(todoFile)}`,
+      // squash keeps the combined message git prepares
+      GIT_EDITOR: 'true',
+    })
+    await g.raw(['rebase', '-i', '--keep-empty', '--autostash', ...(parent ? [parent] : ['--root'])])
+    await rm(dir, { recursive: true, force: true })
+  }
+
+  // ---- worktrees and submodules ------------------------------------------------
+
+  async worktrees(): Promise<Worktree[]> {
+    const out = await this.g.raw(['worktree', 'list', '--porcelain'])
+    const list: Worktree[] = []
+    for (const block of out.split('\n\n')) {
+      const fields = new Map(block.split('\n').filter(Boolean).map((l) => {
+        const i = l.indexOf(' ')
+        return i === -1 ? [l, ''] : [l.slice(0, i), l.slice(i + 1)]
+      }))
+      const path = fields.get('worktree')
+      if (!path || fields.has('bare')) continue
+      list.push({
+        path,
+        branch: fields.get('branch')?.replace(/^refs\/heads\//, '') ?? null,
+        head: fields.get('HEAD') ?? '',
+        current: resolve(path) === resolve(this.info.path),
+        locked: fields.has('locked'),
+      })
+    }
+    return list
+  }
+
+  async addWorktree(path: string, branch: string, create: boolean): Promise<void> {
+    await this.g.raw(create ? ['worktree', 'add', '-b', branch, path] : ['worktree', 'add', path, branch])
+  }
+
+  async removeWorktree(path: string): Promise<void> {
+    if (!(await this.worktrees()).some((w) => w.path === path && !w.current)) throw new Error(`Kein anderer Worktree: ${path}`)
+    await this.g.raw(['worktree', 'remove', path])
+  }
+
+  async submodules(): Promise<Submodule[]> {
+    const out = await this.g.raw(['submodule', 'status', '--recursive']).catch(() => '')
+    return out
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const m = /^([ +\-U])([0-9a-f]+) (\S+)/.exec(l)
+        return m ? { state: m[1] as Submodule['state'], sha: m[2], path: m[3] } : null
+      })
+      .filter((x): x is Submodule => !!x)
+  }
+
+  async updateSubmodules(o: RemoteOpts = {}): Promise<void> {
+    await remoteGit(this.info.path, o).raw(['submodule', 'update', '--init', '--recursive'])
+  }
+
+  // ---- remotes, ranges --------------------------------------------------------------
+
+  async remoteUrl(name = 'origin'): Promise<string | null> {
+    return this.g.raw(['remote', 'get-url', name]).then((x) => x.trim() || null, () => null)
+  }
+
+  /** origin's default branch (origin/main), else a local main/master. */
+  async defaultBranch(): Promise<string | null> {
+    const head = await this.g.raw(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']).then((x) => x.trim(), () => '')
+    if (head) return head
+    for (const b of ['main', 'master', 'origin/main', 'origin/master']) {
+      if (await this.g.raw(['rev-parse', '--verify', '-q', b]).then(() => true, () => false)) return b
+    }
+    return null
+  }
+
+  async mergeBase(a: string, b: string): Promise<string> {
+    return (await this.g.raw(['merge-base', a, b])).trim()
+  }
+
+  /** Log messages and diff of `from..to` for summaries. */
+  async rangeText(from: string | null, to: string): Promise<{ log: string; stat: string; diff: string }> {
+    const range = from ? `${from}..${to}` : to
+    const [log, stat, diff] = await Promise.all([
+      this.g.raw(['log', '--no-merges', '--format=- %h %s%n%w(0,2,2)%b', range]),
+      from ? this.g.raw(['diff', '--stat', from, to]) : this.g.raw(['show', '--stat', '--format=', to]),
+      from ? this.g.raw(['diff', '--no-color', '--no-ext-diff', from, to]) : Promise.resolve(''),
+    ])
+    return { log, stat, diff }
+  }
+
+  // ---- splitting the working tree into commits ----------------------------------
+
+  /** All uncommitted changes as one diff against HEAD (no rename detection) plus the untracked files. */
+  async workingChanges(): Promise<{ diff: string; untracked: string[] }> {
+    if (!(await this.hasHead())) throw new Error('Das Repository hat noch keinen Commit.')
+    const [diff, untracked] = await Promise.all([
+      this.g.raw(['diff', 'HEAD', '--no-renames', '--no-color', '--no-ext-diff']),
+      this.g.raw(['ls-files', '--others', '--exclude-standard', '-z']),
+    ])
+    return { diff, untracked: untracked.split('\0').filter(Boolean) }
+  }
+
+  /** Index back to HEAD; the working tree is kept. */
+  async unstageAll(): Promise<void> {
+    await this.g.raw(['reset', '-q'])
   }
 
   // ---- partial staging -------------------------------------------------------
