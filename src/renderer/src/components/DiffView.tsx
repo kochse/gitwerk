@@ -40,14 +40,27 @@ function parse(diff: string): Line[] {
 
 const MAX_LINES = 5000
 
-export const DiffView = memo(function DiffView({ title, diff, loading }: { title: string; diff: string | null; loading: boolean }) {
+interface Props {
+  title: string
+  subtitle?: string
+  diff: string | null
+  loading: boolean
+  onClose?: () => void
+}
+
+export const DiffView = memo(function DiffView({ title, subtitle, diff, loading, onClose }: Props) {
   const lines = diff ? parse(diff) : []
   const shown = lines.slice(0, MAX_LINES)
   return (
     <div className="diff mono">
       <div className="dh">
-        <span>{title}</span>
+        <span className="dh-title">{title}</span>
+        {subtitle && <span className="dh-sub">{subtitle}</span>}
         {loading && <span className="spin" />}
+        <span className="spacer" />
+        {onClose && (
+          <button className="btn small" onClick={onClose} title="Zurück zum Verlauf (Esc)">✕ Schließen</button>
+        )}
       </div>
       {diff !== null && lines.length === 0 && <div className="empty">Keine Textänderungen</div>}
       {shown.map((l, i) => (

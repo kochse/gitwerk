@@ -201,6 +201,22 @@ export default function App() {
     if (ok) run('Stash…', () => unwrap(api.stashDrop(i)))
   }
 
+  // Esc closes the diff and returns to the history
+  useEffect(() => {
+    if (!file) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !prompt) setFile(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [file, prompt])
+
+  const diffSubtitle = !file
+    ? ''
+    : file.key.kind === 'working'
+      ? file.key.staged ? 'Staged' : 'Arbeitsverzeichnis'
+      : `Commit ${file.key.hash.slice(0, 7)}`
+
   const isMac = api.platform === 'darwin'
   const changeCount = status ? status.staged.length + status.unstaged.length + status.conflicted.length : 0
 
@@ -296,6 +312,11 @@ export default function App() {
             </select>
           </div>
           <History commits={commits} filter={filter} selected={selCommit} scrollTo={scrollTo?.split(':')[0] ?? null} onSelect={onSelectCommit} />
+          {file && (
+            <div className="diff-overlay">
+              <DiffView title={file.key.path} subtitle={diffSubtitle} diff={diff} loading={diffLoading} onClose={() => setFile(null)} />
+            </div>
+          )}
         </section>
 
         <section className="detail">
@@ -315,7 +336,6 @@ export default function App() {
                 onUnstage={(p) => run('Unstage…', () => unwrap(api.unstage(p)))}
                 onDiscard={discard}
               />
-              {file ? <DiffView title={file.key.path} diff={diff} loading={diffLoading} /> : <div className="diff"><div className="empty">Datei auswählen, um die Änderungen zu sehen</div></div>}
               <CommitBox
                 branch={status.branch}
                 stagedCount={status.staged.length}
@@ -329,7 +349,6 @@ export default function App() {
             (details ? (
               <>
                 <CommitMeta d={details} selected={file?.key ?? null} onSelect={selectCommitFile} />
-                {file ? <DiffView title={file.key.path} diff={diff} loading={diffLoading} /> : <div className="diff"><div className="empty">Datei auswählen</div></div>}
               </>
             ) : (
               <div className="empty">Commit im Verlauf auswählen</div>
