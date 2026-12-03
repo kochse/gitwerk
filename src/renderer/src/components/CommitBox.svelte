@@ -85,6 +85,7 @@
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit()
   }
+  const commitLabel = $derived(amend ? 'Commit ändern' : `Commit auf ${branch ?? 'HEAD'}`)
 </script>
 
 <div class="commitbox" class:sized={height !== null} style:height={height ? `${height}px` : undefined} bind:this={box}>
@@ -92,7 +93,7 @@
   <div class="cb-grip" title="Ziehen, um die Commit-Box zu vergrößern – Doppelklick setzt zurück" onmousedown={startResize} ondblclick={resetHeight}></div>
   <input class="input" placeholder="Zusammenfassung (erforderlich)" bind:value={summary} onkeydown={onKey} />
   <textarea class="input" placeholder="Beschreibung (optional)…" bind:value={body} onkeydown={onKey}></textarea>
-  <div class="row">
+  <div class="row cb-actions">
     <label class="check"><input type="checkbox" bind:checked={amend} /> Amend</label>
     <button
       class="btn ai"
@@ -104,8 +105,8 @@
     </button>
     <button class="iconbtn" title="Anthropic-API-Schlüssel festlegen" onclick={onAiKey}>⚙</button>
     <div class="spacer"></div>
-    <button class="btn primary" disabled={!can} onclick={submit} title="⌘/Strg + Enter">
-      {amend ? 'Commit ändern' : `Commit auf ${branch ?? 'HEAD'}`}
+    <button class="btn primary cb-commit" disabled={!can} onclick={submit} title="{commitLabel} (⌘/Strg + Enter)">
+      <span>{commitLabel}</span>
     </button>
   </div>
 </div>

@@ -169,6 +169,12 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-sel
 textarea.input { height: 58px; resize: none }
 .row { display: flex; gap: 8px; align-items: center }
 .check { display: flex; gap: 6px; align-items: center; color: var(--dim) }
+/* the commit button shrinks (branch name cut with …) instead of overflowing the panel */
+.cb-actions { min-width: 0 }
+.cb-actions > :not(.cb-commit) { flex: none }
+.cb-actions .spacer { flex: 1 0 0 }
+.btn.cb-commit { flex: 0 1 auto; min-width: 0; overflow: hidden }
+.btn.cb-commit span { overflow: hidden; text-overflow: ellipsis }
 .meta-box { padding: 12px 14px; border-bottom: 1px solid var(--line); flex: none; user-select: text }
 .meta-box h3 { font-size: 14px; font-weight: 600; margin-bottom: 4px }
 .meta-box pre { white-space: pre-wrap; font: inherit; color: var(--dim); margin: 6px 0; max-height: 120px; overflow: auto }
