@@ -2,9 +2,9 @@ import { ApplicationMenu, BrowserView, BrowserWindow, Utils } from 'electrobun/m
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
-import { Repo } from './git'
+import { Repo, type Snap } from './git'
 import type { GitwerkRPC, GitMethod } from '../shared/rpc'
-import type { DiffSource, FileChange, Result } from '../shared/types'
+import type { DiffSource, FileChange, PatchMode, ResetMode, Result } from '../shared/types'
 
 let win: BrowserWindow | null = null
 let repo: Repo | null = null
@@ -82,7 +82,67 @@ function notifyChanged() {
   changeTimer = setTimeout(() => rpc.send.repoChanged({}), 250)
 }
 
+// ---- undo ------------------------------------------------------------------------
+
+interface UndoEntry {
+  label: string
+  /** HEAD right after the action; undo is refused if it moved since. */
+  after: Snap
+  run: (r: Repo) => Promise<void>
+}
+type UndoFn = UndoEntry['run']
+
+let undoStack: UndoEntry[] = []
+
+/** If a command stopped on conflicts, explain the next step instead of git's output. */
+async function conflictError(r: Repo, e: unknown): Promise<unknown> {
+  const op = await r.operation().catch(() => null)
+  if (!op) return e
+  return new Error('Konflikte gefunden. Löse sie in der Liste „Konflikte“ und klicke dann „Fortsetzen“ – oder brich ab.')
+}
+
+/** Runs an action that returns how to undo it, and remembers that. */
+async function record(label: string, act: (r: Repo, before: Snap) => Promise<UndoFn | null>): Promise<null> {
+  const r = needRepo()
+  const before = await r.snap()
+  let undo: UndoFn | null
+  try {
+    undo = await act(r, before)
+  } catch (e) {
+    throw await conflictError(r, e)
+  }
+  if (undo) {
+    undoStack.push({ label, after: await r.snap(), run: undo })
+    if (undoStack.length > 50) undoStack.shift()
+  }
+  return null
+}
+
+/** Undo for actions that moved the current branch: move it back to where it was. */
+async function moveBack(r: Repo, before: Snap): Promise<UndoFn | null> {
+  const now = await r.snap()
+  if (!before.head || now.head === before.head) return null
+  const old = before.head
+  return (r) => r.reset(old, 'keep')
+}
+
+async function undo(): Promise<string> {
+  const r = needRepo()
+  const e = undoStack.at(-1)
+  if (!e) throw new Error('Nichts zum Rückgängigmachen.')
+  if (await r.operation()) throw new Error('Erst den laufenden Merge/Rebase abschließen oder abbrechen.')
+  const now = await r.snap()
+  if (now.head !== e.after.head || now.branch !== e.after.branch) {
+    undoStack = []
+    throw new Error('Das Repository wurde seitdem verändert – „Rückgängig“ ist nicht mehr möglich.')
+  }
+  await e.run(r)
+  undoStack.pop()
+  return e.label
+}
+
 async function setRepo(next: Repo | null) {
+  undoStack = []
   await watcher?.close()
   watcher = null
   repo = next
@@ -136,7 +196,7 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   current: async () => repo?.info ?? null,
   close: async () => (await setRepo(null), null),
 
-  status: () => needRepo().status(),
+  status: async () => ({ ...(await needRepo().status()), undo: undoStack.at(-1)?.label ?? null }),
   log: (o: { all: boolean; limit: number }) => needRepo().log(!!o.all, Math.min(Number(o.limit) || 5000, 20000)),
   refs: () => needRepo().refs(),
   diff: (src: DiffSource) => needRepo().diff(src),
@@ -144,16 +204,124 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   stage: async (paths: string[]) => (await needRepo().stage(paths), null),
   unstage: async (paths: string[]) => (await needRepo().unstage(paths), null),
   discard: async (f: FileChange) => (await needRepo().discard(f), null),
-  commit: async (msg: string, amend: boolean) => {
-    if (!String(msg ?? '').trim()) throw new Error('Die Commit-Nachricht ist leer.')
-    await needRepo().commit(msg, !!amend)
+  applyPatch: async (patch: string, mode: PatchMode) => {
+    if (!['stage', 'unstage', 'discard'].includes(mode)) throw new Error(`Ungültiger Modus: ${mode}`)
+    await needRepo().applyPatch(String(patch), mode)
     return null
   },
+  commit: (msg: string, amend: boolean) => {
+    if (!String(msg ?? '').trim()) throw new Error('Die Commit-Nachricht ist leer.')
+    return record(amend ? 'Amend' : 'Commit', async (r, before) => {
+      await r.commit(msg, !!amend)
+      const old = before.head
+      return old ? (r) => r.reset(old, 'soft') : null
+    })
+  },
   lastMessage: () => needRepo().lastMessage(),
-  checkout: async (name: string, remote: boolean) => (await needRepo().checkout(arg(name, 'Branch'), !!remote), null),
-  createBranch: async (name: string, co: boolean) => (await needRepo().createBranch(arg(name, 'Branch-Name'), !!co), null),
-  deleteBranch: async (name: string) => (await needRepo().deleteBranch(arg(name, 'Branch')), null),
-  merge: (name: string) => needRepo().merge(arg(name, 'Branch')),
+
+  checkout: (name: string, remote: boolean) =>
+    record('Checkout', async (r, before) => {
+      await r.checkout(arg(name, 'Branch'), !!remote)
+      return (r) => r.restore(before)
+    }),
+  checkoutCommit: (hash: string) =>
+    record('Checkout', async (r, before) => {
+      await r.checkoutCommit(arg(hash, 'Commit'))
+      return (r) => r.restore(before)
+    }),
+  createBranch: (name: string, co: boolean, at?: string) =>
+    record(`Branch ${name} erstellen`, async (r, before) => {
+      const n = arg(name, 'Branch-Name')
+      await r.createBranchAt(n, at ? arg(at, 'Commit') : 'HEAD', !!co)
+      return async (r) => {
+        if (co) await r.restore(before)
+        await r.forceDeleteBranch(n)
+      }
+    }),
+  deleteBranch: (name: string) =>
+    record(`Branch ${name} löschen`, async (r) => {
+      const n = arg(name, 'Branch')
+      const sha = await r.refSha(`refs/heads/${n}`)
+      await r.deleteBranch(n)
+      return (r) => r.createBranchAt(n, sha, false)
+    }),
+  renameBranch: (from: string, to: string) =>
+    record('Umbenennen', async (r) => {
+      const a = arg(from, 'Branch')
+      const b = arg(to, 'Branch-Name')
+      await r.renameBranch(a, b)
+      return (r) => r.renameBranch(b, a)
+    }),
+  createTag: (name: string, at: string, message: string) =>
+    record(`Tag ${name} erstellen`, async (r) => {
+      const n = arg(name, 'Tag-Name')
+      await r.createTag(n, arg(at, 'Commit'), String(message ?? '').trim())
+      return (r) => r.deleteTag(n)
+    }),
+  deleteTag: (name: string) =>
+    record(`Tag ${name} löschen`, async (r) => {
+      const n = arg(name, 'Tag')
+      const sha = await r.refSha(`refs/tags/${n}`)
+      await r.deleteTag(n)
+      return (r) => r.setRef(`refs/tags/${n}`, sha)
+    }),
+
+  merge: (name: string) => record('Merge', async (r, before) => (await r.merge(arg(name, 'Branch')), moveBack(r, before))),
+  cherryPick: (hash: string) => record('Cherry-Pick', async (r, before) => (await r.cherryPick(arg(hash, 'Commit')), moveBack(r, before))),
+  revert: (hash: string) => record('Revert', async (r, before) => (await r.revert(arg(hash, 'Commit')), moveBack(r, before))),
+  rebase: (onto: string) => record('Rebase', async (r, before) => (await r.rebase(arg(onto, 'Branch')), moveBack(r, before))),
+  reset: (hash: string, mode: ResetMode) =>
+    record(`Reset (${mode})`, async (r, before) => {
+      if (!['soft', 'mixed', 'hard'].includes(mode)) throw new Error(`Ungültiger Modus: ${mode}`)
+      await r.reset(arg(hash, 'Commit'), mode)
+      const old = before.head
+      // After a hard reset the discarded changes are gone; --keep refuses to overwrite new ones.
+      return old ? (r) => r.reset(old, mode === 'hard' ? 'keep' : mode) : null
+    }),
+  // Drag & drop: these may switch branches first, so undo moves the branch back and then
+  // returns to the branch that was checked out before.
+  mergeInto: (source: string, target: string) =>
+    record('Merge', async (r, before) => {
+      const t = arg(target, 'Branch')
+      const old = await r.refSha(`refs/heads/${t}`)
+      await r.mergeInto(arg(source, 'Branch'), t)
+      return async (r) => {
+        await r.reset(old, 'keep')
+        await r.restore(before)
+      }
+    }),
+  rebaseOnto: (branch: string, onto: string) =>
+    record('Rebase', async (r, before) => {
+      const b = arg(branch, 'Branch')
+      const old = await r.refSha(`refs/heads/${b}`)
+      await r.rebase(arg(onto, 'Branch'), b)
+      return async (r) => {
+        await r.reset(old, 'keep')
+        await r.restore(before)
+      }
+    }),
+
+  abortOperation: async () => (await needRepo().abortOperation(), null),
+  continueOperation: async () => {
+    const r = needRepo()
+    try {
+      await r.continueOperation()
+    } catch (e) {
+      throw await conflictError(r, e)
+    }
+    return null
+  },
+  resolveConflict: async (path: string, side: 'ours' | 'theirs') => {
+    if (side !== 'ours' && side !== 'theirs') throw new Error(`Ungültige Seite: ${side}`)
+    await needRepo().resolveConflict(arg(path, 'Pfad'), side)
+    return null
+  },
+  readFile: (path: string) => needRepo().readWorkFile(arg(path, 'Pfad')),
+  saveResolved: async (path: string, content: string) => (await needRepo().saveResolved(arg(path, 'Pfad'), String(content)), null),
+
+  undo: () => undo(),
+  copy: async (text: string) => (Utils.clipboardWriteText(String(text)), null),
+
   fetch: async () => (await needRepo().fetch(), null),
   pull: async () => (await needRepo().pull(), null),
   push: async () => (await needRepo().push(), null),

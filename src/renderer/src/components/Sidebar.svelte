@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { BranchInfo, RefsInfo } from '../../../shared/types'
+  import { dropSource, endDrag, startDrag, type DragBranch } from '../dnd'
 
   interface Props {
     refs: RefsInfo
@@ -13,6 +14,9 @@
     onJump: (name: string) => void
     onStashApply: (index: number, pop: boolean) => void
     onStashDrop: (index: number) => void
+    onBranchMenu: (b: BranchInfo, e: MouseEvent) => void
+    onTagMenu: (tag: string, e: MouseEvent) => void
+    onBranchDrop: (source: DragBranch, target: string, e: DragEvent) => void
   }
   let p: Props = $props()
 
@@ -22,6 +26,26 @@
   const stop = (fn: () => void) => (e: MouseEvent) => {
     e.stopPropagation()
     fn()
+  }
+
+  let dropOver = $state<string | null>(null)
+  function over(e: DragEvent, name: string) {
+    if (!dropSource(name)) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+    dropOver = name
+  }
+  function drop(e: DragEvent, name: string) {
+    const src = dropSource(name)
+    dropOver = null
+    if (!src) return
+    e.preventDefault()
+    endDrag()
+    p.onBranchDrop(src, name, e)
+  }
+  function dragEnd() {
+    dropOver = null
+    endDrag()
   }
 </script>
 
@@ -41,9 +65,17 @@
     <div
       class="item"
       class:current={b.current}
-      title={b.current ? 'Aktueller Branch' : 'Doppelklick zum Auschecken'}
+      class:drop={dropOver === b.name}
+      title={b.current ? 'Aktueller Branch – auf einen anderen Branch ziehen zum Mergen/Rebasen' : 'Doppelklick zum Auschecken, ziehen zum Mergen/Rebasen'}
+      draggable="true"
       onclick={() => p.onJump(b.name)}
       ondblclick={() => !b.current && p.onCheckout(b)}
+      oncontextmenu={(e) => p.onBranchMenu(b, e)}
+      ondragstart={(e) => startDrag(e, { name: b.name, remote: false })}
+      ondragend={dragEnd}
+      ondragover={(e) => over(e, b.name)}
+      ondragleave={() => dropOver === b.name && (dropOver = null)}
+      ondrop={(e) => drop(e, b.name)}
     >
       <span class="ico">{b.current ? '●' : '○'}</span>
       <span class="label">{b.name}</span>
@@ -67,7 +99,16 @@
     </div>
     {#if open[r]}
       {#each list as b (b.name)}
-        <div class="item sub" title="Doppelklick: lokalen Branch auschecken" onclick={() => p.onJump(b.name)} ondblclick={() => p.onCheckout(b)}>
+        <div
+          class="item sub"
+          title="Doppelklick: lokalen Branch auschecken"
+          draggable="true"
+          onclick={() => p.onJump(b.name)}
+          ondblclick={() => p.onCheckout(b)}
+          oncontextmenu={(e) => p.onBranchMenu(b, e)}
+          ondragstart={(e) => startDrag(e, { name: b.name, remote: true })}
+          ondragend={dragEnd}
+        >
           <span class="ico">☁</span>
           <span class="label">{b.name.slice(r.length + 1)}</span>
         </div>
@@ -77,7 +118,7 @@
 
   {#if p.refs.tags.length > 0}<div class="sec">Tags</div>{/if}
   {#each p.refs.tags.slice(0, 50) as t (t)}
-    <div class="item" onclick={() => p.onJump(t)}>
+    <div class="item" onclick={() => p.onJump(t)} oncontextmenu={(e) => p.onTagMenu(t, e)}>
       <span class="ico">⌂</span><span class="label">{t}</span>
     </div>
   {/each}

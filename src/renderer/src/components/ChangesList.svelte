@@ -10,8 +10,11 @@
     onStage: (paths: string[]) => void
     onUnstage: (paths: string[]) => void
     onDiscard: (f: FileChange) => void
+    conflict: string | null
+    onOpenConflict: (path: string) => void
+    onResolve: (path: string, side: 'ours' | 'theirs') => void
   }
-  let { status, selected, onSelect, onStage, onUnstage, onDiscard }: Props = $props()
+  let { status, selected, onSelect, onStage, onUnstage, onDiscard, conflict, onOpenConflict, onResolve }: Props = $props()
 
   const isSel = (f: FileChange, staged: boolean) =>
     selected?.kind === 'working' && selected.staged === staged && selected.path === f.path
@@ -22,8 +25,10 @@
   {#if status.conflicted.length > 0}
     <div class="sec">Konflikte ({status.conflicted.length})</div>
     {#each status.conflicted as p (p)}
-      <FileRow f={{ path: p, code: 'U' }} on={false} onclick={() => {}}>
-        <button class="iconbtn" title="Als gelöst markieren (stagen)" onclick={(e) => { e.stopPropagation(); onStage([p]) }}>✓</button>
+      <FileRow f={{ path: p, code: 'U' }} on={conflict === p} onclick={() => onOpenConflict(p)}>
+        <button class="iconbtn" title="Unsere Version übernehmen (aktueller Branch)" onclick={(e) => { e.stopPropagation(); onResolve(p, 'ours') }}>unsere</button>
+        <button class="iconbtn" title="Deren Version übernehmen (eingehender Branch)" onclick={(e) => { e.stopPropagation(); onResolve(p, 'theirs') }}>deren</button>
+        <button class="iconbtn" title="Als gelöst markieren (Datei wie sie ist stagen)" onclick={(e) => { e.stopPropagation(); onStage([p]) }}>✓</button>
       </FileRow>
     {/each}
   {/if}

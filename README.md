@@ -39,11 +39,27 @@ Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo h
 - Automatische Aktualisierung bei Dateiänderungen (chokidar)
 - Menü Darstellung: Text größer / kleiner / Originalgröße (⌘+ / ⌘− / ⌘0)
 
+### Wie in GitKraken
+
+- **Rechtsklick auf Commits:** Branch auschecken, Commit auschecken (detached), Branch oder Tag hier
+  erstellen, Cherry-Pick, Revert, aktuellen Branch hierher zurücksetzen (soft / mixed / hard), SHA oder
+  Nachricht kopieren
+- **Rechtsklick auf Branches und Tags:** auschecken, mergen, rebasen, neuer Branch von hier, umbenennen,
+  löschen, Name kopieren
+- **Drag & Drop:** Branch (Seitenleiste oder Label im Graph) auf einen anderen Branch ziehen → mergen oder rebasen
+- **Hunks und einzelne Zeilen** im Diff stagen, unstagen oder verwerfen (Zeilen anklicken, Shift-Klick für Bereiche)
+- **Rückgängig** (Button oder ⌘/Strg + Z): Commit, Amend, Checkout, Branch/Tag anlegen, löschen, umbenennen,
+  Merge, Rebase, Cherry-Pick, Revert und Reset. Nur solange HEAD seitdem unverändert ist; der Verlauf
+  gilt für die laufende Sitzung.
+- **Konflikte:** Banner bei laufendem Merge, Rebase, Cherry-Pick oder Revert mit „Abbrechen“ und „Fortsetzen“;
+  Konflikt-Editor je Datei (unsere / deren / beide pro Konfliktblock) oder ganze Datei übernehmen
+
 ## Aufbau
 
 - `src/bun/git.ts` – alle Git-Befehle über simple-git (nur im Bun-Prozess)
 - `src/bun/index.ts` – Fenster, Menü, RPC-Handler, Dateiüberwachung
 - `src/shared/rpc.ts` – RPC-Vertrag zwischen Bun und Oberfläche
 - `src/renderer/src/api.ts` – RPC-Client in der Oberfläche (`Electroview`)
-- `src/renderer/` – Svelte-Oberfläche (Graph-Layout in `graph.ts`, Diff-Parser in `diff.ts`)
+- `src/renderer/` – Svelte-Oberfläche (Graph-Layout in `graph.ts`, Diff-Parser und Teil-Patches in `diff.ts`,
+  Konfliktmarker in `conflict.ts`)
 - `electrobun.config.ts`, `hutch.config.ts` – App- und Build-Konfiguration

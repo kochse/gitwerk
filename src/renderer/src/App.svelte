@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import type { BranchInfo, Commit, CommitDetails, DiffSource, FileChange, RefsInfo, RepoInfo, StatusInfo } from '../../shared/types'
+  import type { BranchInfo, Commit, CommitDetails, DiffSource, FileChange, PatchMode, RefsInfo, RepoInfo, ResetMode, StatusInfo } from '../../shared/types'
   import { api } from './api'
   import { unwrap } from './util'
   import History from './components/History.svelte'
@@ -10,6 +10,9 @@
   import CommitBox from './components/CommitBox.svelte'
   import CommitMeta from './components/CommitMeta.svelte'
   import PromptModal, { type PromptSpec } from './components/PromptModal.svelte'
+  import ContextMenu, { type MenuItem, type MenuSpec } from './components/ContextMenu.svelte'
+  import ConflictView from './components/ConflictView.svelte'
+  import type { DragBranch } from './dnd'
   import type { FileKey } from './components/types'
 
   const LOG_LIMIT = 5000
@@ -38,12 +41,22 @@
   let busy = $state<string | null>(null)
   let toasts = $state<Toast[]>([])
   let prompt = $state.raw<PromptSpec | null>(null)
+  let menu = $state.raw<MenuSpec | null>(null)
+  let conflict = $state<string | null>(null) // conflicted file open in the editor
   let tick = $state(0) // bumps whenever the working tree was re-read
   let toastId = 0
 
   const isMac = api.platform === 'darwin'
   const changeCount = $derived(status ? status.staged.length + status.unstaged.length + status.conflicted.length : 0)
   const hasRemote = $derived(refs.remotes.length > 0)
+  const localSet = $derived(new Set(refs.branches.filter((b) => !b.remote).map((b) => b.name)))
+  const remoteSet = $derived(new Set(refs.branches.filter((b) => b.remote).map((b) => b.name)))
+  /** Checked-out branch, null when detached */
+  const current = $derived(status && !status.detached ? status.branch : null)
+  const OP_LABEL = { merge: 'Merge', rebase: 'Rebase', 'cherry-pick': 'Cherry-Pick', revert: 'Revert' } as const
+  const stageMode = $derived(
+    file?.src.kind === 'working' && !file.src.untracked ? (file.src.staged ? ('staged' as const) : ('unstaged' as const)) : null
+  )
   const diffSubtitle = $derived(
     !file ? '' : file.key.kind === 'working' ? (file.key.staged ? 'Staged' : 'Arbeitsverzeichnis') : `Commit ${file.key.hash.slice(0, 7)}`
   )
@@ -148,11 +161,34 @@
     if (!list.some((x) => x.path === k.path)) file = null
   })
 
-  // Esc closes the diff and returns to the history
+  // Close the conflict editor once the file is resolved
   $effect(() => {
-    if (!file) return
+    const s = status
+    if (s && conflict && !s.conflicted.includes(conflict)) conflict = null
+  })
+
+  // Esc closes the diff or conflict editor and returns to the history
+  $effect(() => {
+    if (!file && !conflict) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !prompt) file = null
+      if (e.key === 'Escape' && !prompt && !menu) {
+        file = null
+        conflict = null
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  // ⌘Z / Ctrl+Z undoes the last git action (text fields keep their own undo)
+  $effect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'z' || !(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey) return
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+      if (!status?.undo || busy || prompt) return
+      e.preventDefault()
+      undo()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -184,6 +220,7 @@
   }
 
   function selectWorking(f: FileChange, staged: boolean) {
+    conflict = null
     file = {
       key: { kind: 'working', staged, path: f.path },
       src: { kind: 'working', path: f.path, staged, untracked: f.code === '?' },
@@ -212,6 +249,12 @@
   function setTab(t: 'changes' | 'commit') {
     tab = t
     file = null
+    conflict = null
+  }
+
+  function openConflict(path: string) {
+    file = null
+    conflict = path
   }
 
   const checkout = (b: BranchInfo) =>
@@ -261,6 +304,180 @@
     if (ok) run('Merge…', () => unwrap(api.merge(b.name)), `${b.name} gemergt`)
   }
 
+  // ---- undo, partial staging, conflicts ------------------------------------
+
+  const undo = () =>
+    run('Rückgängig…', async () => {
+      const label = await unwrap(api.undo())
+      toast(`Rückgängig gemacht: ${label}`, true)
+    })
+
+  async function applyPatch(patch: string, mode: PatchMode, what: string) {
+    if (mode === 'discard') {
+      const ok = await api.confirm(`${what} verwerfen?`, 'Die Änderungen gehen verloren.', 'Verwerfen')
+      if (!ok) return
+    }
+    run('Übernehme…', () => unwrap(api.applyPatch(patch, mode)))
+  }
+
+  const resolve = (path: string, side: 'ours' | 'theirs') =>
+    run('Löse…', () => unwrap(api.resolveConflict(path, side)), `${path}: ${side === 'ours' ? 'unsere' : 'deren'} Version übernommen`)
+
+  async function abortOp() {
+    const op = status?.operation
+    if (!op) return
+    const ok = await api.confirm(`${OP_LABEL[op]} abbrechen?`, 'Der Stand vor dem Start wird wiederhergestellt.', 'Abbrechen')
+    if (ok) run('Breche ab…', () => unwrap(api.abortOperation()), `${OP_LABEL[op]} abgebrochen`)
+  }
+
+  const continueOp = () => run('Fortsetzen…', () => unwrap(api.continueOperation()), 'Fortgesetzt')
+
+  // ---- context menus -----------------------------------------------------------
+
+  const copy = (text: string, what: string) => run('Kopiere…', () => unwrap(api.copy(text)), `${what} kopiert`)
+  const rewriting = $derived(!!status?.operation)
+
+  function openMenu(e: MouseEvent, items: MenuItem[]) {
+    e.preventDefault()
+    menu = { x: e.clientX, y: e.clientY, items }
+  }
+
+  async function resetTo(c: Commit, mode: ResetMode) {
+    const target = current ?? 'HEAD'
+    if (mode === 'hard') {
+      const ok = await api.confirm(
+        `„${target}“ hart auf ${c.hash.slice(0, 7)} zurücksetzen?`,
+        'Alle nicht committeten Änderungen gehen verloren. Commits danach lassen sich mit „Rückgängig“ zurückholen.',
+        'Zurücksetzen'
+      )
+      if (!ok) return
+    }
+    run('Reset…', () => unwrap(api.reset(c.hash, mode)), `${target} auf ${c.hash.slice(0, 7)} zurückgesetzt`)
+  }
+
+  function commitMenu(c: Commit, e: MouseEvent) {
+    onSelectCommit(c.hash)
+    const short = c.hash.slice(0, 7)
+    const target = current ?? 'HEAD'
+    const branchesHere = refs.branches.filter((b) => !b.remote && !b.current && b.commit && c.hash.startsWith(b.commit))
+    const items: MenuItem[] = [
+      ...branchesHere.map((b) => ({ label: `Branch „${b.name}“ auschecken`, action: () => checkout(b) })),
+      { label: 'Diesen Commit auschecken (detached)', action: () => run('Checkout…', () => unwrap(api.checkoutCommit(c.hash)), `${short} ausgecheckt`) },
+      {
+        label: 'Branch hier erstellen…',
+        action: () =>
+          (prompt = {
+            title: `Neuer Branch bei ${short}`,
+            placeholder: 'z. B. fix/problem',
+            okLabel: 'Erstellen',
+            checkbox: 'Direkt auschecken',
+            onSubmit: (name, co) => run('Branch…', () => unwrap(api.createBranch(name, co, c.hash)), `Branch ${name} erstellt`),
+          }),
+      },
+      {
+        label: 'Tag hier erstellen…',
+        action: () =>
+          (prompt = {
+            title: `Tag bei ${short}`,
+            placeholder: 'z. B. v1.2.0',
+            okLabel: 'Tag erstellen',
+            onSubmit: (name) => run('Tag…', () => unwrap(api.createTag(name, c.hash, '')), `Tag ${name} erstellt`),
+          }),
+      },
+      { sep: true },
+      { label: `Cherry-Pick in „${target}“`, disabled: rewriting, action: () => run('Cherry-Pick…', () => unwrap(api.cherryPick(c.hash)), `${short} übernommen`) },
+      { label: 'Commit revertieren', disabled: rewriting, action: () => run('Revert…', () => unwrap(api.revert(c.hash)), `${short} revertiert`) },
+      { sep: true },
+      { heading: `„${target}“ hierher zurücksetzen` },
+      { label: 'Soft – Änderungen bleiben gestaged', disabled: rewriting, action: () => resetTo(c, 'soft') },
+      { label: 'Mixed – Änderungen bleiben im Arbeitsverzeichnis', disabled: rewriting, action: () => resetTo(c, 'mixed') },
+      { label: 'Hard – Änderungen verwerfen…', danger: true, disabled: rewriting, action: () => resetTo(c, 'hard') },
+      { sep: true },
+      { label: 'SHA kopieren', action: () => copy(c.hash, 'SHA') },
+      { label: 'Nachricht kopieren', action: () => copy(c.subject, 'Nachricht') },
+    ]
+    openMenu(e, items)
+  }
+
+  function branchMenu(b: BranchInfo, e: MouseEvent) {
+    const items: MenuItem[] = []
+    if (!b.current) {
+      items.push({ label: b.remote ? 'Als lokalen Branch auschecken' : 'Auschecken', action: () => checkout(b) })
+      if (current) {
+        items.push(
+          { label: `„${b.name}“ in „${current}“ mergen`, disabled: rewriting, action: () => run('Merge…', () => unwrap(api.merge(b.name)), `${b.name} gemergt`) },
+          { label: `„${current}“ auf „${b.name}“ rebasen`, disabled: rewriting, action: () => run('Rebase…', () => unwrap(api.rebase(b.name)), `${current} auf ${b.name} rebased`) }
+        )
+      }
+      items.push({ sep: true })
+    }
+    items.push({
+      label: 'Neuer Branch von hier…',
+      action: () =>
+        (prompt = {
+          title: `Neuer Branch von ${b.name}`,
+          placeholder: 'z. B. feature/neues-feature',
+          okLabel: 'Erstellen',
+          checkbox: 'Direkt auschecken',
+          onSubmit: (name, co) => run('Branch…', () => unwrap(api.createBranch(name, co, b.name)), `Branch ${name} erstellt`),
+        }),
+    })
+    if (!b.remote) {
+      items.push(
+        {
+          label: 'Umbenennen…',
+          action: () =>
+            (prompt = {
+              title: `Branch „${b.name}“ umbenennen`,
+              placeholder: 'Neuer Name',
+              okLabel: 'Umbenennen',
+              initial: b.name,
+              onSubmit: (name) => name !== b.name && run('Umbenennen…', () => unwrap(api.renameBranch(b.name, name)), `Umbenannt in ${name}`),
+            }),
+        },
+        { label: 'Löschen…', danger: true, disabled: b.current, action: () => deleteBranch(b) }
+      )
+    }
+    items.push({ sep: true }, { label: 'Name kopieren', action: () => copy(b.name, 'Name') })
+    openMenu(e, items)
+  }
+
+  function tagMenu(t: string, e: MouseEvent) {
+    openMenu(e, [
+      { label: 'Zum Commit springen', action: () => jump(t) },
+      { label: 'Name kopieren', action: () => copy(t, 'Name') },
+      { sep: true },
+      {
+        label: 'Tag löschen…',
+        danger: true,
+        action: async () => {
+          const ok = await api.confirm(`Tag „${t}“ löschen?`, 'Nur lokal – ein bereits gepushter Tag bleibt auf dem Remote.', 'Löschen')
+          if (ok) run('Lösche…', () => unwrap(api.deleteTag(t)), `Tag ${t} gelöscht`)
+        },
+      },
+    ])
+  }
+
+  // Dropping branch A onto branch B offers what GitKraken offers.
+  function branchDrop(src: DragBranch, target: string, e: DragEvent) {
+    const items: MenuItem[] = [
+      { heading: `${src.name} → ${target}` },
+      {
+        label: `„${src.name}“ in „${target}“ mergen`,
+        disabled: rewriting,
+        action: () => run('Merge…', () => unwrap(api.mergeInto(src.name, target)), `${src.name} in ${target} gemergt`),
+      },
+    ]
+    if (!src.remote) {
+      items.push({
+        label: `„${src.name}“ auf „${target}“ rebasen`,
+        disabled: rewriting,
+        action: () => run('Rebase…', () => unwrap(api.rebaseOnto(src.name, target)), `${src.name} auf ${target} rebased`),
+      })
+    }
+    menu = { x: e.clientX, y: e.clientY, items }
+  }
+
   async function dropStash(i: number) {
     const ok = await api.confirm(`Stash ${i} verwerfen?`, 'Das kann nicht rückgängig gemacht werden.', 'Verwerfen')
     if (ok) run('Stash…', () => unwrap(api.stashDrop(i)))
@@ -303,6 +520,9 @@
       </div>
       {#if busy}<span class="spin" title={busy}></span>{/if}
       <div class="spacer"></div>
+      <button class="btn" disabled={!!busy || !status?.undo} onclick={undo} title={status?.undo ? `Rückgängig: ${status.undo} (${isMac ? '⌘' : 'Strg+'}Z)` : 'Nichts zum Rückgängigmachen'}>
+        ↶ Rückgängig
+      </button>
       <button class="btn" disabled={!!busy || !hasRemote} onclick={() => run('Fetch…', () => unwrap(api.fetch()), 'Fetch abgeschlossen')}>↓ Fetch</button>
       <button class="btn" disabled={!!busy || !status?.tracking} onclick={() => run('Pull…', () => unwrap(api.pull()), 'Pull abgeschlossen')}>
         ⇣ Pull {#if status?.behind}<b>{status.behind}</b>{/if}
@@ -313,6 +533,21 @@
       <button class="btn" disabled={!!busy} onclick={newBranch}>⑂ Branch</button>
       <button class="btn" disabled={!!busy || changeCount === 0} onclick={stash}>⊟ Stash</button>
     </div>
+
+    {#if status?.operation}
+      <div class="opbar">
+        <span class="op-ico">⚠</span>
+        <b>{OP_LABEL[status.operation]} läuft</b>
+        {#if status.conflicted.length > 0}
+          <span>{status.conflicted.length === 1 ? '1 Datei mit Konflikten' : `${status.conflicted.length} Dateien mit Konflikten`} – in „Änderungen“ lösen</span>
+        {:else}
+          <span>Alle Konflikte gelöst</span>
+        {/if}
+        <div class="spacer"></div>
+        <button class="btn" disabled={!!busy} onclick={abortOp}>Abbrechen</button>
+        <button class="btn primary" disabled={!!busy || status.conflicted.length > 0} onclick={continueOp}>Fortsetzen</button>
+      </div>
+    {/if}
 
     <div class="main">
       <Sidebar
@@ -327,6 +562,9 @@
         onJump={jump}
         onStashApply={(i, pop) => run('Stash…', () => unwrap(api.stashApply(i, pop)), pop ? 'Stash angewendet und entfernt' : 'Stash angewendet')}
         onStashDrop={dropStash}
+        onBranchMenu={branchMenu}
+        onTagMenu={tagMenu}
+        onBranchDrop={branchDrop}
       />
 
       <section class="hist">
@@ -337,10 +575,38 @@
             <option value="head">Nur aktueller Branch</option>
           </select>
         </div>
-        <History {commits} {filter} selected={selCommit} {scrollTo} onSelect={onSelectCommit} />
-        {#if file}
+        <History
+          {commits}
+          {filter}
+          selected={selCommit}
+          {scrollTo}
+          onSelect={onSelectCommit}
+          localBranches={localSet}
+          remoteBranches={remoteSet}
+          onContext={commitMenu}
+          onBranchDrop={branchDrop}
+        />
+        {#if conflict}
           <div class="diff-overlay">
-            <DiffView title={file.key.path} subtitle={diffSubtitle} {diff} loading={diffLoading} onClose={() => (file = null)} />
+            <ConflictView
+              path={conflict}
+              load={() => unwrap(api.readFile(conflict!))}
+              onSave={(content) => run('Speichere…', () => unwrap(api.saveResolved(conflict!, content)), 'Konflikt gelöst')}
+              onTake={(side) => resolve(conflict!, side)}
+              onClose={() => (conflict = null)}
+            />
+          </div>
+        {:else if file}
+          <div class="diff-overlay">
+            <DiffView
+              title={file.key.path}
+              subtitle={diffSubtitle}
+              {diff}
+              loading={diffLoading}
+              {stageMode}
+              onPatch={applyPatch}
+              onClose={() => (file = null)}
+            />
           </div>
         {/if}
       </section>
@@ -360,6 +626,9 @@
             onStage={(p) => run('Stage…', () => unwrap(api.stage(p)))}
             onUnstage={(p) => run('Unstage…', () => unwrap(api.unstage(p)))}
             onDiscard={discard}
+            {conflict}
+            onOpenConflict={openConflict}
+            onResolve={resolve}
           />
           <CommitBox
             branch={status.branch}
@@ -391,6 +660,9 @@
 
   {#if prompt}
     <PromptModal spec={prompt} onClose={() => (prompt = null)} />
+  {/if}
+  {#if menu}
+    <ContextMenu spec={menu} onClose={() => (menu = null)} />
   {/if}
   <div class="toasts">
     {#each toasts as t (t.id)}

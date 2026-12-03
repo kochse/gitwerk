@@ -3,6 +3,7 @@
   import type { Commit } from '../../../shared/types'
   import { layoutGraph, LANE_COLORS, type Segment } from '../graph'
   import { relTime } from '../util'
+  import { dropSource, endDrag, startDrag, type DragBranch } from '../dnd'
 
   interface Props {
     commits: Commit[]
@@ -11,8 +12,13 @@
     /** Scroll target; `n` makes repeated jumps to the same commit work. */
     scrollTo: { hash: string; n: number } | null
     onSelect: (hash: string) => void
+    localBranches: Set<string>
+    remoteBranches: Set<string>
+    onContext: (c: Commit, e: MouseEvent) => void
+    onBranchDrop: (source: DragBranch, target: string, e: DragEvent) => void
   }
-  let { commits, filter, selected, scrollTo, onSelect }: Props = $props()
+  let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop }: Props = $props()
+  let dropOver = $state<string | null>(null)
 
   const ROW = 28
   const LANE_W = 14
@@ -64,12 +70,28 @@
     return `M${x1} ${y1}C${x1} ${mid + 4},${x2} ${mid - 4},${x2} ${y2}`
   }
 
-  function refLabel(r: string): { cls: string; text: string } {
-    if (r.startsWith('HEAD -> ')) return { cls: 'head', text: r.slice(8) }
+  function refLabel(r: string): { cls: string; text: string; branch?: DragBranch } {
+    if (r.startsWith('HEAD -> ')) return { cls: 'head current', text: r.slice(8), branch: { name: r.slice(8), remote: false } }
     if (r === 'HEAD') return { cls: 'HEAD', text: 'HEAD' }
     if (r.startsWith('tag: ')) return { cls: 'tag', text: r.slice(5) }
-    if (r.includes('/')) return { cls: 'remote', text: r }
-    return { cls: 'head', text: r }
+    if (localBranches.has(r)) return { cls: 'head', text: r, branch: { name: r, remote: false } }
+    if (remoteBranches.has(r)) return { cls: 'remote', text: r, branch: { name: r, remote: true } }
+    return { cls: r.includes('/') ? 'remote' : 'head', text: r }
+  }
+
+  function over(e: DragEvent, name: string) {
+    if (!dropSource(name)) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+    dropOver = name
+  }
+  function drop(e: DragEvent, name: string) {
+    const src = dropSource(name)
+    dropOver = null
+    if (!src) return
+    e.preventDefault()
+    endDrag()
+    onBranchDrop(src, name, e)
   }
 </script>
 
@@ -88,7 +110,9 @@
     {#each visible as { c, g, index } (c.hash)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <div class="crow" class:sel={c.hash === selected} style:top="{index * ROW}px" style:--gw="{gw}px" onclick={() => onSelect(c.hash)}>
+      <div class="crow" class:sel={c.hash === selected} style:top="{index * ROW}px" style:--gw="{gw}px" onclick={() => onSelect(c.hash)}
+        oncontextmenu={(e) => onContext(c, e)}
+      >
         <div>
           {#if showGraph}
             <svg width={gw} height={ROW}>
@@ -106,7 +130,23 @@
         <div title={c.subject}>
           {#each c.refs as r (r)}
             {@const l = refLabel(r)}
-            <span class="ref {l.cls}">{l.text}</span>
+            {#if l.branch}
+              {@const b = l.branch}
+              <span
+                class="ref {l.cls}"
+                class:drop={dropOver === b.name}
+                role="listitem"
+                draggable="true"
+                title="Auf einen anderen Branch ziehen zum Mergen oder Rebasen"
+                ondragstart={(e) => startDrag(e, b)}
+                ondragend={() => ((dropOver = null), endDrag())}
+                ondragover={(e) => !b.remote && over(e, b.name)}
+                ondragleave={() => dropOver === b.name && (dropOver = null)}
+                ondrop={(e) => !b.remote && drop(e, b.name)}>{l.text}</span
+              >
+            {:else}
+              <span class="ref {l.cls}">{l.text}</span>
+            {/if}
           {/each}
           {c.subject}
         </div>

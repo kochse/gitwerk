@@ -1,5 +1,6 @@
-import { readFile, stat } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join, resolve, sep } from 'node:path'
 import { simpleGit, type SimpleGit } from 'simple-git'
 import type {
   BranchInfo,
@@ -7,7 +8,10 @@ import type {
   CommitDetails,
   DiffSource,
   FileChange,
+  Operation,
+  PatchMode,
   RefsInfo,
+  ResetMode,
   RepoInfo,
   StashInfo,
   StatusInfo
@@ -21,25 +25,38 @@ function git(dir?: string): SimpleGit {
   return simpleGit({ baseDir: dir, maxConcurrentProcesses: 6, trimmed: false })
 }
 
+/** Where HEAD points: the commit and, unless detached, the branch. */
+export interface Snap {
+  head: string | null
+  branch: string | null
+}
+
 export class Repo {
   readonly info: RepoInfo
   private g: SimpleGit
+  private gitDir = ''
 
   private constructor(path: string) {
     this.info = { path, name: basename(path) }
     this.g = git(path)
   }
 
+  private static async create(path: string): Promise<Repo> {
+    const r = new Repo(path)
+    r.gitDir = (await r.g.raw(['rev-parse', '--absolute-git-dir'])).trim()
+    return r
+  }
+
   static async open(dir: string): Promise<Repo> {
     const top = (await git(dir).revparse(['--show-toplevel'])).trim()
-    return new Repo(top)
+    return Repo.create(top)
   }
 
   static async clone(url: string, parentDir: string): Promise<Repo> {
     const name = basename(url.replace(/\/+$/, '')).replace(/\.git$/, '') || 'repo'
     const target = join(parentDir, name)
     await git(parentDir).clone(url, target)
-    return new Repo(target)
+    return Repo.create(target)
   }
 
   private async hasHead(): Promise<boolean> {
@@ -72,7 +89,9 @@ export class Repo {
       detached: s.detached,
       staged,
       unstaged,
-      conflicted: s.conflicted
+      conflicted: s.conflicted,
+      operation: await this.operation(),
+      undo: null
     }
   }
 
@@ -281,6 +300,164 @@ export class Repo {
 
   async stashDrop(index: number): Promise<void> {
     await this.g.raw(['stash', 'drop', `stash@{${index}}`])
+  }
+
+  // ---- HEAD and refs -------------------------------------------------------
+
+  async snap(): Promise<Snap> {
+    const [head, branch] = await Promise.all([
+      this.g.raw(['rev-parse', '--verify', '-q', 'HEAD']).then((x) => x.trim() || null, () => null),
+      this.g.raw(['symbolic-ref', '--short', '-q', 'HEAD']).then((x) => x.trim() || null, () => null)
+    ])
+    return { head, branch }
+  }
+
+  /** Object a ref points to (for annotated tags: the tag object). */
+  async refSha(ref: string): Promise<string> {
+    return (await this.g.raw(['rev-parse', '--verify', '-q', ref])).trim()
+  }
+
+  /** Checks out what a snapshot pointed to. */
+  async restore(s: Snap): Promise<void> {
+    if (s.branch) await this.g.raw(['checkout', s.branch])
+    else if (s.head) await this.g.raw(['checkout', '--detach', s.head])
+  }
+
+  async checkoutCommit(hash: string): Promise<void> {
+    await this.g.raw(['checkout', '--detach', hash])
+  }
+
+  async createBranchAt(name: string, at: string, checkout: boolean): Promise<void> {
+    if (checkout) await this.g.raw(['checkout', '-b', name, at])
+    else await this.g.raw(['branch', name, at])
+  }
+
+  async forceDeleteBranch(name: string): Promise<void> {
+    await this.g.raw(['branch', '-D', name])
+  }
+
+  async renameBranch(from: string, to: string): Promise<void> {
+    await this.g.raw(['branch', '-m', from, to])
+  }
+
+  async createTag(name: string, at: string, message: string): Promise<void> {
+    if (message) await this.g.raw(['tag', '-a', name, '-m', message, at])
+    else await this.g.raw(['tag', name, at])
+  }
+
+  async deleteTag(name: string): Promise<void> {
+    await this.g.raw(['tag', '-d', name])
+  }
+
+  async setRef(ref: string, sha: string): Promise<void> {
+    await this.g.raw(['update-ref', ref, sha])
+  }
+
+  // ---- history rewriting ---------------------------------------------------
+
+  private async isMerge(hash: string): Promise<boolean> {
+    return (await this.g.raw(['rev-list', '--parents', '-n1', hash])).trim().split(' ').length > 2
+  }
+
+  async cherryPick(hash: string): Promise<void> {
+    const args = ['cherry-pick']
+    if (await this.isMerge(hash)) args.push('-m', '1')
+    await this.g.raw([...args, hash])
+  }
+
+  async revert(hash: string): Promise<void> {
+    const args = ['revert', '--no-edit']
+    if (await this.isMerge(hash)) args.push('-m', '1')
+    await this.g.raw([...args, hash])
+  }
+
+  async reset(hash: string, mode: ResetMode | 'keep'): Promise<void> {
+    await this.g.raw(['reset', `--${mode}`, hash])
+  }
+
+  /** Rebases `branch` (default: the current one) onto `onto`. */
+  async rebase(onto: string, branch?: string): Promise<void> {
+    await this.g.raw(branch ? ['rebase', onto, branch] : ['rebase', onto])
+  }
+
+  /** Merges `source` into `target`, checking out `target` first if needed. */
+  async mergeInto(source: string, target: string): Promise<void> {
+    const { branch } = await this.snap()
+    if (branch !== target) await this.g.raw(['checkout', target])
+    await this.g.raw(['merge', '--no-edit', source])
+  }
+
+  // ---- merge / rebase / cherry-pick in progress -----------------------------
+
+  async operation(): Promise<Operation> {
+    const has = (p: string) => access(join(this.gitDir, p)).then(() => true, () => false)
+    if ((await has('rebase-merge')) || (await has('rebase-apply'))) return 'rebase'
+    if (await has('MERGE_HEAD')) return 'merge'
+    if (await has('CHERRY_PICK_HEAD')) return 'cherry-pick'
+    if (await has('REVERT_HEAD')) return 'revert'
+    return null
+  }
+
+  async abortOperation(): Promise<void> {
+    const op = await this.operation()
+    if (!op) throw new Error('Es läuft kein Merge, Rebase oder Cherry-Pick.')
+    await this.g.raw([op, '--abort'])
+  }
+
+  async continueOperation(): Promise<void> {
+    const op = await this.operation()
+    if (!op) throw new Error('Es läuft kein Merge, Rebase oder Cherry-Pick.')
+    // The commit message is taken as git prepared it; no editor opens.
+    const g = simpleGit({ baseDir: this.info.path, trimmed: false, unsafe: { allowUnsafeEditor: true } })
+    await g.raw(['-c', 'core.editor=true', op, '--continue'])
+  }
+
+  /** Resolves a conflicted file by taking one side completely. */
+  async resolveConflict(path: string, side: 'ours' | 'theirs'): Promise<void> {
+    try {
+      await this.g.raw(['checkout', `--${side}`, '--', path])
+      await this.g.raw(['add', '--', path])
+    } catch (e) {
+      // The chosen side deleted the file.
+      if (!/does not have/.test(String(e))) throw e
+      await this.g.raw(['rm', '-q', '--', path])
+    }
+  }
+
+  private safePath(path: string): string {
+    const full = resolve(this.info.path, path)
+    if (!full.startsWith(this.info.path + sep)) throw new Error(`Ungültiger Pfad: ${path}`)
+    return full
+  }
+
+  async readWorkFile(path: string): Promise<string> {
+    return readFile(this.safePath(path), 'utf8')
+  }
+
+  /** Writes the resolved content and marks the file as resolved. */
+  async saveResolved(path: string, content: string): Promise<void> {
+    await writeFile(this.safePath(path), content)
+    await this.g.raw(['add', '--', path])
+  }
+
+  // ---- partial staging -------------------------------------------------------
+
+  /**
+   * Applies a (partial) patch: stage = index forward, unstage = index reverse,
+   * discard = working tree reverse.
+   */
+  async applyPatch(patch: string, mode: PatchMode): Promise<void> {
+    const dir = await mkdtemp(join(tmpdir(), 'gitwerk-'))
+    const file = join(dir, 'change.patch')
+    try {
+      await writeFile(file, patch)
+      const args = ['apply', '--recount', '--whitespace=nowarn']
+      if (mode !== 'discard') args.push('--cached')
+      if (mode !== 'stage') args.push('--reverse')
+      await this.g.raw([...args, file])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   }
 }
 

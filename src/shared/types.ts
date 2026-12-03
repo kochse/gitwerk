@@ -22,7 +22,15 @@ export interface StatusInfo {
   staged: FileChange[]
   unstaged: FileChange[]
   conflicted: string[]
+  /** Merge, rebase, cherry-pick or revert waiting for conflicts to be resolved */
+  operation: Operation
+  /** Label of the action "Rückgängig" would undo */
+  undo: string | null
 }
+
+export type Operation = 'merge' | 'rebase' | 'cherry-pick' | 'revert' | null
+export type ResetMode = 'soft' | 'mixed' | 'hard'
+export type PatchMode = 'stage' | 'unstage' | 'discard'
 
 export interface Commit {
   hash: string
@@ -81,9 +89,27 @@ export interface GitApi {
   commit(message: string, amend: boolean): Promise<Result<null>>
   lastMessage(): Promise<Result<string>>
   checkout(branch: string, remote: boolean): Promise<Result<null>>
-  createBranch(name: string, checkout: boolean): Promise<Result<null>>
+  createBranch(name: string, checkout: boolean, at?: string): Promise<Result<null>>
+  renameBranch(from: string, to: string): Promise<Result<null>>
+  checkoutCommit(hash: string): Promise<Result<null>>
+  createTag(name: string, at: string, message: string): Promise<Result<null>>
+  deleteTag(name: string): Promise<Result<null>>
+  cherryPick(hash: string): Promise<Result<null>>
+  revert(hash: string): Promise<Result<null>>
+  reset(hash: string, mode: ResetMode): Promise<Result<null>>
+  rebase(onto: string): Promise<Result<null>>
+  mergeInto(source: string, target: string): Promise<Result<null>>
+  rebaseOnto(branch: string, onto: string): Promise<Result<null>>
+  abortOperation(): Promise<Result<null>>
+  continueOperation(): Promise<Result<null>>
+  resolveConflict(path: string, side: 'ours' | 'theirs'): Promise<Result<null>>
+  readFile(path: string): Promise<Result<string>>
+  saveResolved(path: string, content: string): Promise<Result<null>>
+  applyPatch(patch: string, mode: PatchMode): Promise<Result<null>>
+  undo(): Promise<Result<string>>
+  copy(text: string): Promise<Result<null>>
   deleteBranch(name: string): Promise<Result<null>>
-  merge(branch: string): Promise<Result<string>>
+  merge(branch: string): Promise<Result<null>>
   fetch(): Promise<Result<null>>
   pull(): Promise<Result<null>>
   push(): Promise<Result<null>>
