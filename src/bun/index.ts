@@ -235,8 +235,11 @@ function buildMenu() {
 
 zoom = (await readJson<{ zoom?: number }>(settingsFile, {})).zoom ?? 1
 
-// A repository can be passed on the command line or via GITWERK_OPEN.
-const startPath = process.env.GITWERK_OPEN || process.argv.slice(2).find((a) => !a.startsWith('-'))
+// A repository can be passed on the command line or via GITWERK_OPEN;
+// otherwise the most recently opened one is reopened. If it no longer
+// exists the start page is shown.
+const startPath =
+  process.env.GITWERK_OPEN || process.argv.slice(2).find((a) => !a.startsWith('-')) || (await loadRecent())[0]
 if (startPath) await openPath(startPath).catch(() => {})
 
 buildMenu()
