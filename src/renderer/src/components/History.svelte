@@ -18,6 +18,7 @@
     remoteBranches: Set<string>
     onContext: (c: Commit, e: MouseEvent) => void
     onBranchDrop: (source: DragSource, target: string, e: DragEvent) => void
+    onCheckoutBranch?: (branch: DragBranch) => void
     /** further selected commits (⌘/Strg-click, Shift-click) */
     multi?: Set<string>
     /** search results without graph (code search) */
@@ -33,7 +34,7 @@
     workingOn?: boolean
     onWorking?: () => void
   }
-  let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop, multi, flat = false, bisect = null, signatures = {}, onVisible, working = null, workingOn = false, onWorking }: Props = $props()
+  let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop, onCheckoutBranch, multi, flat = false, bisect = null, signatures = {}, onVisible, working = null, workingOn = false, onWorking }: Props = $props()
 
   /** hash of the virtual "local changes" row */
   const WC = '~working'
@@ -275,7 +276,11 @@
                 class:dragging={drag.branch?.name === b.name}
                 role="listitem"
                 draggable="true"
-                title={tr('Auf einen anderen Branch ziehen zum Mergen oder Rebasen')}
+                title={l.cls.includes('current') ? tr('Aktueller Branch – auf einen anderen Branch ziehen zum Mergen/Rebasen') : tr('Doppelklick zum Auschecken, ziehen zum Mergen/Rebasen')}
+                ondblclick={(e) => {
+                  e.stopPropagation()
+                  if (!l.cls.includes('current')) onCheckoutBranch?.(b)
+                }}
                 ondragstart={(e) => startDrag(e, b)}
                 ondragend={endDrag}
                 ondragover={(e) => !b.remote && dragOver(e, b.name)}

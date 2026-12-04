@@ -95,7 +95,7 @@
             <div class="stack-chain">
               {#each s.branches as b, bi (b.name)}
                 {@const pr = prFor(b.name)}
-                <div class="stack-node" class:current={b.current} style:padding-left="{12 + bi * 16}px">
+                <div class="stack-node" class:current={b.current} style:padding-left="{12 + bi * 16}px" ondblclick={() => !b.current && (onCheckout(b.name), onClose())}>
                   <span class="stack-arrow">↳</span>
                   <button class="link mono" onclick={() => (onCheckout(b.name), onClose())}>{b.name}</button>
                   <span class="dim mono">+{b.ahead}</span>

@@ -2174,6 +2174,7 @@
           remoteBranches={remoteSet}
           onContext={commitMenu}
           onBranchDrop={branchDrop}
+          onCheckoutBranch={(b) => checkout({ name: b.name, remote: b.remote, current: false, commit: '' })}
         />
         {#if conflict}
           <div class="diff-overlay">
