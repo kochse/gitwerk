@@ -87,6 +87,16 @@ export type EditorChoice = 'system' | 'vscode' | 'cursor' | 'zed' | 'sublime' | 
 export type TerminalChoice = 'auto' | 'terminal' | 'iterm' | 'warp' | 'ghostty' | 'wt' | 'powershell' | 'cmd' | 'custom'
 export type Language = 'de' | 'en'
 
+/** stable: only regular GitHub releases; beta: prereleases too */
+export type UpdateChannel = 'stable' | 'beta'
+
+export interface UpdateCheck {
+  /** available: a newer version is being downloaded; none: up to date; unsupported: no updates in this build (development, unsigned) */
+  status: 'available' | 'none' | 'unsupported'
+  /** the newest version found */
+  version?: string
+}
+
 export interface ToolSettings {
   editor: EditorChoice
   /** command for editor = custom, e.g. "nvim-qt" */
@@ -480,6 +490,9 @@ export interface AppSettings {
   signing: SigningConfig
   tools: ToolSettings
   language: Language
+  updateChannel: UpdateChannel
+  /** version of the running app */
+  version: string
 }
 
 export interface DiffOptions {
@@ -687,6 +700,8 @@ export interface GitApi {
   lfsTrack(pattern: string): Promise<Result<null>>
   lfsPull(): Promise<Result<null>>
   setLanguage(lang: Language): Promise<Result<null>>
+  setUpdateChannel(channel: UpdateChannel): Promise<Result<null>>
+  checkForUpdates(): Promise<Result<UpdateCheck>>
   stash(message: string, opts?: { paths?: string[]; stagedOnly?: boolean }): Promise<Result<null>>
   stashApply(index: number, pop: boolean): Promise<Result<null>>
   stashDrop(index: number): Promise<Result<null>>

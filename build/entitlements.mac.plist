@@ -7,9 +7,5 @@
     <true/>
     <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
     <true/>
-    <!-- local builds are signed with a self-made certificate that has no Team ID; without this
-         macOS refuses to load Electron Framework ("different Team IDs") under the hardened runtime -->
-    <key>com.apple.security.cs.disable-library-validation</key>
-    <true/>
   </dict>
 </plist>
