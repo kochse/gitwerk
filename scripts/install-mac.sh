@@ -62,7 +62,7 @@ if pgrep -f "$dest/Contents/MacOS/" >/dev/null 2>&1; then
   fi
 fi
 
-echo "▸ Installiere Gitwerk $version nach $dest…"
+echo "▸ Installiere Gitwerk ${version} nach ${dest}…"
 mkdir -p "$dest_dir"
 tmp="$dest_dir/.Gitwerk.app.new.$$"
 rm -rf "$tmp"
