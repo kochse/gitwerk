@@ -209,3 +209,108 @@ export function sideBySide(lines: DiffLine[]): SideRow[] {
   }
   return rows
 }
+
+// ---- move detection & symbol outline -------------------------------------------
+
+/**
+ * Detects runs of >= 2 non-trivial deleted lines that reappear verbatim (ignoring
+ * leading/trailing whitespace) as added lines elsewhere in the diff.
+ * Returns the set of raw line indices (`DiffLine.idx`) that are moved code.
+ */
+export function detectMovedLines(lines: DiffLine[]): Set<number> {
+  const moved = new Set<number>()
+  const norm = (l: DiffLine) => l.text.slice(1).trim()
+  const meaningful = (s: string) => s.length >= 3 && !/^[{}\[\]();,]+$/.test(s)
+
+  // Collect contiguous runs of del and add lines
+  const delRuns: DiffLine[][] = []
+  const addRuns: DiffLine[][] = []
+  for (let i = 0; i < lines.length; ) {
+    const k = lines[i].kind
+    if (k === 'del' || k === 'add') {
+      const run: DiffLine[] = []
+      while (i < lines.length && lines[i].kind === k) run.push(lines[i++])
+      if (k === 'del') delRuns.push(run)
+      else addRuns.push(run)
+    } else {
+      i++
+    }
+  }
+
+  // Index 2-line normalized shingles from all add runs
+  const addKeys = new Map<string, { run: DiffLine[]; pos: number }[]>()
+  for (const run of addRuns) {
+    for (let i = 0; i + 1 < run.length; i++) {
+      const a = norm(run[i])
+      const b = norm(run[i + 1])
+      if (!meaningful(a) && !meaningful(b)) continue
+      const key = `${a}\0${b}`
+      const arr = addKeys.get(key) ?? []
+      arr.push({ run, pos: i })
+      addKeys.set(key, arr)
+    }
+  }
+
+  for (const dRun of delRuns) {
+    for (let i = 0; i + 1 < dRun.length; i++) {
+      const key = `${norm(dRun[i])}\0${norm(dRun[i + 1])}`
+      const matches = addKeys.get(key)
+      if (!matches) continue
+      for (const m of matches) {
+        // Ignore if this del run is immediately adjacent to this add run (in-place edit)
+        const dEnd = dRun[dRun.length - 1].idx
+        const aStart = m.run[0].idx
+        if (Math.abs(aStart - dEnd) <= 2) continue
+        // Extend the match as far as lines continue matching
+        let len = 2
+        while (i + len < dRun.length && m.pos + len < m.run.length && norm(dRun[i + len]) === norm(m.run[m.pos + len])) {
+          len++
+        }
+        for (let k = 0; k < len; k++) {
+          moved.add(dRun[i + k].idx)
+          moved.add(m.run[m.pos + k].idx)
+        }
+        i += len - 1
+        break
+      }
+    }
+  }
+  return moved
+}
+
+export interface DiffSymbol {
+  name: string
+  idx: number
+  line?: number
+}
+
+const DECL_RE =
+  /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|class|interface|type|enum|struct|trait|impl|def|fn|func)\s+([A-Za-z_$][\w$]*)|^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/
+
+/** Extracts jumpable function/class/type symbols from hunk headers and changed lines. */
+export function extractDiffSymbols(lines: DiffLine[]): DiffSymbol[] {
+  const out: DiffSymbol[] = []
+  const seen = new Set<string>()
+  const add = (name: string, idx: number, line?: number) => {
+    const clean = name.trim()
+    if (!clean || seen.has(clean)) return
+    seen.add(clean)
+    out.push({ name: clean, idx, line })
+  }
+
+  for (const l of lines) {
+    if (l.kind === 'h') {
+      const after = l.text.replace(/^@@[^@]*@@\s*/, '').trim()
+      if (after) {
+        const m = DECL_RE.exec(after)
+        const name = m?.[1] || m?.[2] || after.slice(0, 40)
+        add(name, l.idx, l.b)
+      }
+    } else if (l.kind === 'add' || l.kind === 'del') {
+      const m = DECL_RE.exec(l.text.slice(1))
+      if (m) add(m[1] || m[2], l.idx, l.b ?? l.a)
+    }
+  }
+  return out
+}
+

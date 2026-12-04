@@ -4,7 +4,18 @@
   import { SvelteSet } from 'svelte/reactivity'
   import type { PatchMode, ReviewFinding } from '../../../shared/types'
   import { changeDiffSize, DIFF_SIZE_MAX, DIFF_SIZE_MIN, prefs, setPref } from '../prefs.svelte'
-  import { buildPatch, hunkLines, pairLines, parseDiff, sideBySide, wordDiff, type DiffLine, type Span } from '../diff'
+  import {
+    buildPatch,
+    detectMovedLines,
+    extractDiffSymbols,
+    hunkLines,
+    pairLines,
+    parseDiff,
+    sideBySide,
+    wordDiff,
+    type DiffLine,
+    type Span,
+  } from '../diff'
   import { langFor, overlay, tokenize, type Piece } from '../highlight'
 
   interface Props {
@@ -28,8 +39,32 @@
     expanded?: boolean
     /** asks for the whole file (true) or just the changes (false) */
     onExpand?: (full: boolean) => void
+    /** ignore whitespace (-w) active */
+    ignoreWhitespace?: boolean
+    onToggleWhitespace?: () => void
+    /** current context line count (default 3) */
+    contextLines?: number
+    onExpandContext?: () => void
   }
-  let { title, subtitle, diff, loading, stageMode = null, onPatch, onClose, onFileView, onEditor, notes = [], focus = null, expanded = false, onExpand }: Props = $props()
+  let {
+    title,
+    subtitle,
+    diff,
+    loading,
+    stageMode = null,
+    onPatch,
+    onClose,
+    onFileView,
+    onEditor,
+    notes = [],
+    focus = null,
+    expanded = false,
+    onExpand,
+    ignoreWhitespace = false,
+    onToggleWhitespace,
+    contextLines = 3,
+    onExpandContext,
+  }: Props = $props()
 
   const lang = $derived(langFor(title))
 
@@ -50,6 +85,11 @@
     })
   })
 
+  function jumpToIdx(idx: number) {
+    const el = root?.querySelector(`[data-idx="${idx}"]`) as HTMLElement | null
+    if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }
+
   /** Git LFS stores a small pointer file in git; the content lives on the LFS server. */
   const lfs = $derived.by(() => {
     if (!diff || !diff.includes('version https://git-lfs.github.com/spec/v1')) return null
@@ -66,8 +106,11 @@
   const toggleSplit = () => setPref('diffSplit', !prefs.diffSplit)
   const changeSize = changeDiffSize
 
+  let showMoved = $state(true)
   const lines = $derived(diff ? parseDiff(diff) : [])
   const shown = $derived(lines.slice(0, MAX_LINES))
+  const movedLines = $derived(detectMovedLines(shown))
+  const symbols = $derived(extractDiffSymbols(shown))
   const canStage = $derived(!!stageMode && !!onPatch)
   const byIdx = $derived(new Map(lines.map((l) => [l.idx, l])))
   const pairs = $derived(pairLines(shown))
@@ -245,6 +288,21 @@
     {#if subtitle}<span class="dh-sub">{subtitle}</span>{/if}
     {#if loading}<span class="spin"></span>{/if}
     <span class="spacer"></span>
+    {#if movedLines.size > 0}
+      <button class="btn small" class:on={showMoved} onclick={() => (showMoved = !showMoved)} title={tr('Verschobene Code-Blöcke hervorheben')}>
+        ⇄ {tr('{n} verschoben', { n: Math.floor(movedLines.size / 2) })}
+      </button>
+    {/if}
+    {#if onToggleWhitespace}
+      <button class="btn small" class:on={ignoreWhitespace} onclick={onToggleWhitespace} title={tr('Leerzeichen-Änderungen ignorieren (-w)')}>
+        -w
+      </button>
+    {/if}
+    {#if onExpandContext}
+      <button class="btn small" onclick={onExpandContext} title={tr('Mehr Kontextzeilen um Änderungen laden')}>
+        {contextLines > 3 ? tr('Kontext ({n})', { n: contextLines }) : tr('+ Kontext')}
+      </button>
+    {/if}
     {#if onEditor}
       <button class="btn small" onclick={onEditor} title={tr('Datei im eingestellten Editor öffnen')}>{tr('Im Editor öffnen')}</button>
     {/if}
@@ -271,6 +329,16 @@
       <button class="btn small" onclick={onClose} title={tr('Zurück zum Verlauf (Esc)')}>{tr('✕ Schließen')}</button>
     {/if}
   </div>
+  {#if symbols.length > 0}
+    <div class="symbar">
+      <span class="dim">{tr('Symbole:')}</span>
+      {#each symbols as sym (sym.idx)}
+        <button class="sym-chip" onclick={() => jumpToIdx(sym.idx)} title={sym.line ? `${sym.name} (:${sym.line})` : sym.name}>
+          ƒ {sym.name}
+        </button>
+      {/each}
+    </div>
+  {/if}
   {#if canStage && sel.size > 0}
     <div class="selbar">
       <span>{tr('{p0} ausgewählt', { p0: plural(sel.size) })}</span>
@@ -321,9 +389,10 @@
       <div class="sx-cell empty-cell"></div>
     {:else}
       {@const pick = canStage && (l.kind === 'add' || l.kind === 'del')}
+      {@const isMoved = showMoved && movedLines.has(l.idx)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <div class="sx-cell dl {l.kind === 'ctx' ? '' : l.kind}" class:pickable={pick} class:picked={pick && sel.has(l.idx)}
+      <div class="sx-cell dl {l.kind === 'ctx' ? '' : l.kind}" data-idx={l.idx} class:moved={isMoved} class:pickable={pick} class:picked={pick && sel.has(l.idx)}
         onclick={(e) => pick && toggle(l.idx, e)} onmousedown={(e) => pick && down(l.idx, e)} onmouseenter={(e) => pick && enter(l.idx, e)}>
         <span class="ln">{side === 'a' ? (l.a ?? '') : (l.b ?? '')}</span>
         {@render text(l)}
@@ -340,7 +409,7 @@
           </button>
         {/if}
         {#if !(r.line.kind === 'h' && expanded)}
-          <div class="dl {r.line.kind}">
+          <div class="dl {r.line.kind}" data-idx={r.line.idx}>
             {#if r.line.kind === 'h' && canStage}{@render hunkActs(r.line)}{/if}
             <span class="tx">{r.line.text}</span>
           </div>
@@ -355,13 +424,14 @@
     {/each}
   {:else}
     {#each shown as l (l.idx)}
+      {@const isMoved = showMoved && movedLines.has(l.idx)}
       {#if l.kind === 'h' && gaps.has(l.idx) && onExpand}
         <button class="dl gap" onclick={() => onExpand(true)} title={tr('Ganze Datei zeigen')}>
           <span class="tx">⋯ {gaps.get(l.idx) === 1 ? tr('1 Zeile ausgeblendet – aufklappen') : tr('{n} Zeilen ausgeblendet – aufklappen', { n: gaps.get(l.idx) })}</span>
         </button>
       {/if}
       {#if l.kind === 'h' && canStage && !expanded}
-        <div class="dl h">
+        <div class="dl h" data-idx={l.idx}>
           {@render hunkActs(l)}
           <span class="tx">{l.text}</span>
         </div>
@@ -370,7 +440,7 @@
       {:else if canStage && (l.kind === 'add' || l.kind === 'del')}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div class="dl {l.kind} pickable" data-b={l.b} data-i={l.idx} class:picked={sel.has(l.idx)} onclick={(e) => toggle(l.idx, e)}
+        <div class="dl {l.kind} pickable" data-idx={l.idx} data-b={l.b} data-i={l.idx} class:moved={isMoved} class:picked={sel.has(l.idx)} onclick={(e) => toggle(l.idx, e)}
           onmousedown={(e) => down(l.idx, e)} onmouseenter={(e) => enter(l.idx, e)} title={tr('Klicken zum Auswählen, ziehen oder Shift-Klick für einen Bereich')}>
           <span class="ln">{l.a ?? ''}</span>
           <span class="ln">{l.b ?? ''}</span>
@@ -378,7 +448,7 @@
         </div>
         {#if l.kind === 'add'}{@render noteRows(l.b)}{/if}
       {:else}
-        <div class="dl {l.kind === 'ctx' ? '' : l.kind}" data-b={l.kind === 'del' ? undefined : l.b} data-i={l.idx}>
+        <div class="dl {l.kind === 'ctx' ? '' : l.kind}" data-idx={l.idx} data-b={l.kind === 'del' ? undefined : l.b} data-i={l.idx} class:moved={isMoved}>
           <span class="ln">{l.a ?? ''}</span>
           <span class="ln">{l.b ?? ''}</span>
           {@render text(l)}

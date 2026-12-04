@@ -364,6 +364,86 @@ export interface AppSettings {
   language: Language
 }
 
+export interface DiffOptions {
+  context?: number
+  ignoreWhitespace?: boolean
+}
+
+export interface ConflictStages {
+  content: string
+  base: string | null
+  ours: string | null
+  theirs: string | null
+}
+
+export interface SnapshotEntry {
+  id: string
+  timestamp: number
+  action: string
+  branch: string | null
+  head: string
+  /** Tree/commit SHA created by `git stash create` (if working tree had changes) */
+  stashSha: string | null
+  dirty: boolean
+}
+
+export interface StackBranch {
+  name: string
+  parent: string
+  ahead: number
+  behindParent: number
+  needsRestack: boolean
+  current: boolean
+}
+
+export interface BranchStack {
+  base: string
+  branches: StackBranch[]
+}
+
+export interface PullFile {
+  filename: string
+  status: string
+  additions: number
+  deletions: number
+  patch: string
+}
+
+export interface PullComment {
+  id: number
+  author: string
+  body: string
+  path: string | null
+  line: number | null
+  createdAt: string
+  url: string
+}
+
+export interface PullReviewEntry {
+  author: string
+  state: string
+  body: string
+  submittedAt: string
+}
+
+export interface PullDetails {
+  pull: PullRequest
+  body: string
+  headSha: string
+  mergeable: boolean | null
+  files: PullFile[]
+  comments: PullComment[]
+  reviews: PullReviewEntry[]
+}
+
+export interface FailedCheck {
+  name: string
+  conclusion: string
+  url: string
+  summary: string
+  log: string
+}
+
 export interface GitApi {
   openDialog(): Promise<Result<RepoInfo | null>>
   initDialog(): Promise<Result<RepoInfo | null>>
@@ -378,12 +458,13 @@ export interface GitApi {
   log(opts: { all: boolean; limit: number }): Promise<Result<Commit[]>>
   searchCode(query: string, regex: boolean, limit?: number): Promise<Result<Commit[]>>
   refs(): Promise<Result<RefsInfo>>
-  diff(src: DiffSource, full?: boolean): Promise<Result<string>>
+  diff(src: DiffSource, opts?: boolean | DiffOptions): Promise<Result<string>>
   commitDetails(hash: string): Promise<Result<CommitDetails>>
   stage(paths: string[]): Promise<Result<null>>
   unstage(paths: string[]): Promise<Result<null>>
   discard(file: FileChange): Promise<Result<null>>
   commit(message: string, amend: boolean, sign?: boolean): Promise<Result<null>>
+  commitPaths(paths: string[], message: string, newBranch?: string): Promise<Result<null>>
   lastMessage(): Promise<Result<string>>
   checkout(branch: string, remote: boolean): Promise<Result<null>>
   createBranch(name: string, checkout: boolean, at?: string): Promise<Result<null>>
@@ -404,9 +485,16 @@ export interface GitApi {
   continueOperation(): Promise<Result<null>>
   resolveConflict(path: string, side: 'ours' | 'theirs'): Promise<Result<null>>
   readFile(path: string): Promise<Result<string>>
+  conflictStages(path: string): Promise<Result<ConflictStages>>
   saveResolved(path: string, content: string): Promise<Result<null>>
   applyPatch(patch: string, mode: PatchMode): Promise<Result<null>>
   undo(): Promise<Result<string>>
+  snapshots(): Promise<Result<SnapshotEntry[]>>
+  createSnapshot(label?: string): Promise<Result<SnapshotEntry>>
+  restoreSnapshot(id: string): Promise<Result<string>>
+  branchStacks(): Promise<Result<BranchStack[]>>
+  restackStack(branches: string[]): Promise<Result<{ restacked: string[]; stoppedAt?: string }>>
+  pushStack(branches: string[]): Promise<Result<null>>
   aiCommitMessage(amend: boolean): Promise<Result<AiCommitResult>>
   setAiKey(key: string): Promise<Result<null>>
   copy(text: string): Promise<Result<null>>
@@ -429,9 +517,16 @@ export interface GitApi {
   aiSplit(): Promise<Result<AiSplitResult>>
   applySplit(commits: SplitCommit[]): Promise<Result<null>>
   aiResolveConflict(path: string): Promise<Result<AiTextResult>>
+  aiResolveConflictBlock(path: string, ours: string, theirs: string, base: string | null): Promise<Result<AiTextResult>>
   aiSummarize(spec: SummarySpec): Promise<Result<AiTextResult>>
+  aiDiagnoseCi(logs: string): Promise<Result<AiTextResult>>
   github(): Promise<Result<GitHubInfo | null>>
   githubChecks(sha: string): Promise<Result<ChecksInfo | null>>
+  pullDetails(number: number): Promise<Result<PullDetails>>
+  addPullComment(number: number, body: string, opts?: { path?: string; line?: number; commitId?: string }): Promise<Result<PullComment>>
+  submitPullReview(number: number, event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT', body: string): Promise<Result<null>>
+  updatePullBase(number: number, base: string): Promise<Result<null>>
+  failedChecks(sha: string): Promise<Result<FailedCheck[]>>
   setGithubToken(token: string): Promise<Result<null>>
   openUrl(url: string): Promise<Result<null>>
   appSettings(): Promise<Result<AppSettings>>

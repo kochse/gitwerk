@@ -7,11 +7,16 @@ import type {
   RepoSummary,
   BisectInfo,
   BlameLine,
+  BranchStack,
+  ConflictStages,
+  DiffOptions,
   ImagePair,
   LfsInfo,
   PickaxeMode,
   PullMode,
   SigningConfig,
+  SnapshotEntry,
+  StackBranch,
   BranchInfo,
   DeletedBranch,
   ReflogEntry,
@@ -256,36 +261,44 @@ export class Repo {
     }
   }
 
-  /** `full` shows the whole file as context (for expanding the hidden lines between hunks). */
-  async diff(src: DiffSource, full = false): Promise<string> {
-    const ctx = full ? ['-U1000000'] : []
-    if (src.kind === 'range') return this.g.raw(['diff', '--find-renames', ...ctx, src.from, src.to, '--', src.path])
+  /** `opts = true` shows the whole file as context; `DiffOptions` controls context lines and `-w`. */
+  async diff(src: DiffSource, opts?: boolean | DiffOptions): Promise<string> {
+    const extra: string[] = []
+    if (opts === true) {
+      extra.push('-U1000000')
+    } else if (opts && typeof opts === 'object') {
+      if (opts.context !== undefined && Number.isFinite(opts.context) && opts.context >= 0) {
+        extra.push(`-U${Math.min(1000000, Math.floor(opts.context))}`)
+      }
+      if (opts.ignoreWhitespace) extra.push('-w')
+    }
+    if (src.kind === 'range') return this.g.raw(['diff', '--find-renames', ...extra, src.from, src.to, '--', src.path])
     if (src.kind === 'commit') {
       const parents = (await this.g.raw(['rev-list', '--parents', '-n1', src.hash])).trim().split(' ').slice(1)
       if (parents.length === 0) {
-        return this.g.raw(['show', '--format=', '--find-renames', ...ctx, src.hash, '--', src.path])
+        return this.g.raw(['show', '--format=', '--find-renames', ...extra, src.hash, '--', src.path])
       }
-      return this.g.raw(['diff', '--find-renames', ...ctx, parents[0], src.hash, '--', src.path])
+      return this.g.raw(['diff', '--find-renames', ...extra, parents[0], src.hash, '--', src.path])
     }
     if (src.kind === 'stash') {
       const ref = `stash@{${src.index}}`
-      const tracked = await this.g.raw(['diff', '--find-renames', `${ref}^1`, ref, '--', src.path]).catch(() => '')
+      const tracked = await this.g.raw(['diff', '--find-renames', ...extra, `${ref}^1`, ref, '--', src.path]).catch(() => '')
       if (tracked.trim()) return tracked
       // Untracked files saved in the stash live in the 3rd parent commit (stash@{i}^3)
       const hasUntracked = await this.g.raw(['rev-parse', '--verify', '-q', `${ref}^3`]).then(() => true, () => false)
       if (hasUntracked) {
-        return this.g.raw(['diff', '4b825dc642cb6eb9a060e54bf8d69288fbee4904', `${ref}^3`, '--', src.path]).catch(() => '')
+        return this.g.raw(['diff', ...extra, '4b825dc642cb6eb9a060e54bf8d69288fbee4904', `${ref}^3`, '--', src.path]).catch(() => '')
       }
       return ''
     }
     if (src.kind === 'compare') {
       const args = src.threeDot
-        ? ['diff', '--find-renames', `${src.from}...${src.to}`, '--', src.path]
-        : ['diff', '--find-renames', src.from, src.to, '--', src.path]
+        ? ['diff', '--find-renames', ...extra, `${src.from}...${src.to}`, '--', src.path]
+        : ['diff', '--find-renames', ...extra, src.from, src.to, '--', src.path]
       return this.g.raw(args)
     }
     if (src.untracked) return this.untrackedDiff(src.path)
-    const args = ['diff', '--find-renames', ...ctx]
+    const args = ['diff', '--find-renames', ...extra]
     if (src.staged) args.push('--cached')
     args.push('--', src.path)
     return this.g.raw(args)
@@ -1293,6 +1306,249 @@ export class Repo {
   async applyPatchFile(filePath: string, asCommit: boolean): Promise<void> {
     if (asCommit) await this.g.raw(['am', filePath])
     else await this.g.raw(['apply', filePath])
+  }
+
+  // ---- 3-way conflict stages ------------------------------------------------
+
+  async conflictStages(path: string): Promise<ConflictStages> {
+    const content = await this.readWorkFile(path)
+    const stage = (n: 1 | 2 | 3) => this.g.raw(['show', `:${n}:${path}`]).catch(() => null)
+    const [base, ours, theirs] = await Promise.all([stage(1), stage(2), stage(3)])
+    return { content, base, ours, theirs }
+  }
+
+  // ---- bucket / selective path commit (virtual lanes) -----------------------
+
+  /**
+   * Commits only the given paths (leaving all other modified/staged files intact).
+   * Optionally creates and switches to `newBranch` first to split a bucket into its own branch.
+   */
+  async commitPaths(paths: string[], message: string, newBranch?: string): Promise<void> {
+    if (!paths.length) throw new Error(tr('Keine Dateien im Bucket ausgewählt.'))
+    if (!message.trim()) throw new Error(tr('Die Commit-Nachricht ist leer.'))
+    if (newBranch) {
+      await this.g.raw(['checkout', '-b', newBranch])
+    }
+    // Check which paths are currently untracked so we can intent-to-add them (-N)
+    const statusOut = await this.g.raw(['status', '--porcelain=v1', '-uall', '--', ...paths])
+    const untracked: string[] = []
+    for (const line of statusOut.split('\n').filter(Boolean)) {
+      if (line.startsWith('?? ')) untracked.push(line.slice(3))
+    }
+    if (untracked.length) {
+      await this.g.raw(['add', '-N', '--', ...untracked])
+    }
+    await this.g.raw(['commit', '--only', '-m', message, '--', ...paths])
+  }
+
+  // ---- persistent safety net snapshots --------------------------------------
+
+  async captureSnapshotData(): Promise<{ branch: string | null; head: string; stashSha: string | null; dirty: boolean }> {
+    const s = await this.snap()
+    const porcelain = (await this.g.raw(['status', '--porcelain=v1'])).trim()
+    const dirty = porcelain.length > 0
+    let stashSha: string | null = null
+    if (dirty && s.head) {
+      const created = (await this.g.raw(['stash', 'create', 'gitwerk-safety-snapshot']).catch(() => '')).trim()
+      if (created) stashSha = created
+    }
+    return { branch: s.branch, head: s.head ?? '', stashSha, dirty }
+  }
+
+  async restoreFromSnapshot(entry: SnapshotEntry): Promise<void> {
+    if (!entry.head) throw new Error(tr('Snapshot enthält keinen gültigen Commit.'))
+    // Abort any running merge/rebase/cherry-pick/revert cleanly before restoring
+    const op = await this.operation()
+    if (op) await this.abortOperation().catch(() => {})
+    if (entry.branch) {
+      const exists = await this.g.raw(['rev-parse', '--verify', '-q', `refs/heads/${entry.branch}`]).then(() => true, () => false)
+      if (exists) {
+        await this.g.raw(['checkout', '-f', entry.branch])
+        await this.g.raw(['reset', '--hard', entry.head])
+      } else {
+        await this.g.raw(['checkout', '-B', entry.branch, entry.head])
+      }
+    } else {
+      await this.g.raw(['checkout', '-f', '--detach', entry.head])
+    }
+    if (entry.stashSha) {
+      await this.g.raw(['stash', 'apply', '--index', entry.stashSha]).catch(async () => {
+        await this.g.raw(['stash', 'apply', entry.stashSha!])
+      })
+    }
+  }
+
+  // ---- stacked branches & 1-click restack -----------------------------------
+
+  async branchStacks(): Promise<BranchStack[]> {
+    const base = await this.defaultBranch()
+    if (!base) return []
+    const out = await this.g.raw(['for-each-ref', '--format=%(HEAD)%1f%(refname:short)%1f%(objectname)', 'refs/heads'])
+    const locals = out
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const [h, name, sha] = l.split(US)
+        return { name, sha, current: h === '*' }
+      })
+    const baseInfo = locals.find((b) => b.name === base)
+    if (!baseInfo) return []
+    const others = locals.filter((b) => b.name !== base)
+    if (others.length === 0) return []
+
+    const countBetween = async (a: string, b: string) =>
+      Number((await this.g.raw(['rev-list', '--count', `${a}..${b}`]).catch(() => '0')).trim()) || 0
+    const mbase = async (a: string, b: string) =>
+      (await this.g.raw(['merge-base', a, b]).catch(() => '')).trim()
+
+    // Determine the direct parent for each non-base branch
+    const parentOf = new Map<string, { parent: string; ahead: number; behindParent: number; needsRestack: boolean }>()
+
+    for (const b of others) {
+      let bestParent: string = base
+      let bestDist = await countBetween(baseInfo.sha, b.sha)
+      let bestBehind = await countBetween(b.sha, baseInfo.sha)
+      let needsRestack = bestBehind > 0
+
+      // 1. Check strict ancestors among other local branches (cleanly stacked)
+      for (const cand of others) {
+        if (cand.name === b.name || cand.sha === b.sha) continue
+        const mb = await mbase(cand.sha, b.sha)
+        if (mb === cand.sha) {
+          const dist = await countBetween(cand.sha, b.sha)
+          if (dist < bestDist) {
+            bestParent = cand.name
+            bestDist = dist
+            bestBehind = 0
+            needsRestack = false
+          }
+        }
+      }
+
+      // 2. If only base is a strict ancestor, check if another branch shares commits beyond base
+      // (meaning that parent branch moved forward / was amended and this branch needs restacking)
+      if (bestParent === base) {
+        let bestShared = 0
+        for (const cand of others) {
+          if (cand.name === b.name || cand.sha === b.sha) continue
+          const mb = await mbase(cand.sha, b.sha)
+          if (!mb || mb === b.sha || mb === baseInfo.sha) continue
+          const sharedBeyondBase = await countBetween(baseInfo.sha, mb)
+          if (sharedBeyondBase > bestShared) {
+            bestShared = sharedBeyondBase
+            bestParent = cand.name
+            bestDist = await countBetween(mb, b.sha)
+            bestBehind = await countBetween(mb, cand.sha)
+            needsRestack = bestBehind > 0
+          }
+        }
+      }
+
+      parentOf.set(b.name, { parent: bestParent, ahead: bestDist, behindParent: bestBehind, needsRestack })
+    }
+
+    // Break any cycles (e.g. A <-> B when A was amended/advanced after B branched off A):
+    // attach the lexicographically earlier / root branch to `base` so B remains stacked on A.
+    for (const b of others) {
+      const seen = new Set<string>()
+      let cur = b.name
+      while (cur !== base && parentOf.has(cur)) {
+        if (seen.has(cur)) {
+          // cur is part of a cycle; pick the root-most member in the cycle to attach to base
+          const cycleMembers = [...seen]
+          cycleMembers.sort((x, y) => x.localeCompare(y))
+          const root = cycleMembers[0]
+          const rInfo = parentOf.get(root)!
+          const rSha = locals.find((x) => x.name === root)!.sha
+          const ahead = await countBetween(baseInfo.sha, rSha)
+          const behind = await countBetween(rSha, baseInfo.sha)
+          parentOf.set(root, { parent: base, ahead, behindParent: behind, needsRestack: behind > 0 })
+          break
+        }
+        seen.add(cur)
+        cur = parentOf.get(cur)!.parent
+      }
+    }
+
+    // Build adjacency list from parent -> children
+    const children = new Map<string, string[]>()
+    for (const b of others) {
+      const p = parentOf.get(b.name)!.parent
+      const arr = children.get(p) ?? []
+      arr.push(b.name)
+      children.set(p, arr)
+    }
+
+    // Extract linear chains (stacks) rooted at `base`
+    const stacks: BranchStack[] = []
+    const byName = new Map(locals.map((b) => [b.name, b]))
+
+    function walk(node: string, path: StackBranch[]) {
+      const kids = children.get(node) ?? []
+      if (kids.length === 0) {
+        if (path.length > 0) stacks.push({ base: base!, branches: path })
+        return
+      }
+      for (const k of kids) {
+        const info = parentOf.get(k)!
+        const br = byName.get(k)!
+        const item: StackBranch = {
+          name: k,
+          parent: info.parent,
+          ahead: info.ahead,
+          behindParent: info.behindParent,
+          needsRestack: info.needsRestack || path.some((x) => x.needsRestack),
+          current: br.current,
+        }
+        walk(k, [...path, item])
+      }
+    }
+
+    walk(base, [])
+    // Sort multi-branch stacks first, then stacks needing restack, then alphabetically
+    stacks.sort((a, b) => b.branches.length - a.branches.length || Number(b.branches.some((x) => x.needsRestack)) - Number(a.branches.some((x) => x.needsRestack)) || a.branches[0].name.localeCompare(b.branches[0].name))
+    return stacks
+  }
+
+  /**
+   * Restacks an ordered stack `[base, b1, b2, ...]` by replaying each branch onto its updated parent.
+   * Stops cleanly if a rebase hits a conflict so the user can resolve it in Gitwerk.
+   */
+  async restackStack(branches: string[]): Promise<{ restacked: string[]; stoppedAt?: string }> {
+    if (branches.length < 2) return { restacked: [] }
+    const orig = (await this.snap()).branch
+    // Snapshot original tips BEFORE moving anything so `--onto parent oldParentTip branch` works accurately
+    const oldTips = new Map<string, string>()
+    for (const b of branches) {
+      oldTips.set(b, (await this.g.raw(['rev-parse', b])).trim())
+    }
+    const restacked: string[] = []
+    for (let i = 1; i < branches.length; i++) {
+      const parent = branches[i - 1]
+      const branch = branches[i]
+      const oldParentTip = oldTips.get(parent)!
+      const mb = (await this.g.raw(['merge-base', oldParentTip, branch]).catch(() => oldParentTip)).trim() || oldParentTip
+      const newParentTip = (await this.g.raw(['rev-parse', parent])).trim()
+      // Skip if branch is already directly on top of newParentTip
+      const behindCount = Number((await this.g.raw(['rev-list', '--count', `${branch}..${newParentTip}`]).catch(() => '0')).trim()) || 0
+      if (behindCount === 0) continue
+      try {
+        await this.g.raw(['rebase', '--onto', parent, mb, branch])
+        restacked.push(branch)
+      } catch {
+        return { restacked, stoppedAt: branch }
+      }
+    }
+    if (orig) await this.g.raw(['checkout', orig]).catch(() => {})
+    return { restacked }
+  }
+
+  /** Force-pushes (with lease) all non-base branches in a stack to origin. */
+  async pushStack(branches: string[], o: RemoteOpts = {}): Promise<void> {
+    if (!branches.length) return
+    const remote = await this.defaultRemote()
+    if (!remote) throw new Error(tr('Kein Remote konfiguriert.'))
+    await remoteGit(this.info.path, o).raw(['push', '--force-with-lease', '--force-if-includes', '--set-upstream', remote, ...branches])
   }
 }
 

@@ -17,6 +17,8 @@
     /** CI of HEAD (GitHub) */
     ci: ChecksInfo | null
     onCi: (url: string) => void
+    onSnapshots: () => void
+    onStacks: () => void
     onCheckout: (b: BranchInfo) => void
     onNewBranch: () => void
     onMerge: (b: BranchInfo) => void
@@ -77,6 +79,12 @@
     </div>
     <div class="item nav" onclick={p.onReflog} title={tr('Reflog: verlorene Commits und gelöschte Branches zurückholen')}>
       <span class="ico">⟲</span>{tr('Zeitmaschine')}
+    </div>
+    <div class="item nav" onclick={p.onSnapshots} title={tr('Persistentes Sicherheitsnetz: Snapshots inkl. Arbeitsverzeichnis wiederherstellen')}>
+      <span class="ico">🛡</span>{tr('Sicherheitsnetz')}
+    </div>
+    <div class="item nav" onclick={p.onStacks} title={tr('Stacked Branches anzeigen, restacken und geschlossen pushen')}>
+      <span class="ico">⧉</span>{tr('Stacked Branches')}
     </div>
   </nav>
 
