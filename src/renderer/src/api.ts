@@ -137,6 +137,8 @@ export const api: GitApi = {
   remoteRemove: call('remoteRemove'),
   repoConfig: call('repoConfig'),
   setRepoConfig: call('setRepoConfig'),
+  commitRules: call('commitRules'),
+  conflictPreview: call('conflictPreview'),
   exportPatchDialog: call('exportPatchDialog'),
   applyPatchFileDialog: call('applyPatchFileDialog'),
   commitPaths: call('commitPaths'),

@@ -851,6 +851,8 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
 .commitbox.sized .cb-body { min-height: 40px }
 .cb-len { color: var(--dim); font: 11px 'SF Mono', Menlo, Consolas, monospace }
 .cb-len.over { color: var(--yellow); font-weight: 600 }
+.cb-summary.conv-bad { border-bottom-color: var(--warn-line) }
+.cb-conv { color: var(--yellow); font-size: 11px; padding: 3px 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .cb-actions { flex-wrap: nowrap; gap: 6px }
 .switch { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); margin-right: 6px; cursor: pointer }
 .switch input { position: absolute; opacity: 0; width: 0; height: 0 }

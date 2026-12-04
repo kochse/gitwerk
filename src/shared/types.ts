@@ -149,6 +149,42 @@ export interface RepoConfig {
   gpgSign: boolean
   signingKey: string
   gpgFormat: string
+  /** commit message convention, stored as gitwerk.commit* in the local config */
+  convention: CommitConvention
+  /** path from commit.template (any config scope), '' if not set; read-only here */
+  templatePath: string
+}
+
+export type ConventionKind = 'none' | 'conventional' | 'regex'
+
+export interface CommitConvention {
+  kind: ConventionKind
+  /** allowed types for Conventional Commits */
+  types: string[]
+  /** regular expression the summary line must match (kind 'regex') */
+  pattern: string
+  /** shown when the summary does not match the pattern */
+  help: string
+}
+
+/** What the commit box checks against: the convention and the text of commit.template. */
+export interface CommitRules {
+  convention: CommitConvention
+  /** commit.template without comment lines, '' if none */
+  template: string
+}
+
+export type ConflictPreviewOp = 'merge' | 'rebase' | 'cherry-pick'
+
+/** Result of a dry run with `git merge-tree`, nothing in the repository changes. */
+export interface ConflictPreview {
+  /** files that would end in a conflict (empty: conflict-free) */
+  files: string[]
+  /** rebase: commits that would be replayed; the subject of the first conflicting one */
+  commits?: number
+  stoppedAt?: { hash: string; subject: string }
+  /** rebase: true if replaying commit by commit was not possible and merge-base + tip was used */
+  approximate?: boolean
 }
 
 export interface CommitSignature {
@@ -605,6 +641,13 @@ export interface GitApi {
   remoteRemove(name: string): Promise<Result<null>>
   repoConfig(): Promise<Result<RepoConfig>>
   setRepoConfig(cfg: Partial<RepoConfig>): Promise<Result<null>>
+  /** convention and commit.template for the commit box */
+  commitRules(): Promise<Result<CommitRules>>
+  /**
+   * Would this operation conflict? merge: `source` into `target`; rebase: `target` onto `source`;
+   * cherry-pick: commit `source` onto `target`. `target` defaults to the current branch (HEAD). null if Git is too old (< 2.38) or the check failed.
+   */
+  conflictPreview(op: ConflictPreviewOp, source: string, target?: string): Promise<Result<ConflictPreview | null>>
   exportPatchDialog(hash: string): Promise<Result<string | null>>
   applyPatchFileDialog(asCommit: boolean): Promise<Result<string | null>>
   /** cancelLabel defaults to „Abbrechen“; pass another one when okLabel itself means abort. */
