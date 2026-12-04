@@ -882,6 +882,8 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
 @container (max-width: 520px) {
   .crow { grid-template-columns: var(--gw) minmax(0, 1fr) 34px }
   .crow > div:nth-child(4) { display: none }
+}
+
 /* ---- Intelligent Diff: syntax tokens, move detection, symbol outline ---- */
 .tok-kw { color: #c792ea }
 .tok-str { color: #98c379 }
@@ -943,12 +945,12 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
 .cf-ai-actions { display: flex; gap: 6px }
 
 /* ---- Snapshots & Stacked Branches Modals ---- */
-.modal.wide { width: min(760px, 92vw); max-height: 82vh; display: flex; flex-direction: column; gap: 12px }
+.modal.wide { width: min(760px, 92vw); max-height: 82vh; display: flex; flex-direction: column; gap: 12px; overflow: hidden }
 .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px }
 .modal-head h2 { font-size: 16px; margin-bottom: 3px }
-.snap-create { display: flex; gap: 8px }
-.snap-create .input { flex: 1 }
-.snap-list, .stack-list { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; max-height: 56vh }
+.snap-create { display: flex; gap: 8px; align-items: center }
+.snap-create .input { flex: 1; min-width: 0 }
+.snap-list, .stack-list { overflow-y: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding-right: 2px }
 .snap-row {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
