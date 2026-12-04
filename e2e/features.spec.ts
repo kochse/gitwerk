@@ -315,3 +315,18 @@ test('new layout: local changes in the graph, sync button, history filters', asy
   await sync.click()
   await expect(toast(page, 'Alles auf dem neuesten Stand')).toBeVisible()
 })
+
+test('the native window follows the app appearance (macOS vibrancy behind sidebar and title bar)', async ({ start }) => {
+  const repo = makeRepo('appearance')
+  const { page, app } = await start({ open: repo })
+  await waitForRepo(page)
+  const native = () => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)
+  for (const [label, mode] of [['Dunkel', 'dark'], ['Hell', 'light'], ['System', 'system']] as const) {
+    await page.getByRole('button', { name: 'Einstellungen und Darstellung' }).click()
+    await page.locator('.ctx').getByRole('menuitem', { name: new RegExp(`${label}$`) }).click()
+    await expect.poll(native).toBe(mode)
+  }
+  await page.getByRole('button', { name: 'Einstellungen und Darstellung' }).click()
+  await page.locator('.ctx').getByRole('menuitem', { name: /Dunkel$/ }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+})

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, shell } from 'electron'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
@@ -748,6 +748,11 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   },
   setGithubToken: async (token: string) => (await github.setToken(String(token ?? '')), null),
   openUrl: async (url: string) => (await openUrl(String(url)), null),
+  setAppearance: async (mode: unknown) => {
+    // the vibrancy material behind sidebar and title bar follows this, not the page's CSS
+    if (mode === 'system' || mode === 'light' || mode === 'dark') nativeTheme.themeSource = mode
+    return null
+  },
   appSettings: async (): Promise<AppSettings> => {
     const [key, gh, identity, signing] = await Promise.all([getStoredKey().catch(() => null), github.tokenSource(), globalIdentity(), signingConfig()])
     return { zoom, aiKey: !!key, githubToken: gh, identity, signing, tools, language }

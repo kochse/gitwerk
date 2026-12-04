@@ -25,8 +25,16 @@ export const theme = $state<{ mode: ThemeMode }>({ mode: load() })
 
 const darkQuery = window.matchMedia('(prefers-color-scheme: dark)')
 
+let onApply: ((mode: ThemeMode) => void) | null = null
+/** Called with the mode whenever it is applied (to tell the main process). */
+export function onThemeApplied(fn: (mode: ThemeMode) => void) {
+  onApply = fn
+  fn(theme.mode)
+}
+
 /** Sets data-theme on <html>; "system" follows the macOS appearance. */
 function apply() {
+  onApply?.(theme.mode)
   const dark = theme.mode === 'dark' || (theme.mode === 'system' && darkQuery.matches)
   document.documentElement.dataset.theme = dark ? 'dark' : 'light'
 }

@@ -1,6 +1,6 @@
 import type { GitApi } from '../../shared/types'
 import type { Bridge, GitMethod } from '../../shared/rpc'
-import { setTheme } from './theme.svelte'
+import { onThemeApplied, setTheme } from './theme.svelte'
 
 /** Set by the preload script (src/preload/index.ts). */
 const bridge = (window as unknown as { gitwerk: Bridge }).gitwerk
@@ -89,6 +89,7 @@ export const api: GitApi = {
   setGithubToken: call('setGithubToken'),
   openUrl: call('openUrl'),
   appSettings: call('appSettings'),
+  setAppearance: call('setAppearance'),
   setZoom: call('setZoom'),
   setGitIdentity: call('setGitIdentity'),
   pushTags: call('pushTags'),
@@ -137,3 +138,6 @@ export const api: GitApi = {
   platform: bridge.platform,
   pathOf: (f: File) => bridge.pathOf(f),
 }
+
+// native parts of the window (macOS vibrancy) follow the app's appearance, not the system's
+onThemeApplied((mode) => void api.setAppearance(mode).catch(() => {}))

@@ -435,6 +435,8 @@ export interface GitApi {
   setGithubToken(token: string): Promise<Result<null>>
   openUrl(url: string): Promise<Result<null>>
   appSettings(): Promise<Result<AppSettings>>
+  /** the app's appearance for native parts of the window (macOS vibrancy, scroll bars, dialogs) */
+  setAppearance(mode: 'system' | 'light' | 'dark'): Promise<Result<null>>
   setZoom(value: number): Promise<Result<null>>
   /** writes user.name / user.email to the global git config */
   setGitIdentity(name: string, email: string): Promise<Result<null>>
