@@ -888,4 +888,6 @@ export const EN: Record<string, string> = {
   "Commit mit GPG/SSH signieren (-S)": "Sign commit with GPG/SSH (-S)",
   "Diese Version im Arbeitsverzeichnis wiederherstellen": "Restore this version to the working tree",
   "Remotes verwalten": "Manage remotes",
+  "Weitermachen": "Keep going",
+  "{op} abbrechen": "Abort {op}",
 }

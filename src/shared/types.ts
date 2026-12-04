@@ -473,7 +473,8 @@ export interface GitApi {
   setRepoConfig(cfg: Partial<RepoConfig>): Promise<Result<null>>
   exportPatchDialog(hash: string): Promise<Result<string | null>>
   applyPatchFileDialog(asCommit: boolean): Promise<Result<string | null>>
-  confirm(message: string, detail: string, okLabel: string): Promise<boolean>
+  /** cancelLabel defaults to „Abbrechen“; pass another one when okLabel itself means abort. */
+  confirm(message: string, detail: string, okLabel: string, cancelLabel?: string): Promise<boolean>
   onChanged(cb: () => void): () => void
   onProgress(cb: (p: RemoteProgress) => void): () => void
   onCommand(cb: (name: string) => void): () => void

@@ -969,7 +969,7 @@
   async function abortOp() {
     const op = status?.operation
     if (!op) return
-    const ok = await api.confirm(tr('{op} abbrechen?', { op: OP_LABEL[op] }), tr('Der Stand vor dem Start wird wiederhergestellt.'), tr('Abbrechen'))
+    const ok = await api.confirm(tr('{op} abbrechen?', { op: OP_LABEL[op] }), tr('Der Stand vor dem Start wird wiederhergestellt.'), tr('{op} abbrechen', { op: OP_LABEL[op] }), tr('Weitermachen'))
     if (ok) run(tr('Breche ab…'), () => unwrap(api.abortOperation()), tr('{op} abgebrochen', { op: OP_LABEL[op] }))
   }
 
