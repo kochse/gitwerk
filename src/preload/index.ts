@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { CHANNEL, type Bridge, type ThemeMode } from '../shared/rpc'
-import type { RemoteProgress } from '../shared/types'
+import type { RemoteProgress, ShipState } from '../shared/types'
 
 /** Subscribes to a main → renderer channel; returns the unsubscribe function. */
 function on<T extends unknown[]>(channel: string, cb: (...args: T) => void): () => void {
@@ -15,6 +15,7 @@ const bridge: Bridge = {
   onTheme: (cb) => on<[ThemeMode]>(CHANNEL.theme, (mode) => cb(mode)),
   onProgress: (cb) => on<[RemoteProgress]>(CHANNEL.progress, (p) => cb(p)),
   onCommand: (cb) => on<[string]>(CHANNEL.command, (name) => cb(String(name))),
+  onShip: (cb) => on<[ShipState]>(CHANNEL.ship, (s) => cb(s)),
   platform: process.platform,
   pathOf: (file) => {
     try {

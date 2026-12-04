@@ -7,6 +7,7 @@ import { diagnoseCi, explain, explainGitError, generateCommitMessage, getStoredK
 import { SnapshotStore } from './snapshots'
 import { cleanTools, DEFAULT_TOOLS, openInEditor, openTerminal, showInFolder, widenPath } from './tools'
 import * as github from './github'
+import { onShipUpdate, shipRunning, shipStart, shipState, shipStop, stopAllShips } from './ship'
 import { CHANNEL, type GitMethod, type ThemeMode } from '../shared/rpc'
 import { buildHunkPatch, itemIds, parsePatch, type FilePatch } from '../shared/patch'
 import { explainError } from '../shared/errors'
@@ -469,6 +470,14 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     const dir = await chooseFolder()
     return dir ? openPath(dir) : null
   },
+  shipStart: async () => {
+    const r = needRepo()
+    const s = await r.status()
+    if (!s.branch || s.detached) throw new Error(tr('Erst einen Branch auschecken.'))
+    return shipStart(r.info.path, s.branch)
+  },
+  shipStop: async () => (shipStop(needRepo().info.path), null),
+  shipState: async () => (repo ? shipState(repo.info.path) : null),
   initDialog: async () => {
     const dir = await chooseFolder()
     if (!dir) return null
@@ -1148,6 +1157,29 @@ async function start() {
     if (!win) createWindow(repo ? `${repo.info.name} — Gitwerk` : 'Gitwerk')
   })
 }
+
+onShipUpdate((s) => {
+  win?.webContents.send(CHANNEL.ship, s)
+  if (!s.running) notifyChanged()
+})
+
+// A running /ship would die with Gitwerk anyway: say so before quitting.
+let quitConfirmed = false
+app.on('before-quit', (e) => {
+  if (quitConfirmed || !shipRunning()) return
+  const opts: Electron.MessageBoxSyncOptions = {
+    type: 'warning',
+    message: tr('Claude Code /ship läuft noch.'),
+    detail: tr('Beim Beenden wird /ship abgebrochen. Der Pull Request bleibt bestehen, wird aber nicht weiter betreut.'),
+    buttons: [tr('Beenden'), tr('Abbrechen')],
+    defaultId: 1,
+    cancelId: 1,
+  }
+  const answer = win ? dialog.showMessageBoxSync(win, opts) : dialog.showMessageBoxSync(opts)
+  if (answer !== 0) return e.preventDefault()
+  quitConfirmed = true
+  stopAllShips()
+})
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

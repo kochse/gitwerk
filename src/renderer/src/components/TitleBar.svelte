@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import { tr } from '../i18n.svelte'
-  import type { GitHubInfo, RemoteProgress, StatusInfo } from '../../../shared/types'
+  import type { GitHubInfo, RemoteProgress, ShipState, StatusInfo } from '../../../shared/types'
   import { initials, personColor } from '../util'
   import ProgressPill from './ProgressPill.svelte'
 
@@ -19,6 +19,9 @@
     syncDue: boolean
     syncLabel: string
     identity: { name: string; email: string }
+    /** last Claude Code /ship run of this repository */
+    ship: ShipState | null
+    onShip: () => void
     onOpenUrl: (url: string) => void
     onCreatePr: () => void
     onPalette: () => void
@@ -43,6 +46,8 @@
     syncDue,
     syncLabel,
     identity,
+    ship,
+    onShip,
     onOpenUrl,
     onCreatePr,
     onPalette,
@@ -75,6 +80,10 @@
     title={status?.undo ? tr('Rückgängig: {undo} ({p0}Z)', { undo: status.undo, p0: mod }) : tr('Nichts zum Rückgängigmachen')}>↶</button>
   <button class="btn" disabled={!!busy} onclick={onNewBranch}>{tr('⑂ Branch')}</button>
   <button class="btn" disabled={!!busy || changeCount === 0} onclick={onStash}>{tr('⊟ Stash')}</button>
+  <button class="btn ship-btn" class:running={ship?.running} disabled={!hasRemote && !ship} onclick={onShip}
+    title={ship?.running ? (ship.status ?? tr('/ship läuft…')) : tr('Claude Code /ship: committen, pushen, Pull Request öffnen und bis zum Merge betreuen')}>
+    {#if ship?.running}<span class="ship-dot"></span>{/if}{tr('🚀 Ship')}
+  </button>
   <span class="sync" class:due={syncDue}>
     <button class="btn sync-main" disabled={!!busy || !hasRemote} onclick={onSync} title={syncLabel}>
       {tr('⇅ Synchronisieren')}
@@ -87,3 +96,9 @@
   <button class="me" onclick={onMeMenu} title={identity.name ? `${identity.name} <${identity.email}>` : tr('Git-Identität')} aria-label={tr('Konto und Ansicht')}
     style:background={`var(--lane${personColor(identity.email || identity.name || '?')})`}>{identity.name ? initials(identity.name) : '?'}</button>
 </div>
+
+<style>
+  .ship-btn.running { border-color: var(--acc); color: var(--acc) }
+  .ship-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--acc); display: inline-block; margin-right: 6px; animation: ship-pulse 1.4s ease-in-out infinite }
+  @keyframes ship-pulse { 50% { opacity: .3 } }
+</style>

@@ -3,6 +3,7 @@
   import { untrack } from 'svelte'
   import type {
     AiSplitResult,
+    ShipState,
     BranchInfo,
     ChecksInfo,
     DeletedBranch,
@@ -64,6 +65,7 @@
   import ImageDiff from './components/ImageDiff.svelte'
   import ReviewPanel from './components/ReviewPanel.svelte'
   import PrModal from './components/PrModal.svelte'
+  import ShipPanel from './components/ShipPanel.svelte'
   import MultiPanel from './components/MultiPanel.svelte'
   import TabStrip from './components/TabStrip.svelte'
   import TitleBar from './components/TitleBar.svelte'
@@ -147,6 +149,9 @@
   let activeFinding = $state.raw<ReviewFinding | null>(null)
   let focusLine = $state.raw<{ line: number; n: number } | null>(null)
   let prOpen = $state(false)
+  /** last Claude Code /ship run of the shown repository */
+  let ship = $state.raw<ShipState | null>(null)
+  let shipOpen = $state(false)
   const autoFetch = $derived(prefs.autoFetch)
 
   const isMac = api.platform === 'darwin'
@@ -285,6 +290,45 @@
 
   // Progress of fetch, pull, push, clone
   $effect(() => api.onProgress((p) => (progress = p)))
+
+  // Claude Code /ship: runs live in the main process, one per repository
+  $effect(() => {
+    const path = repo?.path
+    ship = null
+    if (path) unwrap(api.shipState()).then((s) => repo?.path === path && (ship = s)).catch(() => {})
+  })
+  $effect(() =>
+    api.onShip((s) => {
+      const wasRunning = ship?.path === s.path && ship.running
+      if (s.path === repo?.path) ship = s
+      if (!s.running && (wasRunning || s.path !== repo?.path)) {
+        const name = s.path.split(/[\\/]/).pop() ?? s.path
+        const text = s.outcome === 'success' ? tr('/ship für {name} ist fertig', { name }) : s.outcome === 'stopped' ? tr('/ship für {name} abgebrochen', { name }) : tr('/ship für {name} mit Fehler beendet', { name })
+        if (!shipOpen || s.path !== repo?.path) toast(text, s.outcome === 'success', { actions: s.path === repo?.path ? [{ label: tr('Verlauf'), run: () => (shipOpen = true) }] : [] })
+        notify(tr('Claude Code /ship'), text)
+        loadGithub()
+      }
+    }),
+  )
+  async function startShip() {
+    if (!current) return
+    const ok = await api.confirm(
+      tr('/ship für „{branch}“ starten?', { branch: current }),
+      tr('Claude Code committet und pusht alle Änderungen, öffnet einen Pull Request und betreut ihn, bis er gemerged oder geschlossen ist. Das kann lange dauern und läuft im Hintergrund weiter.'),
+      tr('Starten'),
+    )
+    if (!ok) return
+    try {
+      ship = await unwrap(api.shipStart())
+      shipOpen = true
+    } catch (e) {
+      showError(e, undefined, tr('/ship'))
+    }
+  }
+  async function stopShip() {
+    const ok = await api.confirm(tr('/ship abbrechen?'), tr('Claude Code wird beendet. Was schon committet, gepusht oder als Pull Request geöffnet wurde, bleibt.'), tr('Abbrechen'), tr('Weiterlaufen lassen'))
+    if (ok) await unwrap(api.shipStop()).catch((e) => showError(e))
+  }
 
   // GitHub: pull requests and CI of HEAD; on open, every minute and after network actions
   let ghSeq = 0
@@ -1724,6 +1768,7 @@
       } else list.push({ group: A, label: tr('Bisect starten: HEAD ist schlecht'), hint: tr('Fehlersuche'), run: () => bisectStart('HEAD') })
       if (current && commits.length) list.push({ group: A, label: tr('Branch „{current}“ zusammenfassen (KI)', { current }), run: () => aiSummarize({ kind: 'branch', branch: current! }, `Zusammenfassung: ${current}`) })
       if (current) list.push({ group: A, label: tr('Pull Request erstellen…'), hint: 'PR', run: () => (prOpen = true) })
+      list.push({ group: A, label: ship?.running ? tr('/ship-Verlauf anzeigen') : tr('Ship mit Claude Code (/ship)…'), hint: tr('committen, pushen, PR betreuen'), run: () => (shipOpen = true) })
       if (gh) {
         list.push({ group: A, label: tr('Repository auf GitHub öffnen'), run: () => openUrl(gh!.url) })
         if (gh.current) list.push({ group: A, label: tr('Pull Request #{number} öffnen', { number: gh.current.number }), run: () => openUrl(gh!.current!.url) })
@@ -2070,6 +2115,8 @@
       {syncDue}
       {syncLabel}
       {identity}
+      {ship}
+      onShip={() => (shipOpen = true)}
       onOpenUrl={openUrl}
       onCreatePr={() => (prOpen = true)}
       onPalette={() => (palette = true)}
@@ -2522,6 +2569,17 @@
       onSubmit={submitPr}
       onBrowser={gh?.compareUrl ? () => ((prOpen = false), openUrl(gh!.compareUrl!)) : null}
       onClose={() => (prOpen = false)}
+    />
+  {/if}
+  {#if shipOpen && repo}
+    <ShipPanel
+      {ship}
+      branch={current}
+      onStart={startShip}
+      onStop={stopShip}
+      onOpenUrl={openUrl}
+      onCopy={(t) => copy(t, tr('Verlauf'))}
+      onClose={() => (shipOpen = false)}
     />
   {/if}
   {#if textOut}

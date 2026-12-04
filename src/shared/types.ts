@@ -258,6 +258,31 @@ export interface Tabs {
 /** Progress of fetch, pull, push, clone; null when it finished. */
 export type RemoteProgress = { label: string; stage: string; percent: number | null } | null
 
+/** One line in the log of a Claude Code /ship run. */
+export interface ShipEntry {
+  kind: 'start' | 'text' | 'tool' | 'status' | 'result' | 'error'
+  text: string
+  /** extra lines shown smaller (e.g. a failed command's output) */
+  detail?: string
+  time: number
+}
+
+/** A Claude Code /ship run for one repository, as the main process sees it. */
+export interface ShipState {
+  path: string
+  branch: string | null
+  running: boolean
+  startedAt: number
+  endedAt: number | null
+  /** short line on what Claude is doing right now */
+  status: string | null
+  entries: ShipEntry[]
+  prUrl: string | null
+  outcome: 'success' | 'error' | 'stopped' | null
+  costUsd: number | null
+  sessionId: string | null
+}
+
 export interface BlameLine {
   /** line number in the file (1-based) */
   line: number
@@ -587,6 +612,13 @@ export interface GitApi {
   onChanged(cb: () => void): () => void
   onProgress(cb: (p: RemoteProgress) => void): () => void
   onCommand(cb: (name: string) => void): () => void
+  /** a Claude Code /ship run changed (any repository) */
+  onShip(cb: (s: ShipState) => void): () => void
+  /** starts `claude -p "/ship"` in the current repository */
+  shipStart(): Promise<Result<ShipState>>
+  shipStop(): Promise<Result<null>>
+  /** the last /ship run of the current repository, if any */
+  shipState(): Promise<Result<ShipState | null>>
   platform: string
   /** file system path of a dropped file or folder ("" if it has none) */
   pathOf(file: File): string
