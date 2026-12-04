@@ -5,6 +5,7 @@
   import { relTime } from '../util'
   import { blockWordSpans, type Span } from '../diff'
   import { prefs } from '../prefs.svelte'
+  import { langFor, tokenize } from '../highlight'
 
   interface Props {
     path: string
@@ -45,6 +46,8 @@
     get whitespace() { return tr('nur Leerraum') },
     get imports() { return tr('nur Imports') },
   }
+
+  const lang = $derived(langFor(path))
 
   let mode = $state<'blocks' | 'threeway'>('blocks')
   let showBase = $state(false)
@@ -354,10 +357,17 @@
     </div>
   {/if}
 
+  {#snippet hi(l: string)}
+    {#each tokenize(l, lang) as tk, j (j)}{#if tk.kind}<span class="sy-{tk.kind}">{tk.text}</span>{:else}{tk.text}{/if}{/each}
+  {/snippet}
+  {#snippet hiBlock(code: string)}
+    {#each lines(code) as l, k (k)}{@render hi(l)}{'\n'}{/each}
+  {/snippet}
+
   {#if showBase && stages?.base !== null && stages?.base !== undefined}
     <div class="cf-base-box">
       <div class="cf-bar"><span>{tr('Merge-Base (Original vor beiden Änderungen)')}</span></div>
-      <pre class="cf-pane-code">{stages.base}</pre>
+      <pre class="cf-pane-code">{@render hiBlock(stages.base)}</pre>
     </div>
   {/if}
 
@@ -379,7 +389,7 @@
     <div class="threeway">
       <div class="tw-col">
         <div class="cf-bar"><span class="cf-ours">{tr('Unsere Version (HEAD)')}</span></div>
-        <pre class="cf-pane-code">{stages?.ours ?? tr('(nicht verfügbar)')}</pre>
+        <pre class="cf-pane-code">{#if stages?.ours != null}{@render hiBlock(stages.ours)}{:else}{tr('(nicht verfügbar)')}{/if}</pre>
       </div>
       <div class="tw-col tw-mid">
         <div class="cf-bar">
@@ -391,7 +401,7 @@
       </div>
       <div class="tw-col">
         <div class="cf-bar"><span class="cf-theirs">{tr('Eingehende Version')}</span></div>
-        <pre class="cf-pane-code">{stages?.theirs ?? tr('(nicht verfügbar)')}</pre>
+        <pre class="cf-pane-code">{#if stages?.theirs != null}{@render hiBlock(stages.theirs)}{:else}{tr('(nicht verfügbar)')}{/if}</pre>
       </div>
     </div>
   {:else if content !== null && total === 0}
@@ -401,7 +411,7 @@
   {#if suggestion === null && mode === 'blocks'}
   {#each parts as p, i (i)}
     {#if p.kind === 'text'}
-      {#each lines(p.text) as l, k (k)}<div class="dl"><span class="tx">{l}</span></div>{/each}
+      {#each lines(p.text) as l, k (k)}<div class="dl"><span class="tx">{@render hi(l)}</span></div>{/each}
     {:else if editing[i] !== undefined}
       <div class="cf-bar cf-head current" data-block={i}>
         <span>{tr('✎ Block bearbeiten')}</span>
@@ -420,7 +430,7 @@
       </div>
       {@const t = choices[i] === 'ours' ? p.ours : choices[i] === 'theirs' ? p.theirs : choices[i] === 'custom' ? (customText[i] ?? '') : p.ours + p.theirs}
       {#if t}
-        {#each lines(t) as l, k (k)}<div class="dl picked"><span class="tx">{l}</span></div>{/each}
+        {#each lines(t) as l, k (k)}<div class="dl picked"><span class="tx">{@render hi(l)}</span></div>{/each}
       {/if}
     {:else}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -465,13 +475,13 @@
           {/if}
         </div>
       {/if}
-      {#each lines(p.ours) as l, k (k)}<div class="dl ours"><span class="tx">{@render wd(words[i]?.[0][k], l)}</span></div>{/each}
+      {#each lines(p.ours) as l, k (k)}<div class="dl ours"><span class="tx">{#if words[i]?.[0][k]?.some((s) => s.changed)}{@render wd(words[i]?.[0][k], l)}{:else}{@render hi(l)}{/if}</span></div>{/each}
       {#if p.base !== undefined}
         <div class="cf-mid"><span class="dim">{tr('◆ Basis (Original)')}</span></div>
-        {#each lines(p.base) as l, k (k)}<div class="dl"><span class="tx dim">{l}</span></div>{/each}
+        {#each lines(p.base) as l, k (k)}<div class="dl"><span class="tx dim">{@render hi(l)}</span></div>{/each}
       {/if}
       <div class="cf-mid"><span class="cf-theirs">{tr('▶ deren · {theirsLabel}', { theirsLabel: p.theirsLabel })}</span>{@render ctxLine(context?.blocks[blockNo[i]]?.theirs)}</div>
-      {#each lines(p.theirs) as l, k (k)}<div class="dl theirs"><span class="tx">{@render wd(words[i]?.[1][k], l)}</span></div>{/each}
+      {#each lines(p.theirs) as l, k (k)}<div class="dl theirs"><span class="tx">{#if words[i]?.[1][k]?.some((s) => s.changed)}{@render wd(words[i]?.[1][k], l)}{:else}{@render hi(l)}{/if}</span></div>{/each}
     {/if}
   {/each}
   {/if}
