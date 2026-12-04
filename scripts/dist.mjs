@@ -4,7 +4,8 @@
 // Unter macOS wird mit dem Zertifikat „Apple Development“ aus dem Schlüsselbund signiert,
 // damit die App eine Team ID trägt und die Hardened Runtime das Electron Framework lädt.
 // CSC_NAME wählt ein anderes Zertifikat (Teil des Namens genügt). Notarisierung ist bei
-// lokalen Builds ausgeschaltet; die macht nur `npm run release` mit Developer ID.
+// lokalen Builds ausgeschaltet, ebenso der Zeitstempel (eine Anfrage an Apple pro Datei);
+// beides macht nur `npm run release` mit Developer ID.
 // Weitere Argumente gehen an electron-builder, z. B. `npm run dist -- --dir`.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -34,7 +35,9 @@ if (process.platform === 'darwin') {
   // the keychain identity, not a .p12 file from the environment
   delete env.CSC_LINK
   delete env.CSC_KEY_PASSWORD
-  args.push('-c.mac.notarize=false')
+  // A secure timestamp needs one request to Apple per signed file (hundreds in Electron) and
+  // only matters for notarized builds: local builds sign without it.
+  args.push('-c.mac.notarize=false', '-c.mac.timestamp=none')
 }
 
 const require = createRequire(import.meta.url)
