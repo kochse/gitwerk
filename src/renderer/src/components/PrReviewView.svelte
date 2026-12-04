@@ -1,7 +1,9 @@
 <script lang="ts">
   import { tr } from '../i18n.svelte'
   import { SvelteSet } from 'svelte/reactivity'
-  import type { FailedCheck, PullComment, PullDetails, PullFile } from '../../../shared/types'
+  import type { FailedCheck, PullComment, PullDetails, PullFile, ShipState } from '../../../shared/types'
+  import { shipForPull, shipSummary } from '../../../shared/ship'
+  import { shipLabel, shipOutcome } from '../ship'
   import { parseDiff, type DiffLine } from '../diff'
   import { highlightLine } from '../syntax'
 
@@ -13,6 +15,9 @@
     onSubmitReview: (n: number, event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT', body: string) => Promise<boolean>
     onDiagnoseCi?: (logs: string) => Promise<string | null>
     onCheckoutBranch?: (branch: string) => void
+    /** running or last Claude Code run of the repository; shown when it is for this PR's branch */
+    ship?: ShipState | null
+    onOpenShip?: () => void
     onOpenUrl: (url: string) => void
     onClose: () => void
   }
@@ -24,6 +29,8 @@
     onSubmitReview,
     onDiagnoseCi,
     onCheckoutBranch,
+    ship = null,
+    onOpenShip,
     onOpenUrl,
     onClose,
   }: Props = $props()
@@ -90,6 +97,7 @@
     }
   }
 
+  const prShip = $derived(details && ship && shipForPull(ship, details.pull.branch, details.pull.number) ? ship : null)
   const currentFile = $derived<PullFile | null>(details?.files.find((f) => f.filename === activeFile) ?? null)
   const diffLines = $derived<DiffLine[]>(currentFile?.patch ? parseDiff(currentFile.patch) : [])
 
@@ -164,6 +172,14 @@
     {/if}
     <button class="btn small" onclick={onClose} title={tr('Zurück zum Verlauf (Esc)')}>{tr('✕ Schließen')}</button>
   </div>
+
+  {#if prShip}
+    <div class="pr-ship" class:run={prShip.running}>
+      <span class="pr-ship-badge {prShip.running ? 'run' : prShip.outcome}">{#if prShip.running}<span class="spin"></span>{/if}{tr('Claude Code {cmd}: {outcome}', { cmd: shipLabel(prShip.command), outcome: shipOutcome(prShip) })}</span>
+      <span class="pr-ship-line dim" title={shipSummary(prShip)}>{shipSummary(prShip)}</span>
+      {#if onOpenShip}<button class="btn small" onclick={onOpenShip}>{tr('Verlauf öffnen')}</button>{/if}
+    </div>
+  {/if}
 
   {#if error}
     <div class="empty">{error}</div>
@@ -312,3 +328,12 @@
     {/if}
   {/if}
 </div>
+
+<style>
+  .pr-ship { display: flex; align-items: center; gap: 10px; padding: 5px 12px; border-bottom: 1px solid var(--line); font-size: 12px; min-width: 0 }
+  .pr-ship-badge { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line) }
+  .pr-ship-badge.run { color: var(--acc); border-color: var(--acc) }
+  .pr-ship-badge.success { color: var(--ok-fg); border-color: var(--ok-line) }
+  .pr-ship-badge.error, .pr-ship-badge.stopped { color: var(--err-fg); border-color: var(--err-line) }
+  .pr-ship-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+</style>

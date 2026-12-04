@@ -1,6 +1,23 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyShipLine, describeTool, finishShip, MAX_ENTRIES, addEntry, newShip } from './ship.ts'
+import {
+  addEntry,
+  applyShipLine,
+  describeTool,
+  finishShip,
+  loadedShip,
+  MAX_ENTRIES,
+  MAX_SAVED_ENTRIES,
+  newShip,
+  RESUME_PROMPT,
+  resumeShip,
+  savedShip,
+  SHIP_ARGS,
+  shipArgs,
+  shipForPull,
+  shipSummary,
+  validSessionId,
+} from './ship.ts'
 
 const line = (o: unknown) => JSON.stringify(o)
 
@@ -12,7 +29,7 @@ test('tool calls are described briefly', () => {
 })
 
 test('stream-json lines become log entries, status and PR link', () => {
-  const s = newShip('/r', 'feat/x', 1)
+  const s = newShip('/r', 'feat/x', 'ship', 1)
   assert.equal(applyShipLine(s, 'not json'), false)
   assert.equal(applyShipLine(s, line({ type: 'system', subtype: 'hook_started', session_id: 'abc' })), false)
   assert.equal(s.sessionId, 'abc')
@@ -59,4 +76,94 @@ test('the log keeps only the newest entries', () => {
   for (let i = 0; i < MAX_ENTRIES + 10; i++) addEntry(s, { kind: 'tool', text: String(i) })
   assert.equal(s.entries.length, MAX_ENTRIES)
   assert.equal(s.entries.at(-1)!.text, String(MAX_ENTRIES + 9))
+})
+
+test('each command gets its claude arguments; a resume continues the session', () => {
+  const stream = ['--output-format', 'stream-json', '--verbose', '--permission-mode', 'auto']
+  assert.deepEqual(shipArgs('ship', 'x'), SHIP_ARGS)
+  assert.deepEqual(shipArgs('ship', 'x'), ['-p', '/ship', ...stream])
+  assert.deepEqual(shipArgs('steward', 'x'), ['-p', '/steward', ...stream])
+  const fix = shipArgs('fixci', 'feat/ci')
+  assert.equal(fix[0], '-p')
+  assert.match(fix[1], /"feat\/ci"/)
+  assert.match(fix[1], /commit/)
+  assert.match(fix[1], /push/)
+  assert.deepEqual(fix.slice(2), stream)
+  assert.deepEqual(shipArgs('steward', 'x', { sessionId: 's-1' }), ['-p', RESUME_PROMPT, '--resume', 's-1', ...stream])
+  assert.deepEqual(shipArgs('ship', 'x', { sessionId: 's-1', message: '  Bitte auch die Doku  ' }), ['-p', 'Bitte auch die Doku', '--resume', 's-1', ...stream])
+})
+
+test('session ids must look like ids (they end up in a terminal command)', () => {
+  assert.ok(validSessionId('3f2a-b1_c'))
+  assert.ok(!validSessionId('a; rm -rf /'))
+  assert.ok(!validSessionId(''))
+  assert.ok(!validSessionId(42))
+  const s = newShip('/r', 'x')
+  applyShipLine(s, line({ type: 'system', subtype: 'hook', session_id: '$(evil)' }))
+  assert.equal(s.sessionId, null)
+})
+
+test('a continued run takes the new session id and logs the message', () => {
+  const s = newShip('/r', 'x', 'steward', 1)
+  applyShipLine(s, line({ type: 'system', subtype: 'init', session_id: 'old' }))
+  finishShip(s, null, true, '', 2)
+  assert.equal(s.outcome, 'stopped')
+  assert.match(s.entries.at(-1)!.text, /^\/steward wurde abgebrochen/)
+
+  resumeShip(s, 'Mach mit den Kommentaren weiter', 5)
+  assert.equal(s.running, true)
+  assert.equal(s.outcome, null)
+  assert.equal(s.endedAt, null)
+  assert.equal(s.startedAt, 5)
+  assert.equal(s.entries.at(-1)!.kind, 'start')
+  assert.match(s.entries.at(-1)!.text, /Mach mit den Kommentaren weiter/)
+  applyShipLine(s, line({ type: 'assistant', session_id: 'other', message: { content: [] } }))
+  assert.equal(s.sessionId, 'old', 'only the init line replaces a known id')
+  applyShipLine(s, line({ type: 'system', subtype: 'init', session_id: 'new' }))
+  assert.equal(s.sessionId, 'new')
+})
+
+test('a saved run is trimmed; one that was running when Gitwerk quit loads as stopped', () => {
+  const s = newShip('/r', 'x', 'fixci', 1)
+  s.sessionId = 's-9'
+  for (let i = 0; i < MAX_SAVED_ENTRIES + 20; i++) addEntry(s, { kind: 'tool', text: String(i), detail: 'y'.repeat(2000) })
+  const saved = JSON.parse(JSON.stringify(savedShip(s)))
+  assert.equal(saved.entries.length, MAX_SAVED_ENTRIES)
+  assert.ok(saved.entries[0].detail.length <= 600)
+  assert.equal(s.entries.length, MAX_SAVED_ENTRIES + 21, 'the live run is untouched')
+
+  const loaded = loadedShip(saved, '/r', 50)!
+  assert.equal(loaded.running, false)
+  assert.equal(loaded.interrupted, true)
+  assert.equal(loaded.outcome, 'stopped')
+  assert.equal(loaded.endedAt, 50)
+  assert.equal(loaded.command, 'fixci')
+  assert.equal(loaded.sessionId, 's-9')
+  assert.match(loaded.entries.at(-1)!.text, /Gitwerk beendet/)
+
+  finishShip(s, 0, false, '')
+  const done = loadedShip(JSON.parse(JSON.stringify(savedShip(s))), '/r')!
+  assert.equal(done.outcome, 'success')
+  assert.ok(!done.interrupted)
+
+  assert.equal(loadedShip(saved, '/other'), null, 'a file for another repository')
+  assert.equal(loadedShip({ nope: 1 }, '/r'), null)
+  assert.equal(loadedShip(null, '/r'), null)
+  assert.equal(loadedShip({ ...saved, command: 'rm', sessionId: 'a b' }, '/r')!.command, 'ship')
+  assert.equal(loadedShip({ ...saved, sessionId: 'a b' }, '/r')!.sessionId, null)
+})
+
+test('compact status for the PR cockpit', () => {
+  const s = newShip('/r', 'feat/x')
+  applyShipLine(s, line({ type: 'system', subtype: 'task_summary', detail: 'Fixing lint' }))
+  assert.equal(shipSummary(s), 'Fixing lint')
+  assert.ok(shipForPull(s, 'feat/x', 3))
+  assert.ok(!shipForPull(s, 'main', 3))
+  assert.ok(!shipForPull(null, 'feat/x', 3))
+  s.prUrl = 'https://github.com/o/r/pull/12'
+  assert.ok(shipForPull(s, 'other-name', 12), 'the PR link decides once known')
+  assert.ok(!shipForPull(s, 'feat/x', 3))
+  applyShipLine(s, line({ type: 'result', subtype: 'success', is_error: false, result: 'All checks green.\nDone.' }))
+  finishShip(s, 0, false, '')
+  assert.equal(shipSummary(s), 'All checks green. Done.')
 })

@@ -3,6 +3,7 @@
   import { tr } from '../i18n.svelte'
   import type { GitHubInfo, RemoteProgress, ShipState, StatusInfo } from '../../../shared/types'
   import { initials, personColor } from '../util'
+  import { shipLabel } from '../ship'
   import ProgressPill from './ProgressPill.svelte'
 
   interface Props {
@@ -19,9 +20,11 @@
     syncDue: boolean
     syncLabel: string
     identity: { name: string; email: string }
-    /** last Claude Code /ship run of this repository */
+    /** last Claude Code run (/ship, /steward, CI fix) of this repository */
     ship: ShipState | null
     onShip: () => void
+    /** the menu next to the Ship button: /ship, /steward, fix CI */
+    onShipMenu: (e: MouseEvent) => void
     onOpenUrl: (url: string) => void
     onCreatePr: () => void
     onPalette: () => void
@@ -48,6 +51,7 @@
     identity,
     ship,
     onShip,
+    onShipMenu,
     onOpenUrl,
     onCreatePr,
     onPalette,
@@ -80,10 +84,13 @@
     title={status?.undo ? tr('Rückgängig: {undo} ({p0}Z)', { undo: status.undo, p0: mod }) : tr('Nichts zum Rückgängigmachen')}>↶</button>
   <button class="btn" disabled={!!busy} onclick={onNewBranch}>{tr('⑂ Branch')}</button>
   <button class="btn" disabled={!!busy || changeCount === 0} onclick={onStash}>{tr('⊟ Stash')}</button>
-  <button class="btn ship-btn" class:running={ship?.running} disabled={!hasRemote && !ship} onclick={onShip}
-    title={ship?.running ? (ship.status ?? tr('/ship läuft…')) : tr('Claude Code /ship: committen, pushen, Pull Request öffnen und bis zum Merge betreuen')}>
-    {#if ship?.running}<span class="ship-dot"></span>{/if}{tr('🚀 Ship')}
-  </button>
+  <span class="ship-split">
+    <button class="btn ship-btn" class:running={ship?.running} disabled={!hasRemote && !ship} onclick={onShip}
+      title={ship?.running ? `${shipLabel(ship.command)}: ${ship.status ?? tr('läuft…')}` : tr('Claude Code /ship: committen, pushen, Pull Request öffnen und bis zum Merge betreuen')}>
+      {#if ship?.running}<span class="ship-dot"></span>{/if}{tr('🚀 Ship')}
+    </button>
+    <button class="btn ship-more" disabled={!hasRemote && !ship} onclick={onShipMenu} aria-label={tr('Claude-Code-Befehle')} title={tr('/ship, /steward oder CI reparieren')}>▾</button>
+  </span>
   <span class="sync" class:due={syncDue}>
     <button class="btn sync-main" disabled={!!busy || !hasRemote} onclick={onSync} title={syncLabel}>
       {tr('⇅ Synchronisieren')}
@@ -98,6 +105,10 @@
 </div>
 
 <style>
+  .ship-split { display: flex; border-radius: var(--radius); box-shadow: var(--card-shadow) }
+  .ship-split .btn { box-shadow: none }
+  .ship-btn { border-radius: var(--radius) 0 0 var(--radius) }
+  .ship-more { border-radius: 0 var(--radius) var(--radius) 0; border-left: 0; padding: 0 9px; color: var(--dim) }
   .ship-btn.running { border-color: var(--acc); color: var(--acc) }
   .ship-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--acc); display: inline-block; margin-right: 6px; animation: ship-pulse 1.4s ease-in-out infinite }
   @keyframes ship-pulse { 50% { opacity: .3 } }

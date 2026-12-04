@@ -7,7 +7,8 @@ import { diagnoseCi, explain, explainGitError, generateCommitMessage, getStoredK
 import { SnapshotStore } from './snapshots'
 import { cleanTools, DEFAULT_TOOLS, openInEditor, openTerminal, showInFolder, widenPath } from './tools'
 import * as github from './github'
-import { onShipUpdate, shipRunning, shipStart, shipState, shipStop, stopAllShips } from './ship'
+import { onShipUpdate, setShipStore, shipResume, shipRunning, shipSessionId, shipStart, shipState, shipStop, stopAllShips } from './ship'
+import { SHIP_COMMANDS } from '../shared/ship.ts'
 import { CHANNEL, type GitMethod, type ThemeMode } from '../shared/rpc'
 import { buildHunkPatch, itemIds, parsePatch, type FilePatch } from '../shared/patch'
 import { explainError } from '../shared/errors'
@@ -57,6 +58,7 @@ async function autoSnapshot(r: Repo, action: string) {
   }
 }
 const settingsFile = join(dataDir, 'settings.json')
+setShipStore(join(dataDir, 'ship'))
 const tabsFile = join(dataDir, 'tabs.json')
 /** Started for a test with GITWERK_OPEN: leave the user's recent list and tabs alone. */
 const ephemeral = !!process.env.GITWERK_OPEN
@@ -470,11 +472,18 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     const dir = await chooseFolder()
     return dir ? openPath(dir) : null
   },
-  shipStart: async () => {
+  shipStart: async (command?: unknown) => {
     const r = needRepo()
     const s = await r.status()
     if (!s.branch || s.detached) throw new Error(tr('Erst einen Branch auschecken.'))
-    return shipStart(r.info.path, s.branch)
+    const c = SHIP_COMMANDS.find((x) => x === command) ?? 'ship'
+    return shipStart(r.info.path, s.branch, c)
+  },
+  shipResume: async (message?: unknown) => shipResume(needRepo().info.path, typeof message === 'string' ? message : undefined),
+  shipResumeInTerminal: async () => {
+    const path = needRepo().info.path
+    await openTerminal(tools, path, ['claude', '--resume', await shipSessionId(path)])
+    return null
   },
   shipStop: async () => (shipStop(needRepo().info.path), null),
   shipState: async () => (repo ? shipState(repo.info.path) : null),
@@ -1169,8 +1178,8 @@ app.on('before-quit', (e) => {
   if (quitConfirmed || !shipRunning()) return
   const opts: Electron.MessageBoxSyncOptions = {
     type: 'warning',
-    message: tr('Claude Code /ship läuft noch.'),
-    detail: tr('Beim Beenden wird /ship abgebrochen. Der Pull Request bleibt bestehen, wird aber nicht weiter betreut.'),
+    message: tr('Claude Code läuft noch.'),
+    detail: tr('Beim Beenden wird der Lauf abgebrochen. Der Pull Request bleibt bestehen, wird aber nicht weiter betreut. Du kannst den Lauf nach dem Neustart fortsetzen.'),
     buttons: [tr('Beenden'), tr('Abbrechen')],
     defaultId: 1,
     cancelId: 1,

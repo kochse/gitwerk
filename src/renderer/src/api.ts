@@ -156,6 +156,8 @@ export const api: GitApi = {
   failedChecks: call('failedChecks'),
   onProgress: (cb) => bridge.onProgress(cb),
   shipStart: call('shipStart'),
+  shipResume: call('shipResume'),
+  shipResumeInTerminal: call('shipResumeInTerminal'),
   shipStop: call('shipStop'),
   shipState: call('shipState'),
   onCommand: (cb) => bridge.onCommand(cb),
