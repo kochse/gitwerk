@@ -500,6 +500,31 @@ export interface DiffOptions {
   ignoreWhitespace?: boolean
 }
 
+/** A commit as the merge cockpit shows it next to a conflict block. */
+export interface CommitRef {
+  hash: string
+  short: string
+  author: string
+  /** ms since epoch */
+  date: number
+  subject: string
+  /** pull request number mentioned in the subject */
+  pr: number | null
+}
+
+/** Who changed the lines of each conflict block of a file, per side (only commits after the merge base). */
+export interface ConflictContext {
+  blocks: { ours: CommitRef[]; theirs: CommitRef[] }[]
+}
+
+/** What the merge cockpit shows while a merge, rebase, cherry-pick or revert is running. */
+export interface MergeOverview {
+  operation: Operation
+  /** rebase only: commit `current` of `total` is being replayed */
+  step: { current: number; total: number; hash: string; subject: string } | null
+  files: { path: string; blocks: number; trivial: number; lockfile: boolean }[]
+}
+
 export interface ConflictStages {
   content: string
   base: string | null
@@ -617,6 +642,12 @@ export interface GitApi {
   resolveConflict(path: string, side: 'ours' | 'theirs'): Promise<Result<null>>
   readFile(path: string): Promise<Result<string>>
   conflictStages(path: string): Promise<Result<ConflictStages>>
+  mergeOverview(): Promise<Result<MergeOverview>>
+  conflictContext(path: string): Promise<Result<ConflictContext>>
+  /** resolves the blocks that need no decision; all files, or only `paths` */
+  applyTrivial(paths?: string[]): Promise<Result<{ blocks: number; files: number }>>
+  /** rewrites a conflicted lockfile with its package manager; returns the command that ran */
+  regenerateLockfile(path: string): Promise<Result<string>>
   saveResolved(path: string, content: string): Promise<Result<null>>
   applyPatch(patch: string, mode: PatchMode): Promise<Result<null>>
   undo(): Promise<Result<string>>

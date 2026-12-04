@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process'
 import { simpleGit, type SimpleGit, type SimpleGitOptions } from 'simple-git'
 import { tr } from '../shared/i18n.ts'
 import { cleanTemplate, DEFAULT_TYPES, parseTypes } from '../shared/convention.ts'
+import { blockRanges, lockfileTool, parseConflicts, prNumberIn, resolveTrivial, trivialResolution } from '../shared/conflict.ts'
 import type {
   RepoSummary,
   BisectInfo,
@@ -16,6 +17,9 @@ import type {
   ConflictPreviewOp,
   ConventionKind,
   ConflictStages,
+  ConflictContext,
+  CommitRef,
+  MergeOverview,
   DiffOptions,
   ImagePair,
   LfsInfo,
@@ -1515,6 +1519,151 @@ export class Repo {
     const stage = (n: 1 | 2 | 3) => this.g.raw(['show', `:${n}:${path}`]).catch(() => null)
     const [base, ours, theirs] = await Promise.all([stage(1), stage(2), stage(3)])
     return { content, base, ours, theirs }
+  }
+
+  // ---- merge cockpit ------------------------------------------------------------
+
+  /** The commit being merged, picked, reverted or replayed ("theirs"), if any. */
+  private async theirsRef(): Promise<string | null> {
+    for (const ref of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD']) {
+      // -q prints nothing for a missing ref; simple-git does not reject on that exit code
+      const ok = await this.g.raw(['rev-parse', '-q', '--verify', `${ref}^{commit}`]).then((x) => !!x.trim(), () => false)
+      if (ok) return ref
+    }
+    return null
+  }
+
+  /** Where a rebase stands: commit n of m and the commit being replayed. */
+  private async rebaseStep(): Promise<MergeOverview['step']> {
+    const num = async (...names: string[]) => {
+      for (const n of names) {
+        const v = await readFile(join(this.gitDir, n), 'utf8').then((x) => Number(x.trim()), () => NaN)
+        if (Number.isFinite(v)) return v
+      }
+      return NaN
+    }
+    const current = await num('rebase-merge/msgnum', 'rebase-apply/next')
+    const total = await num('rebase-merge/end', 'rebase-apply/last')
+    if (!Number.isFinite(current) || !Number.isFinite(total)) return null
+    const line = await this.g.raw(['log', '-1', '--format=%h%x1f%s', 'REBASE_HEAD']).then((x) => x.trim(), () => '')
+    const [hash = '', subject = ''] = line.split('\x1f')
+    return { current, total, hash, subject }
+  }
+
+  /** Everything the merge cockpit shows: operation, rebase progress and the open blocks per file. */
+  async mergeOverview(): Promise<MergeOverview> {
+    const operation = await this.operation()
+    const st = await this.g.raw(['diff', '--name-only', '--diff-filter=U']).then((x) => x.split('\n').filter(Boolean), () => [] as string[])
+    const files = await Promise.all(
+      st.map(async (path) => {
+        const content = await this.readWorkFile(path).catch(() => '')
+        const blocks = parseConflicts(content).filter((p) => p.kind === 'conflict')
+        return {
+          path,
+          blocks: blocks.length,
+          trivial: blocks.filter((b) => b.kind === 'conflict' && trivialResolution(b)).length,
+          lockfile: !!lockfileTool(path),
+        }
+      })
+    )
+    return { operation, step: operation === 'rebase' ? await this.rebaseStep() : null, files }
+  }
+
+  /**
+   * Who changed the lines of each conflict block, per side: `git blame` of the block's lines
+   * in the HEAD version and in the incoming version, keeping only commits after the merge base.
+   */
+  async conflictContext(path: string): Promise<ConflictContext> {
+    const content = await this.readWorkFile(path)
+    const parts = parseConflicts(content)
+    const ranges = blockRanges(parts)
+    const theirs = await this.theirsRef()
+    const base = theirs ? await this.g.raw(['merge-base', 'HEAD', theirs]).then((x) => x.trim(), () => '') : ''
+    // commits after the merge base on either side (simple-git does not report the exit code of --is-ancestor)
+    const fresh = new Set<string>()
+    if (base) {
+      for (const side of ['HEAD', theirs!]) {
+        const out = await this.g.raw(['rev-list', '--max-count=5000', `${base}..${side}`]).catch(() => '')
+        for (const h of out.split('\n')) if (h) fresh.add(h.trim())
+      }
+    }
+    const info = new Map<string, CommitRef | null>()
+    const describe = async (hash: string): Promise<CommitRef | null> => {
+      if (info.has(hash)) return info.get(hash)!
+      let ref: CommitRef | null = null
+      if (!base || fresh.has(hash)) {
+        const line = await this.g.raw(['log', '-1', '--format=%h%x1f%an%x1f%at%x1f%s', hash]).then((x) => x.trim(), () => '')
+        const [short, author, at, subject] = line.split('\x1f')
+        if (short) ref = { hash, short, author, date: Number(at) * 1000, subject, pr: prNumberIn(subject) }
+      }
+      info.set(hash, ref)
+      return ref
+    }
+    const blame = async (rev: string | null, range: [number, number] | null): Promise<CommitRef[]> => {
+      if (!rev || !range) return []
+      const out = await this.g.raw(['blame', '--line-porcelain', '-L', `${range[0]},${range[1]}`, rev, '--', path]).catch(() => '')
+      const count = new Map<string, number>()
+      for (const m of out.matchAll(/^([0-9a-f]{40}) \d+ \d+/gm)) count.set(m[1], (count.get(m[1]) ?? 0) + 1)
+      const refs: { ref: CommitRef; n: number }[] = []
+      for (const [h, n] of count) {
+        const ref = await describe(h)
+        if (ref) refs.push({ ref, n })
+      }
+      return refs.sort((a, b) => b.n - a.n || b.ref.date - a.ref.date).slice(0, 3).map((x) => x.ref)
+    }
+    const blocks: ConflictContext['blocks'] = []
+    for (const r of ranges) {
+      if (!r) continue
+      const [o, t] = await Promise.all([blame('HEAD', r.ours), blame(theirs, r.theirs)])
+      blocks.push({ ours: o, theirs: t })
+    }
+    return { blocks }
+  }
+
+  /**
+   * Resolves the blocks that need no decision. A file whose blocks are all trivial is
+   * marked as resolved; a file with open blocks left keeps them and stays conflicted.
+   */
+  async applyTrivial(paths?: string[]): Promise<{ blocks: number; files: number }> {
+    const list: string[] = paths ?? (await this.g.raw(['diff', '--name-only', '--diff-filter=U']).then((x) => x.split('\n').filter(Boolean)))
+    let blocks = 0
+    let files = 0
+    for (const path of list) {
+      const content = await this.readWorkFile(path).catch(() => null)
+      if (content === null) continue
+      const r = resolveTrivial(content)
+      if (!r.resolved) continue
+      blocks += r.resolved
+      await writeFile(this.safePath(path), r.text)
+      if (r.left === 0) {
+        await this.g.raw(['add', '--', path])
+        files++
+      }
+    }
+    return { blocks, files }
+  }
+
+  /**
+   * Regenerates a conflicted lockfile from its (already resolved) manifest instead of
+   * merging it by hand: take our version, let the package manager rewrite it, stage it.
+   */
+  async regenerateLockfile(path: string): Promise<string> {
+    const tool = lockfileTool(path)
+    if (!tool) throw new Error(tr('{path} ist keine bekannte Lockfile.', { path }))
+    const conflicted = await this.g.raw(['diff', '--name-only', '--diff-filter=U']).then((x) => x.split('\n').filter(Boolean))
+    if (conflicted.includes(tool.manifest)) throw new Error(tr('Erst {manifest} lösen – die Lockfile wird daraus neu erzeugt.', { manifest: tool.manifest }))
+    await this.g.raw(['checkout', '--ours', '--', path]).catch(() => this.g.raw(['checkout', '--theirs', '--', path]))
+    const dir = join(this.info.path, path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
+    const [cmd, ...args] = tool.cmd
+    await new Promise<void>((done, fail) => {
+      execFile(cmd, args, { cwd: dir, timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024, shell: process.platform === 'win32' }, (err, _out, errOut) => {
+        if (!err) return done()
+        const missing = (err as NodeJS.ErrnoException).code === 'ENOENT'
+        fail(new Error(missing ? tr('{cmd} ist nicht installiert.', { cmd }) : `${tool.cmd.join(' ')}: ${String(errOut || err.message).trim().split('\n').slice(-6).join('\n')}`))
+      })
+    })
+    await this.g.raw(['add', '--', path])
+    return tool.cmd.join(' ')
   }
 
   // ---- bucket / selective path commit (virtual lanes) -----------------------

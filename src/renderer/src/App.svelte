@@ -3,6 +3,7 @@
   import { untrack } from 'svelte'
   import type {
     AiSplitResult,
+    MergeOverview,
     ShipCommand,
     ShipState,
     BranchInfo,
@@ -65,6 +66,7 @@
   import PromptModal, { type PromptSpec } from './components/PromptModal.svelte'
   import ContextMenu, { type MenuItem, type MenuSpec } from './components/ContextMenu.svelte'
   import ConflictView from './components/ConflictView.svelte'
+  import MergeCockpit from './components/MergeCockpit.svelte'
   import ImageDiff from './components/ImageDiff.svelte'
   import ReviewPanel from './components/ReviewPanel.svelte'
   import PrModal from './components/PrModal.svelte'
@@ -77,7 +79,6 @@
   import TitleBar from './components/TitleBar.svelte'
   import ProgressPill from './components/ProgressPill.svelte'
   import WelcomeScreen from './components/WelcomeScreen.svelte'
-  import OpBar from './components/OpBar.svelte'
   import BisectBar from './components/BisectBar.svelte'
   import HistoryHeader from './components/HistoryHeader.svelte'
   import StatusBar from './components/StatusBar.svelte'
@@ -114,6 +115,8 @@
   let prompt = $state.raw<PromptSpec | null>(null)
   let menu = $state.raw<MenuSpec | null>(null)
   let conflict = $state<string | null>(null) // conflicted file open in the editor
+  /** merge cockpit: open blocks per file and rebase progress while an operation runs */
+  let mergeInfo = $state.raw<MergeOverview | null>(null)
   let tick = $state(0) // bumps whenever the working tree was re-read
 
   let tabsInfo = $state.raw<Tabs>({ tabs: [], active: null })
@@ -584,6 +587,39 @@
     const list = k.staged ? s.staged : s.unstaged
     if (!list.some((x) => x.path === k.path)) file = null
   })
+
+  // Merge cockpit data: reload whenever the status changes during an operation
+  $effect(() => {
+    const s = status
+    if (!s?.operation) {
+      mergeInfo = null
+      return
+    }
+    void s.conflicted.join('\n')
+    unwrap(api.mergeOverview()).then((m) => (mergeInfo = m)).catch(() => {})
+  })
+  /** opens the next conflicted file after `after`, or closes the editor when none is left */
+  function nextConflict(after: string | null) {
+    const list = status?.conflicted ?? []
+    const rest = list.filter((p) => p !== after)
+    const i = after ? list.indexOf(after) : -1
+    conflict = rest.length ? (list.slice(i + 1).find((p) => p !== after) ?? rest[0]) : null
+  }
+  async function applyTrivial(paths?: string[]) {
+    await run(tr('Löse triviale Konflikte…'), async () => {
+      const r = await unwrap(api.applyTrivial(paths))
+      toast(
+        r.files ? tr('{blocks} Blöcke gelöst, {files} Dateien fertig', { blocks: r.blocks, files: r.files }) : tr('{blocks} Blöcke gelöst', { blocks: r.blocks }),
+        true,
+      )
+    })
+  }
+  async function regenerateLock(path: string) {
+    await run(tr('Erzeuge Lockfile neu…'), async () => {
+      const cmd = await unwrap(api.regenerateLockfile(path))
+      toast(tr('{path} neu erzeugt ({cmd})', { path, cmd }), true)
+    })
+  }
 
   // Close the conflict editor once the file is resolved
   $effect(() => {
@@ -2257,7 +2293,17 @@
     />
 
     {#if status?.operation}
-      <OpBar operation={status.operation} conflicted={status.conflicted.length} busy={!!busy} onAbort={abortOp} onContinue={continueOp} />
+      <MergeCockpit
+        operation={status.operation}
+        overview={mergeInfo}
+        conflicted={status.conflicted}
+        current={conflict}
+        busy={!!busy}
+        onOpen={openConflict}
+        onApplyTrivial={() => applyTrivial()}
+        onAbort={abortOp}
+        onContinue={continueOp}
+      />
     {/if}
 
     {#if bisect}
@@ -2371,6 +2417,11 @@
               onSave={(content) => run(tr('Speichere…'), () => unwrap(api.saveResolved(conflict!, content)), tr('Konflikt gelöst'))}
               onTake={(side) => resolve(conflict!, side)}
               onClose={() => (conflict = null)}
+              loadContext={() => unwrap(api.conflictContext(conflict!))}
+              prUrl={(n) => (gh?.url ? `${gh.url}/pull/${n}` : null)}
+              onOpenUrl={openUrl}
+              onNextFile={() => nextConflict(conflict)}
+              onRegenerate={() => regenerateLock(conflict!)}
               onSuggest={() => aiConflict(conflict!)}
               onSuggestBlock={async (ours, theirs, base) => {
                 try {

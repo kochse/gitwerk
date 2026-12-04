@@ -1042,3 +1042,111 @@ describe('commit convention', () => {
     assert.throws(() => sh(dir, 'config', '--local', 'gitwerk.commitPattern'))
   })
 })
+
+describe('merge cockpit', () => {
+  async function conflicted() {
+    const { dir, repo } = await makeRepo([{ msg: 'Basis', files: { 'a.ts': "import { a } from 'a'\nconst x = 1\nend\n", 'b.txt': 'eins\n' } }])
+    sh(dir, 'switch', '-q', '-c', 'feat')
+    await writeFile(join(dir, 'a.ts'), "import { a } from 'a'\nimport { f } from 'f'\nconst x = 3\nend\n")
+    await writeFile(join(dir, 'b.txt'), 'zwei\n')
+    sh(dir, 'commit', '-qam', 'Feature: x = 3 (#12)')
+    sh(dir, 'switch', '-q', 'main')
+    await writeFile(join(dir, 'a.ts'), "import { a } from 'a'\nimport { m } from 'm'\nconst x = 2\nend\n")
+    await writeFile(join(dir, 'b.txt'), 'zwei\n')
+    sh(dir, 'commit', '-qam', 'Main: x = 2')
+    try {
+      sh(dir, 'merge', '-q', 'feat')
+    } catch {
+      // conflicts expected
+    }
+    return { dir, repo }
+  }
+
+  test('overview counts open and trivial blocks per file', async () => {
+    const { repo } = await conflicted()
+    const o = await repo.mergeOverview()
+    assert.equal(o.operation, 'merge')
+    assert.equal(o.step, null)
+    assert.deepEqual(o.files, [{ path: 'a.ts', blocks: 1, trivial: 0, lockfile: false }])
+  })
+
+  test('context names the commit of each side, with its PR number', async () => {
+    const { repo } = await conflicted()
+    const c = await repo.conflictContext('a.ts')
+    assert.equal(c.blocks.length, 1)
+    assert.deepEqual(c.blocks[0].ours.map((r) => r.subject), ['Main: x = 2'])
+    assert.deepEqual(c.blocks[0].theirs.map((r) => [r.subject, r.pr]), [['Feature: x = 3 (#12)', 12]])
+  })
+
+  test('applyTrivial resolves files whose blocks are all trivial and leaves the rest', async () => {
+    const { dir, repo } = await conflicted()
+    await writeFile(join(dir, 'c.ts'), "<<<<<<< HEAD\nimport { m } from 'm'\n=======\nimport { f } from 'f'\n>>>>>>> feat\n")
+    sh(dir, 'add', 'c.ts')
+    // c.ts is staged as resolved by `git add`; mark it conflicted again is not possible, so pass it explicitly
+    const r = await repo.applyTrivial(['a.ts', 'c.ts'])
+    assert.equal(r.blocks, 1)
+    assert.equal(r.files, 1)
+    assert.equal(await readFile(join(dir, 'c.ts'), 'utf8'), "import { m } from 'm'\nimport { f } from 'f'\n")
+    assert.match(await readFile(join(dir, 'a.ts'), 'utf8'), /<<<<<<< HEAD/)
+  })
+})
+
+describe('merge cockpit: rebase', () => {
+  test('overview shows commit n of m and context uses the replayed commit', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'Basis', files: { 'a.txt': 'x = 1\n' } }])
+    sh(dir, 'switch', '-q', '-c', 'feat')
+    await writeFile(join(dir, 'f.txt'), 'f\n')
+    sh(dir, 'add', 'f.txt')
+    sh(dir, 'commit', '-qm', 'Feature 1')
+    await writeFile(join(dir, 'a.txt'), 'x = 3\n')
+    sh(dir, 'commit', '-qam', 'Feature 2')
+    sh(dir, 'switch', '-q', 'main')
+    await writeFile(join(dir, 'a.txt'), 'x = 2\n')
+    sh(dir, 'commit', '-qam', 'Main')
+    sh(dir, 'switch', '-q', 'feat')
+    try {
+      sh(dir, 'rebase', 'main')
+    } catch {
+      // stops at Feature 2
+    }
+    const o = await repo.mergeOverview()
+    assert.equal(o.operation, 'rebase')
+    assert.equal(o.step?.current, 2)
+    assert.equal(o.step?.total, 2)
+    assert.equal(o.step?.subject, 'Feature 2')
+    const c = await repo.conflictContext('a.txt')
+    assert.deepEqual(c.blocks[0].ours.map((r) => r.subject), ['Main'])
+    assert.deepEqual(c.blocks[0].theirs.map((r) => r.subject), ['Feature 2'])
+  })
+})
+
+describe('merge cockpit: lockfiles', () => {
+  test('regenerates a conflicted package-lock.json, but only after package.json is resolved', async () => {
+    const pkg = (v: string) => JSON.stringify({ name: 'lock-test', version: v, private: true }, null, 2) + '\n'
+    const lock = (v: string) => JSON.stringify({ name: 'lock-test', version: v, lockfileVersion: 3, requires: true, packages: { '': { name: 'lock-test', version: v } } }, null, 2) + '\n'
+    const { dir, repo } = await makeRepo([{ msg: 'Basis', files: { 'package.json': pkg('1.0.0'), 'package-lock.json': lock('1.0.0') } }])
+    sh(dir, 'switch', '-q', '-c', 'feat')
+    await writeFile(join(dir, 'package.json'), pkg('1.1.0'))
+    await writeFile(join(dir, 'package-lock.json'), lock('1.1.0'))
+    sh(dir, 'commit', '-qam', 'feat')
+    sh(dir, 'switch', '-q', 'main')
+    await writeFile(join(dir, 'package.json'), pkg('2.0.0'))
+    await writeFile(join(dir, 'package-lock.json'), lock('2.0.0'))
+    sh(dir, 'commit', '-qam', 'main')
+    try {
+      sh(dir, 'merge', '-q', 'feat')
+    } catch {
+      // both files conflict
+    }
+    assert.equal((await repo.mergeOverview()).files.find((f) => f.path === 'package-lock.json')?.lockfile, true)
+    await assert.rejects(repo.regenerateLockfile('package-lock.json'), /Erst package\.json lösen/)
+
+    await writeFile(join(dir, 'package.json'), pkg('2.1.0'))
+    sh(dir, 'add', 'package.json')
+    const cmd = await repo.regenerateLockfile('package-lock.json')
+    assert.match(cmd, /^npm install --package-lock-only/)
+    const out = JSON.parse(await readFile(join(dir, 'package-lock.json'), 'utf8'))
+    assert.equal(out.version, '2.1.0')
+    assert.equal(sh(dir, 'diff', '--name-only', '--diff-filter=U').trim(), '')
+  })
+})

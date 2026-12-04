@@ -701,6 +701,18 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   },
   readFile: (path: string) => needRepo().readWorkFile(arg(path, tr('Pfad'))),
   conflictStages: (path: string) => needRepo().conflictStages(arg(path, tr('Pfad'))),
+  mergeOverview: () => needRepo().mergeOverview(),
+  conflictContext: (path: string) => needRepo().conflictContext(arg(path, tr('Pfad'))),
+  applyTrivial: async (paths?: string[]) => {
+    const r = needRepo()
+    await autoSnapshot(r, tr('Triviale Konflikte lösen'))
+    return r.applyTrivial(Array.isArray(paths) ? paths.map((p) => arg(p, tr('Pfad'))) : undefined)
+  },
+  regenerateLockfile: async (path: string) => {
+    const r = needRepo()
+    await autoSnapshot(r, tr('Lockfile neu erzeugen'))
+    return r.regenerateLockfile(arg(path, tr('Pfad')))
+  },
   saveResolved: async (path: string, content: string) => (await needRepo().saveResolved(arg(path, tr('Pfad')), String(content)), null),
 
   undo: () => undo(),
