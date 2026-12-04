@@ -1,11 +1,14 @@
 {
   "name": "gitwerk",
+  "productName": "Gitwerk",
   "version": "0.2.0",
   "description": "Ein Git-Client als Electron-App mit Svelte",
   "private": true,
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
+    "postinstall": "node scripts/dev-app-name.mjs",
+    "predev": "node scripts/dev-app-name.mjs",
     "dev": "electron-vite dev",
     "start": "electron-vite preview",
     "build": "electron-vite build",
