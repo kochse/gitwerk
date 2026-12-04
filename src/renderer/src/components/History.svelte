@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import type { Commit } from '../../../shared/types'
+  import type { BisectInfo, Commit } from '../../../shared/types'
   import { layoutGraph, LANE_COLORS, type Segment } from '../graph'
   import { matchesCommit, relTime } from '../util'
   import { canDrop, drag, dragLeave, dragOver, endDrag, startCommitDrag, startDrag, takeDrop, type DragBranch, type DragSource } from '../dnd.svelte'
@@ -11,13 +11,44 @@
     selected: string | null
     /** Scroll target; `n` makes repeated jumps to the same commit work; `nearest` only scrolls if it is out of view. */
     scrollTo: { hash: string; n: number; nearest?: boolean } | null
-    onSelect: (hash: string) => void
+    onSelect: (hash: string, e?: MouseEvent) => void
     localBranches: Set<string>
     remoteBranches: Set<string>
     onContext: (c: Commit, e: MouseEvent) => void
     onBranchDrop: (source: DragSource, target: string, e: DragEvent) => void
+    /** further selected commits (⌘/Strg-click, Shift-click) */
+    multi?: Set<string>
+    /** search results without graph (code search) */
+    flat?: boolean
+    /** a running bisect: which commits are still in question, and the marks */
+    bisect?: BisectInfo | null
+    /** signature check per commit (git log %G?) */
+    signatures?: Record<string, string>
+    /** the rows in view changed (to load signatures for them) */
+    onVisible?: (hashes: string[]) => void
   }
-  let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop }: Props = $props()
+  let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop, multi, flat = false, bisect = null, signatures = {}, onVisible }: Props = $props()
+
+  const SIG: Record<string, { icon: string; cls: string; title: string }> = {
+    G: { icon: '✓', cls: 'good', title: 'Gültige Signatur' },
+    U: { icon: '✓', cls: 'unknown', title: 'Gültige Signatur, Schlüssel nicht als vertrauenswürdig markiert' },
+    X: { icon: '✓', cls: 'unknown', title: 'Gültige Signatur, aber abgelaufen' },
+    Y: { icon: '✓', cls: 'unknown', title: 'Gültige Signatur, Schlüssel abgelaufen' },
+    R: { icon: '✕', cls: 'bad', title: 'Signatur mit widerrufenem Schlüssel' },
+    B: { icon: '✕', cls: 'bad', title: 'Ungültige Signatur' },
+    E: { icon: '?', cls: 'unknown', title: 'Signiert, aber nicht prüfbar (Schlüssel fehlt)' },
+  }
+  const cand = $derived(bisect && bisect.good.length && bisect.bad ? new Set(bisect.candidates) : null)
+  const goodSet = $derived(new Set(bisect?.good ?? []))
+  const skipSet = $derived(new Set(bisect?.skipped ?? []))
+  function bisectMark(hash: string): { cls: string; text: string } | null {
+    if (!bisect) return null
+    if (bisect.found === hash) return { cls: 'found', text: 'erster schlechter' }
+    if (bisect.bad === hash) return { cls: 'bad', text: 'schlecht' }
+    if (goodSet.has(hash)) return { cls: 'good', text: 'gut' }
+    if (skipSet.has(hash)) return { cls: 'skip', text: 'übersprungen' }
+    return null
+  }
 
   const ROW = 28
   const LANE_W = 14
@@ -31,7 +62,7 @@
     if (!q) return all
     return all.filter(({ c }) => matchesCommit(c, q))
   })
-  const showGraph = $derived(!q)
+  const showGraph = $derived(!q && !flat)
   const gw = $derived(showGraph ? Math.max(56, Math.min(PAD * 2 + (graph.width - 1) * LANE_W, 220)) : 0)
 
   // Only the rows in view (plus a margin) are rendered.
@@ -41,6 +72,13 @@
   const start = $derived(Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN))
   const end = $derived(Math.min(rows.length, Math.ceil((scrollTop + height) / ROW) + OVERSCAN))
   const visible = $derived(rows.slice(start, end).map((r, i) => ({ ...r, index: start + i })))
+
+  $effect(() => {
+    const list = visible.map((r) => r.c.hash)
+    if (!onVisible || list.length === 0) return
+    const t = setTimeout(() => onVisible(list), 150)
+    return () => clearTimeout(t)
+  })
 
   $effect(() => {
     if (!scrollTo) return
@@ -95,9 +133,12 @@
   {/if}
   <div style="height: {rows.length * ROW}px; position: relative">
     {#each visible as { c, g, index } (c.hash)}
+      {@const bm = bisectMark(c.hash)}
+      {@const sig = SIG[signatures[c.hash] ?? '']}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <div class="crow" class:sel={c.hash === selected} class:dragging={drag.commit?.hash === c.hash} style:top="{index * ROW}px" style:--gw="{gw}px" onclick={() => onSelect(c.hash)}
+      <div class="crow" class:sel={c.hash === selected || multi?.has(c.hash)} class:multi={multi?.has(c.hash)} class:out={cand && !cand.has(c.hash) && !bm}
+        class:dragging={drag.commit?.hash === c.hash} style:top="{index * ROW}px" style:--gw="{gw}px" onclick={(e) => onSelect(c.hash, e)}
         oncontextmenu={(e) => onContext(c, e)}
         draggable="true"
         ondragstart={(e) => startCommitDrag(e, { hash: c.hash, subject: c.subject })}
@@ -140,11 +181,12 @@
               <span class="ref {l.cls}">{l.text}</span>
             {/if}
           {/each}
+          {#if bm}<span class="ref bisect {bm.cls}">{bm.text}</span>{/if}
           {c.subject}
         </div>
         <div class="dim" title={c.email}>{c.author}</div>
         <div class="dim" title={new Date(c.date).toLocaleString('de-DE')}>{relTime(c.date)}</div>
-        <div class="mono dim">{c.hash.slice(0, 7)}</div>
+        <div class="mono dim">{c.hash.slice(0, 7)}{#if sig}<span class="sig {sig.cls}" title={sig.title}>{sig.icon}</span>{/if}</div>
       </div>
     {/each}
   </div>

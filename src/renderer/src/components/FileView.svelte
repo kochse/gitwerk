@@ -13,8 +13,12 @@
     /** select a commit in the history */
     onCommit: (hash: string) => void
     onClose: () => void
+    /** right-click on a blame line; rev = the blamed commit (null = working tree) */
+    onLineMenu?: (l: BlameLine, rev: string | null, e: MouseEvent) => void
+    /** asks Claude why the line is the way it is */
+    onExplain?: (l: BlameLine, rev: string | null) => void
   }
-  let { path, initialMode, loadLog, loadBlame, onDiff, onCommit, onClose }: Props = $props()
+  let { path, initialMode, loadLog, loadBlame, onDiff, onCommit, onClose, onLineMenu, onExplain }: Props = $props()
 
   let mode = $state<'history' | 'blame'>(untrack(() => initialMode))
   let rev = $state<string | null>(null) // blame at this commit, null = working tree
@@ -90,7 +94,8 @@
     <div class="mono blame">
       {#each blame as l, i (l.line)}
         {@const first = i === 0 || blame[i - 1].hash !== l.hash}
-        <div class="bl-row" class:alt={shade.get(l.hash) === 1} class:first>
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="bl-row" class:alt={shade.get(l.hash) === 1} class:first oncontextmenu={(e) => onLineMenu?.(l, rev, e)}>
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <span class="bl-info" title={l.hash === zero ? 'Noch nicht committet' : `${l.summary}\n${l.author}, ${new Date(l.date).toLocaleString('de-DE')}`}
@@ -100,6 +105,9 @@
             {/if}
           </span>
           <span class="ln">{l.line}</span>
+          {#if onExplain && l.hash !== zero}
+            <button class="bl-explain" title="✨ Was ist hier passiert? – Claude erklärt die Zeile anhand von Commit und Pull Request" onclick={() => onExplain(l, rev)}>✨</button>
+          {/if}
           <span class="tx">{l.text}</span>
         </div>
       {/each}

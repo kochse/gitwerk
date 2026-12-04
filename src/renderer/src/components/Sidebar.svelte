@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { BranchInfo, PullRequest, RefsInfo, Submodule, Worktree } from '../../../shared/types'
+  import type { BranchInfo, LfsInfo, PullRequest, RefsInfo, Submodule, Worktree } from '../../../shared/types'
   import { canDrop, drag, dragLeave, dragOver, endDrag, startDrag, takeDrop, type DragBranch, type DragSource } from '../dnd.svelte'
 
   interface Props {
@@ -27,6 +27,8 @@
     onUpdateSubmodules: () => void
     onPull: (pr: PullRequest) => void
     onPullMenu: (pr: PullRequest, e: MouseEvent) => void
+    lfs: LfsInfo | null
+    onLfsPull: () => void
   }
   let p: Props = $props()
 
@@ -152,6 +154,18 @@
           <span class="acts"><button class="iconbtn" title="Als Tab öffnen" onclick={stop(() => p.onOpenRepo(m.path))}>↗</button></span>
         {/if}
       </div>
+    {/each}
+  {/if}
+
+  {#if p.lfs && p.lfs.patterns.length > 0}
+    <div class="sec">Git LFS {#if p.lfs.installed}<button title="LFS-Dateien vom Server laden (git lfs pull)" onclick={p.onLfsPull}>↓</button>{/if}</div>
+    {#if !p.lfs.installed}
+      <div class="item lfs-warn" title="Dieses Repository nutzt Git LFS. Installiere git-lfs, sonst siehst du nur Zeigerdateien."><span class="ico">⚠</span><span class="label">git-lfs nicht installiert</span></div>
+    {:else}
+      <div class="item" title="Dateien, die im LFS-Speicher liegen"><span class="ico">⛁</span><span class="label">{p.lfs.files} {p.lfs.files === 1 ? 'Datei' : 'Dateien'}</span></div>
+    {/if}
+    {#each p.lfs.patterns as pat (pat)}
+      <div class="item sub" title="In .gitattributes mit LFS verfolgt"><span class="ico">·</span><span class="label mono">{pat}</span></div>
     {/each}
   {/if}
 

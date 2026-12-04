@@ -10,7 +10,11 @@ const KEYS = {
   diffSize: 'gitwerk.diffFontSize',
   diffSplit: 'gitwerk.diffSplit',
   wordDiff: 'gitwerk.wordDiff',
+  pullMode: 'gitwerk.pullMode',
+  notify: 'gitwerk.notify',
 } as const
+
+export type PullPref = 'ff' | 'rebase' | 'merge'
 
 function num(key: string, fallback: number, ok: (n: number) => boolean): number {
   const n = Number(localStorage.getItem(key))
@@ -24,6 +28,10 @@ export const prefs = $state({
   diffSplit: localStorage.getItem(KEYS.diffSplit) === '1',
   /** highlight the changed words inside changed lines */
   wordDiff: localStorage.getItem(KEYS.wordDiff) !== '0',
+  /** what the Pull button does */
+  pullMode: (['ff', 'rebase', 'merge'].includes(localStorage.getItem(KEYS.pullMode) ?? '') ? localStorage.getItem(KEYS.pullMode) : 'ff') as PullPref,
+  /** system notifications while the window is in the background */
+  notify: localStorage.getItem(KEYS.notify) !== '0',
 })
 
 export function setPref<K extends keyof typeof prefs>(key: K, value: (typeof prefs)[K]) {

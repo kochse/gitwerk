@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
-  import type { PatchMode } from '../../../shared/types'
+  import type { PatchMode, ReviewFinding } from '../../../shared/types'
   import { changeDiffSize, DIFF_SIZE_MAX, DIFF_SIZE_MIN, prefs, setPref } from '../prefs.svelte'
   import { buildPatch, hunkLines, pairLines, parseDiff, sideBySide, wordDiff, type DiffLine, type Span } from '../diff'
 
@@ -16,8 +16,39 @@
     onClose?: () => void
     /** opens history / blame of the file */
     onFileView?: (mode: 'history' | 'blame') => void
+    /** opens the file in the editor */
+    onEditor?: () => void
+    /** review notes shown below the line of the new file they refer to */
+    notes?: ReviewFinding[]
+    /** scrolls to a line of the new file; `n` makes repeated jumps work */
+    focus?: { line: number; n: number } | null
   }
-  let { title, subtitle, diff, loading, stageMode = null, onPatch, onClose, onFileView }: Props = $props()
+  let { title, subtitle, diff, loading, stageMode = null, onPatch, onClose, onFileView, onEditor, notes = [], focus = null }: Props = $props()
+
+  const ICON = { error: '✕', warning: '⚠', info: 'ℹ' } as const
+  const notesAt = $derived.by(() => {
+    const m = new Map<number, ReviewFinding[]>()
+    for (const n of notes) (m.get(n.line) ?? m.set(n.line, []).get(n.line)!).push(n)
+    return m
+  })
+  let root: HTMLDivElement
+  $effect(() => {
+    const f = focus
+    lines
+    if (!f || !root) return
+    requestAnimationFrame(() => {
+      const el = root.querySelector(`[data-b="${f.line}"]`) as HTMLElement | null
+      if (el) el.scrollIntoView({ block: 'center' })
+    })
+  })
+
+  /** Git LFS stores a small pointer file in git; the content lives on the LFS server. */
+  const lfs = $derived.by(() => {
+    if (!diff || !diff.includes('version https://git-lfs.github.com/spec/v1')) return null
+    const sizes = [...diff.matchAll(/^([+-])size (\d+)$/gm)].map((m) => ({ side: m[1], size: Number(m[2]) }))
+    return { before: sizes.find((x) => x.side === '-')?.size ?? null, after: sizes.find((x) => x.side === '+')?.size ?? null }
+  })
+  const kb = (n: number) => (n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 
   const MAX_LINES = 5000
   const MIN_SIZE = DIFF_SIZE_MIN
@@ -99,12 +130,15 @@
   const plural = (n: number) => (n === 1 ? '1 Zeile' : `${n} Zeilen`)
 </script>
 
-<div class="diff mono" style:--diff-size="{size}px">
+<div class="diff mono" style:--diff-size="{size}px" bind:this={root}>
   <div class="dh">
     <span class="dh-title">{title}</span>
     {#if subtitle}<span class="dh-sub">{subtitle}</span>{/if}
     {#if loading}<span class="spin"></span>{/if}
     <span class="spacer"></span>
+    {#if onEditor}
+      <button class="btn small" onclick={onEditor} title="Datei im eingestellten Editor öffnen">Im Editor öffnen</button>
+    {/if}
     {#if onFileView}
       <button class="btn small" onclick={() => onFileView('history')} title="Alle Commits dieser Datei">Historie</button>
       <button class="btn small" onclick={() => onFileView('blame')} title="Wer welche Zeile zuletzt geändert hat">Blame</button>
@@ -132,6 +166,22 @@
       <button class="btn small" onclick={() => sel.clear()}>Auswahl aufheben</button>
     </div>
   {/if}
+  {#if lfs}
+    <div class="lfs-note">
+      <b>Git-LFS-Datei</b> – Git speichert nur einen Zeiger; der Inhalt liegt im LFS-Speicher.
+      {#if lfs.before !== null && lfs.after !== null}Größe {kb(lfs.before)} → {kb(lfs.after)}{:else if lfs.after !== null}Größe {kb(lfs.after)}{/if}
+    </div>
+  {/if}
+  {#each notesAt.get(0) ?? [] as n, k (k)}
+    <div class="note sev-{n.severity}"><span class="sev">{ICON[n.severity]}</span>{n.message}</div>
+  {/each}
+  {#snippet noteRows(b: number | null | undefined)}
+    {#if b != null && notesAt.has(b)}
+      {#each notesAt.get(b)! as n, k (k)}
+        <div class="note sev-{n.severity}"><span class="sev">{ICON[n.severity]}</span>{n.message}</div>
+      {/each}
+    {/if}
+  {/snippet}
   {#if diff !== null && lines.length === 0}
     <div class="empty">Keine Textänderungen</div>
   {/if}
@@ -171,10 +221,11 @@
           <span class="tx">{r.line.text}</span>
         </div>
       {:else}
-        <div class="sx-row">
+        <div class="sx-row" data-b={r.right?.b}>
           {@render cell(r.left, 'a')}
           {@render cell(r.right, 'b')}
         </div>
+        {@render noteRows(r.right?.b)}
       {/if}
     {/each}
   {:else}
@@ -187,18 +238,20 @@
       {:else if canStage && (l.kind === 'add' || l.kind === 'del')}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div class="dl {l.kind} pickable" class:picked={sel.has(l.idx)} onclick={(e) => toggle(l.idx, e)}
+        <div class="dl {l.kind} pickable" data-b={l.b} class:picked={sel.has(l.idx)} onclick={(e) => toggle(l.idx, e)}
           onmousedown={(e) => down(l.idx, e)} onmouseenter={(e) => enter(l.idx, e)} title="Klicken zum Auswählen, ziehen oder Shift-Klick für einen Bereich">
           <span class="ln">{l.a ?? ''}</span>
           <span class="ln">{l.b ?? ''}</span>
           {@render text(l)}
         </div>
+        {#if l.kind === 'add'}{@render noteRows(l.b)}{/if}
       {:else}
-        <div class="dl {l.kind === 'ctx' ? '' : l.kind}">
+        <div class="dl {l.kind === 'ctx' ? '' : l.kind}" data-b={l.kind === 'del' ? undefined : l.b}>
           <span class="ln">{l.a ?? ''}</span>
           <span class="ln">{l.b ?? ''}</span>
           {@render text(l)}
         </div>
+        {#if l.kind !== 'del'}{@render noteRows(l.b)}{/if}
       {/if}
     {/each}
   {/if}

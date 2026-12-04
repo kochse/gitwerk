@@ -10,8 +10,20 @@
     onFileMenu: (f: FileChange, e: MouseEvent) => void
     checks: ChecksInfo | null
     onChecks: (url: string) => void
+    /** signature of the commit (git log %G? / %GS / %GK) */
+    signer?: { status: string; signer: string; key: string } | null
   }
-  let { d, selected, onSelect, onFileMenu, checks, onChecks }: Props = $props()
+  let { d, selected, onSelect, onFileMenu, checks, onChecks, signer = null }: Props = $props()
+  const SIG: Record<string, { text: string; cls: string }> = {
+    G: { text: '✓ gültig', cls: 'good' },
+    U: { text: '✓ gültig (Schlüssel nicht vertrauenswürdig markiert)', cls: 'unknown' },
+    X: { text: '✓ gültig, aber abgelaufen', cls: 'unknown' },
+    Y: { text: '✓ gültig, Schlüssel abgelaufen', cls: 'unknown' },
+    R: { text: '✕ Schlüssel widerrufen', cls: 'bad' },
+    B: { text: '✕ ungültig', cls: 'bad' },
+    E: { text: '? nicht prüfbar – öffentlicher Schlüssel fehlt', cls: 'unknown' },
+  }
+  const sig = $derived(signer ? SIG[signer.status] : undefined)
   const CHECK_LABEL = { success: '✓ erfolgreich', failure: '✕ fehlgeschlagen', pending: '● läuft', none: '' } as const
 </script>
 
@@ -25,6 +37,10 @@
     {#if checks && checks.state !== 'none'}
       <span>CI</span>
       <span><button class="link ci-{checks.state}" onclick={() => onChecks(checks.url)} title="{checks.total} Checks, {checks.failed} fehlgeschlagen, {checks.pending} laufend – auf GitHub öffnen">{CHECK_LABEL[checks.state]} ({checks.total})</button></span>
+    {/if}
+    {#if sig && signer}
+      <span>Signatur</span>
+      <span class="sig-line {sig.cls}" title={signer.key ? `Schlüssel ${signer.key}` : ''}>{sig.text}{#if signer.signer} · {signer.signer}{/if}</span>
     {/if}
     {#if d.parents.length > 0}
       <span>Eltern</span><span class="mono">{d.parents.map((p) => p.slice(0, 7)).join(', ')}</span>

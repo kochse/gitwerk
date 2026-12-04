@@ -1,0 +1,182 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test, expect } from './fixtures'
+import { commitRow, git, makeRepo, tempDir, toast, waitForRepo, write } from './helpers'
+
+const subjects = (repo: string, ref = 'HEAD') => git(repo, 'log', '--format=%s', ref).split('\n')
+
+test('bisect: start from the context menu, mark commits, find the first bad one', async ({ start }) => {
+  const repo = makeRepo('bisect', (d) => {
+    for (let i = 3; i <= 8; i++) {
+      write(d, 'n.txt', `${i}\n`)
+      git(d, 'add', '.')
+      git(d, 'commit', '-q', '-m', `Schritt ${i}`)
+    }
+  })
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+
+  await commitRow(page, 'Schritt 8').click({ button: 'right' })
+  await page.locator('.ctx').getByRole('menuitem', { name: 'Hier ist der Fehler – Bisect starten' }).click()
+  const bar = page.locator('.bisectbar')
+  await expect(bar).toContainText('Markiere einen Commit')
+
+  await commitRow(page, 'Erster Commit').click({ button: 'right' })
+  await page.locator('.ctx').getByRole('menuitem', { name: 'Als gut markieren (Fehler noch nicht da)' }).click()
+  await expect(bar).toContainText('Teste den ausgecheckten Commit')
+
+  // the "bug" came with Schritt 6
+  for (let i = 0; i < 6; i++) {
+    if (await bar.getByText('Erster schlechter Commit').isVisible()) break
+    const n = Number(git(repo, 'show', 'HEAD:n.txt').trim() || 0)
+    const before = git(repo, 'rev-parse', 'HEAD')
+    await bar.getByRole('button', { name: n >= 6 ? '✕ Schlecht' : '✓ Gut' }).click()
+    await expect.poll(() => git(repo, 'rev-parse', 'HEAD') !== before || git(repo, 'bisect', 'log').includes('first bad commit')).toBe(true)
+  }
+  await expect(bar).toContainText('Erster schlechter Commit')
+  await expect(bar).toContainText('Schritt 6')
+  await expect(commitRow(page, 'Schritt 6').locator('.ref.bisect.found')).toBeVisible()
+
+  await bar.getByRole('button', { name: 'Bisect beenden' }).click()
+  await expect(bar).toBeHidden()
+  expect(git(repo, 'branch', '--show-current')).toBe('main')
+})
+
+test('multi-select: ⌘/Ctrl-click two commits and cherry-pick both', async ({ start }) => {
+  const repo = makeRepo('multi', (d) => {
+    git(d, 'switch', '-q', '-c', 'feature')
+    for (const n of ['eins', 'zwei', 'drei']) {
+      write(d, `${n}.txt`, n)
+      git(d, 'add', '.')
+      git(d, 'commit', '-q', '-m', `Feature ${n}`)
+    }
+    git(d, 'switch', '-q', 'main')
+  })
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+
+  await commitRow(page, 'Feature eins').click()
+  await commitRow(page, 'Feature drei').click({ modifiers: [mod] })
+  const panel = page.locator('.detail')
+  await expect(panel.locator('h3')).toHaveText('2 Commits ausgewählt')
+  await expect(panel.locator('.files .sec')).toContainText(/Gemeinsame Änderungen ?\(3\)/)
+  await panel.getByRole('button', { name: 'Alle cherry-picken' }).click()
+  await expect(toast(page, '2 Commits übernommen')).toBeVisible()
+  expect(subjects(repo).slice(0, 3)).toEqual(['Feature drei', 'Feature eins', 'App-Datei hinzugefügt'])
+})
+
+test('code search finds the commit that removed a text', async ({ start }) => {
+  const repo = makeRepo('pickaxe', (d) => {
+    write(d, 'app.txt', 'eins\ndrei\n')
+    git(d, 'commit', '-q', '-am', 'Zwei entfernt')
+    write(d, 'other.txt', 'x\n')
+    git(d, 'add', '.')
+    git(d, 'commit', '-q', '-m', 'Etwas anderes')
+  })
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+
+  await page.getByLabel('Suchart').selectOption('string')
+  await page.locator('.search').fill('zwei')
+  await expect(page.locator('.search-count')).toHaveText('2 Treffer')
+  await expect(page.locator('.crow')).toHaveCount(2)
+  await expect(commitRow(page, 'Zwei entfernt')).toBeVisible()
+  await expect(commitRow(page, 'Etwas anderes')).toHaveCount(0)
+})
+
+test('image diff shows both versions of a changed picture', async ({ start }) => {
+  const png = (bytes: string) => Buffer.from(bytes, 'base64')
+  const red = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  const blue = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+  const repo = makeRepo('image', (d) => {
+    writeFileSync(join(d, 'logo.png'), png(red))
+    git(d, 'add', '.')
+    git(d, 'commit', '-q', '-m', 'Logo')
+    writeFileSync(join(d, 'logo.png'), png(blue))
+  })
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+
+  await page.locator('.files .f', { hasText: 'logo.png' }).click()
+  const view = page.locator('.imgdiff')
+  await expect(view.locator('figcaption', { hasText: 'Vorher' })).toBeVisible()
+  await expect(view.locator('img')).toHaveCount(2)
+  await view.getByRole('button', { name: 'Überblenden' }).click()
+  await expect(view.getByLabel('Überblenden')).toBeVisible()
+  await view.getByRole('button', { name: 'Differenz' }).click()
+  await expect(view.locator('.img-stack.difference')).toBeVisible()
+})
+
+test('ignore an untracked file from its context menu', async ({ start }) => {
+  const repo = makeRepo('ignore', (d) => write(d, 'logs/debug.log', 'x\n'))
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+
+  await page.locator('.files .f', { hasText: 'debug.log' }).click({ button: 'right' })
+  await page.locator('.ctx').getByRole('menuitem', { name: 'Alle *.log-Dateien' }).click()
+  await expect(toast(page, '„*.log“ in .gitignore eingetragen')).toBeVisible()
+  await expect(page.locator('.files .f', { hasText: 'debug.log' })).toHaveCount(0)
+  await expect(page.locator('.files .f', { hasText: '.gitignore' })).toBeVisible()
+})
+
+test('push rejected after amend: force push with lease from the error', async ({ start }) => {
+  const origin = join(tempDir('origin'), 'origin.git')
+  const repo = makeRepo('force', (d) => {
+    git(d, 'init', '-q', '--bare', origin)
+    git(d, 'remote', 'add', 'origin', origin)
+    git(d, 'push', '-q', '-u', 'origin', 'main')
+    git(d, 'commit', '-q', '--amend', '-m', 'App-Datei hinzugefügt (neu)')
+  })
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+
+  await page.getByRole('button', { name: /Push/ }).click()
+  const t = toast(page, 'Push abgelehnt')
+  await expect(t).toBeVisible()
+  await t.getByRole('button', { name: 'Force-Push (sicher)…' }).click()
+  await expect(toast(page, 'Force-Push abgeschlossen')).toBeVisible()
+  expect(git(origin, 'log', '-1', '--format=%s', 'main')).toBe('App-Datei hinzugefügt (neu)')
+})
+
+test('tags: push one tag and delete it on the remote', async ({ start }) => {
+  const origin = join(tempDir('origin'), 'origin.git')
+  const repo = makeRepo('tags', (d) => {
+    git(d, 'init', '-q', '--bare', origin)
+    git(d, 'remote', 'add', 'origin', origin)
+    git(d, 'push', '-q', '-u', 'origin', 'main')
+    git(d, 'tag', 'v1.0')
+  })
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+
+  const tag = page.locator('aside.side .item', { hasText: 'v1.0' })
+  await tag.click({ button: 'right' })
+  await page.locator('.ctx').getByRole('menuitem', { name: 'Tag pushen' }).click()
+  await expect(toast(page, 'Tag v1.0 gepusht')).toBeVisible()
+  expect(git(origin, 'tag')).toBe('v1.0')
+
+  await tag.click({ button: 'right' })
+  await page.locator('.ctx').getByRole('menuitem', { name: 'Tag auf dem Remote löschen…' }).click()
+  await expect(toast(page, 'Tag v1.0 auf dem Remote gelöscht')).toBeVisible()
+  expect(git(origin, 'tag')).toBe('')
+  expect(git(repo, 'tag')).toBe('v1.0')
+})
+
+test('English UI: switching the language in the settings', async ({ start }) => {
+  const repo = makeRepo('lang')
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+
+  await page.getByRole('button', { name: '⚙ Einstellungen' }).click()
+  await page.locator('.settings').getByRole('button', { name: 'English' }).click()
+  await expect(page.locator('.settings h2')).toHaveText('Settings')
+  await page.locator('.settings').getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByRole('button', { name: '↶ Undo' })).toBeVisible()
+  await expect(page.locator('.tabs button').first()).toContainText('Changes')
+
+  // and back
+  await page.getByRole('button', { name: '⚙ Settings' }).click()
+  await page.locator('.settings').getByRole('button', { name: 'Deutsch' }).click()
+  await expect(page.locator('.settings h2')).toHaveText('Einstellungen')
+})

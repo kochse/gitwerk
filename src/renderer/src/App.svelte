@@ -24,6 +24,14 @@
     SummarySpec,
     Tabs,
     Worktree,
+    LfsInfo,
+    PickaxeMode,
+    PullMode,
+    ReviewFinding,
+    AiReviewResult,
+    ExplainSpec,
+    NewPullRequest,
+    BlameLine,
   } from '../../shared/types'
   import { api } from './api'
   import { GitError, matchesCommit, unwrap } from './util'
@@ -43,6 +51,10 @@
   import PromptModal, { type PromptSpec } from './components/PromptModal.svelte'
   import ContextMenu, { type MenuItem, type MenuSpec } from './components/ContextMenu.svelte'
   import ConflictView from './components/ConflictView.svelte'
+  import ImageDiff from './components/ImageDiff.svelte'
+  import ReviewPanel from './components/ReviewPanel.svelte'
+  import PrModal from './components/PrModal.svelte'
+  import MultiPanel from './components/MultiPanel.svelte'
   import { drag, isCommit, type DragSource } from './dnd.svelte'
   import { cycleTheme, setTheme, theme, THEME_LABEL } from './theme.svelte'
   import { every, prefs, setPref } from './prefs.svelte'
@@ -97,6 +109,23 @@
   let submodules = $state.raw<Submodule[]>([])
   let gh = $state.raw<GitHubInfo | null>(null)
   let selChecks = $state.raw<ChecksInfo | null>(null)
+  let lfs = $state.raw<LfsInfo | null>(null)
+  /** further selected commits in the history (⌘/Strg-click, Shift-click) */
+  let multi = $state.raw<string[]>([])
+  let multiFiles = $state.raw<FileChange[] | null>(null)
+  let multiError = $state<string | null>(null)
+  let multiRange = $state.raw<{ from: string; to: string; sorted: string[] } | null>(null)
+  /** code search: -S (string) / -G (regex); text = the normal filter */
+  let searchMode = $state<'text' | PickaxeMode>('text')
+  let pickaxeHits = $state.raw<Commit[] | null>(null)
+  let pickaxeBusy = $state(false)
+  let sigs = $state.raw<Record<string, string>>({})
+  let signer = $state.raw<{ status: string; signer: string; key: string } | null>(null)
+  let reviewResult = $state.raw<Extract<AiReviewResult, { scope: unknown }> | null>(null)
+  let reviewing = $state(false)
+  let activeFinding = $state.raw<ReviewFinding | null>(null)
+  let focusLine = $state.raw<{ line: number; n: number } | null>(null)
+  let prOpen = $state(false)
   const autoFetch = $derived(prefs.autoFetch)
 
   const isMac = api.platform === 'darwin'
@@ -117,18 +146,38 @@
           : ('unstaged' as const)
   )
   const diffSubtitle = $derived(
-    !file ? '' : file.key.kind === 'working' ? (file.key.staged ? 'Staged' : 'Arbeitsverzeichnis') : `Commit ${file.key.hash.slice(0, 7)}`
+    !file
+      ? ''
+      : file.key.kind === 'working'
+        ? file.key.staged
+          ? 'Staged'
+          : 'Arbeitsverzeichnis'
+        : file.key.kind === 'range'
+          ? `${file.key.from.replace(/\^$/, '').slice(0, 7)}…${file.key.to.slice(0, 7)}`
+          : `Commit ${file.key.hash.slice(0, 7)}`
   )
+  const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i
+  const fileIsImage = $derived(!!file && IMAGE.test(file.key.path))
+  /** review notes that belong to the diff on screen */
+  const diffNotes = $derived.by((): ReviewFinding[] => {
+    const r = reviewResult
+    if (!r || !file) return []
+    const k = file.key
+    const fits =
+      (r.scope.kind === 'staged' && k.kind === 'working' && k.staged) ||
+      (r.scope.kind === 'unpushed' && k.kind === 'range' && k.from === r.scope.from && k.to === r.scope.to)
+    return fits ? r.findings.filter((f) => f.path === k.path) : []
+  })
 
   function toast(text: string, ok = false, extra: Pick<Toast, 'actions' | 'detail'> = {}) {
     const id = ++toastId
     toasts.push({ id, text, ok, ...extra })
-    setTimeout(() => closeToast(id), ok ? 2500 : extra.actions?.length ? 15000 : 8000)
+    setTimeout(() => closeToast(id), extra.actions?.length ? 15000 : ok ? 2500 : 8000)
   }
   const closeToast = (id: number) => (toasts = toasts.filter((t) => t.id !== id))
 
-  /** Shows an error with the way out its code allows; `retry` repeats the failed action. */
-  function showError(e: unknown, retry?: () => void) {
+  /** Shows an error with the way out its code allows; `retry` repeats the failed action, `label` names it. */
+  function showError(e: unknown, retry?: () => void, label?: string) {
     const err = e as GitError
     const actions: { label: string; run: () => void }[] = []
     switch (err.code) {
@@ -137,13 +186,20 @@
         actions.push({ label: 'Änderungen stashen…', run: stash })
         break
       case 'push-rejected':
-        actions.push({ label: 'Pull', run: pullNow })
+        actions.push({ label: 'Pull', run: () => pullNow() }, { label: 'Force-Push (sicher)…', run: forcePush })
+        break
+      case 'stale-lease':
+        actions.push({ label: 'Fetch', run: fetchNow })
         break
       case 'no-ff':
-        if (status?.tracking) {
-          const onto = status.tracking
-          actions.push({ label: `Auf „${onto}“ rebasen`, run: () => run('Rebase…', () => unwrap(api.rebase(onto)), `Auf ${onto} rebased`) })
-        }
+        actions.push({ label: 'Pull mit Rebase', run: () => pullNow('rebase') }, { label: 'Pull mit Merge', run: () => pullNow('merge') })
+        break
+      case 'signing':
+        actions.push({ label: 'Einstellungen öffnen', run: () => (settings = 'signing') })
+        break
+      case undefined:
+        // an error Gitwerk has no own explanation for: Claude can explain it
+        if (label && err.message) actions.push({ label: '✨ Erklären', run: () => explainNow({ kind: 'error', message: err.message, action: label }, 'Fehler erklärt') })
         break
       case 'identity':
         actions.push({ label: 'Einstellungen öffnen', run: () => (settings = 'git') })
@@ -171,9 +227,10 @@
       refs = r
       tick++
       // side lists: failures here should not hide the main data
-      Promise.all([unwrap(api.worktrees()).catch(() => []), unwrap(api.submodules()).catch(() => [])]).then(([w, m]) => {
+      Promise.all([unwrap(api.worktrees()).catch(() => []), unwrap(api.submodules()).catch(() => []), unwrap(api.lfs()).catch(() => null)]).then(([w, m, l]) => {
         worktrees = w
         submodules = m
+        lfs = l
       })
     } catch (e) {
       toast((e as Error).message)
@@ -188,7 +245,7 @@
       if (success) toast(success, true)
       return true
     } catch (e) {
-      showError(e, () => run(label, fn, success))
+      showError(e, () => run(label, fn, success), label)
       return false
     } finally {
       busy = null
@@ -217,12 +274,32 @@
 
   // GitHub: pull requests and CI of HEAD; on open, every minute and after network actions
   let ghSeq = 0
+  let lastCi: { sha: string; state: string } | null = null
   function loadGithub() {
     if (!repo) return
     const seq = ++ghSeq
     unwrap(api.github())
-      .then((g) => seq === ghSeq && (gh = g))
+      .then((g) => {
+        if (seq !== ghSeq) return
+        gh = g
+        // a system notification when the CI of HEAD finishes
+        const sha = commits.find((c) => c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')))?.hash ?? ''
+        const st = g?.checks?.state
+        if (st && sha) {
+          if (lastCi?.sha === sha && lastCi.state === 'pending' && (st === 'success' || st === 'failure'))
+            notify(st === 'success' ? 'CI erfolgreich' : 'CI fehlgeschlagen', `${repo?.name}: ${g!.checks!.total} Checks${st === 'failure' ? `, ${g!.checks!.failed} fehlgeschlagen` : ''}`)
+          lastCi = { sha, state: st }
+        }
+      })
       .catch(() => seq === ghSeq && (gh = null))
+  }
+
+  /** A system notification, only while Gitwerk is in the background. */
+  function notify(title: string, body: string) {
+    if (!prefs.notify || document.hasFocus() || typeof Notification === 'undefined') return
+    const show = () => new Notification(title, { body, silent: false }).addEventListener('click', () => window.focus())
+    if (Notification.permission === 'granted') show()
+    else if (Notification.permission !== 'denied') Notification.requestPermission().then((p) => p === 'granted' && show())
   }
   $effect(() => {
     if (!repo) return
@@ -260,7 +337,11 @@
     }
     await refresh()
     const moved = refs.branches.filter((b) => b.remote && before.get(b.name) !== b.commit).map((b) => b.name)
-    if (moved.length) toast(`Neue Commits auf ${moved.slice(0, 3).join(', ')}${moved.length > 3 ? ` und ${moved.length - 3} weiteren` : ''}`, true)
+    if (moved.length) {
+      const text = `Neue Commits auf ${moved.slice(0, 3).join(', ')}${moved.length > 3 ? ` und ${moved.length - 3} weiteren` : ''}`
+      toast(text, true)
+      notify(repo?.name ?? 'Gitwerk', text)
+    }
     loadGithub()
   }
   $effect(() => {
@@ -302,9 +383,13 @@
       return
     }
     let live = true
+    signer = null
     unwrap(api.commitDetails(hash))
       .then((d) => live && (details = d))
       .catch((e) => toast(e.message))
+    unwrap(api.signer(hash))
+      .then((x) => live && (signer = x))
+      .catch(() => {})
     return () => (live = false)
   })
 
@@ -345,7 +430,7 @@
   $effect(() => {
     if (!file && !conflict && !fileView) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !prompt && !menu && !palette && !rebase && !split && !textOut) {
+      if (e.key === 'Escape' && !prompt && !menu && !palette && !rebase && !split && !textOut && !prOpen) {
         file = null
         conflict = null
         fileView = null
@@ -384,7 +469,7 @@
 
   // ⌘K / Ctrl+K: command palette. Arrow keys / j k move through the history or the file list,
   // Enter opens the first file of a commit, S stages or unstages the selected file.
-  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen || settings))
+  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen || settings || prOpen))
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = isMac ? e.metaKey : e.ctrlKey
@@ -397,6 +482,10 @@
         e.preventDefault()
         if (e.altKey) toggleRight()
         else toggleLeft()
+        return
+      }
+      if (e.key === 'Escape' && multi.length && !file && !fileView && !modalOpen) {
+        multi = []
         return
       }
       if (mod || e.altKey || !repo || modalOpen || conflict) return
@@ -524,13 +613,16 @@
     fileView = { path, mode }
   }
 
-  function fileMenu(path: string, e: MouseEvent, extra: MenuItem[] = []) {
+  function fileMenu(path: string, e: MouseEvent, extra: MenuItem[] = [], after: MenuItem[] = []) {
     openMenu(e, [
       ...extra,
       { label: 'Datei-Historie', action: () => openFileView(path, 'history') },
       { label: 'Blame', action: () => openFileView(path, 'blame') },
       { sep: true },
+      { label: 'Im Editor öffnen', action: () => openEditor(path) },
+      { label: `Im ${FOLDER_APP} zeigen`, action: () => showFolder(path) },
       { label: 'Pfad kopieren', action: () => copy(path, 'Pfad') },
+      ...(after.length ? [{ sep: true } as MenuItem, ...after] : []),
     ])
   }
 
@@ -541,14 +633,133 @@
           { label: 'Stage', action: () => run('Stage…', () => unwrap(api.stage([f.path]))) },
           { label: 'Änderungen verwerfen…', danger: true, action: () => discard(f) },
         ]
-    fileMenu(f.path, e, [...extra, { sep: true }])
+    fileMenu(f.path, e, [...extra, { sep: true }], f.code === '?' ? ignoreItems(f.path) : [])
   }
 
-  function onSelectCommit(hash: string) {
+  function onSelectCommit(hash: string, e?: MouseEvent) {
+    const list = visibleCommits
+    if (e && (isMac ? e.metaKey : e.ctrlKey)) {
+      // ⌘/Strg-click: add or remove a commit
+      const set = new Set(multi.length ? multi : selCommit ? [selCommit] : [])
+      if (set.has(hash)) set.delete(hash)
+      else set.add(hash)
+      multi = list.filter((c) => set.has(c.hash)).map((c) => c.hash)
+      if (multi.length < 2) {
+        selCommit = multi[0] ?? hash
+        multi = []
+      }
+      tab = 'commit'
+      file = null
+      fileView = null
+      return
+    }
+    if (e?.shiftKey && selCommit) {
+      // Shift-click: everything between the selected and the clicked commit
+      const a = list.findIndex((c) => c.hash === selCommit)
+      const b = list.findIndex((c) => c.hash === hash)
+      if (a !== -1 && b !== -1 && a !== b) {
+        multi = list.slice(Math.min(a, b), Math.max(a, b) + 1).map((c) => c.hash)
+        tab = 'commit'
+        file = null
+        fileView = null
+        return
+      }
+    }
+    multi = []
     selCommit = hash
     tab = 'commit'
     file = null
     fileView = null
+  }
+
+  /** The commits the history shows right now (search applied). */
+  const visibleCommits = $derived(
+    searchMode !== 'text' && pickaxeHits ? pickaxeHits : filter.trim() && searchMode === 'text' ? commits.filter((c) => matchesCommit(c, filter)) : commits
+  )
+  const multiSet = $derived(new Set(multi))
+  const multiCommits = $derived.by(() => {
+    if (multi.length < 2) return []
+    const by = new Map(commits.concat(pickaxeHits ?? []).map((c) => [c.hash, c]))
+    const order = multiRange?.sorted ?? [...multi].reverse()
+    return order.map((h) => by.get(h)).filter((c): c is Commit => !!c)
+  })
+
+  // Several commits selected: put them in history order and load the files changed across them
+  $effect(() => {
+    const list = multi
+    multiFiles = null
+    multiError = null
+    multiRange = null
+    if (list.length < 2) return
+    let live = true
+    ;(async () => {
+      const sorted = await unwrap(api.sortCommits(list))
+      const from = `${sorted[0]}^`
+      const to = sorted[sorted.length - 1]
+      if (!live) return
+      multiRange = { from, to, sorted }
+      const files = await unwrap(api.rangeFiles(from, to))
+      if (live) multiFiles = files
+    })().catch((e) => live && (multiError = (e as Error).message))
+    return () => (live = false)
+  })
+
+  /** Selection is the newest run of commits on the current branch: can be squashed. */
+  let canSquash = $state(false)
+  $effect(() => {
+    const r = multiRange
+    canSquash = false
+    if (!r || !current || rewriting) return
+    let live = true
+    unwrap(api.rebasePlan(r.sorted[0]))
+      .then((plan) => {
+        if (!live) return
+        const hashes = plan.map((c) => c.hash)
+        canSquash = r.sorted.every((h, i) => hashes[i] === h)
+      })
+      .catch(() => {})
+    return () => (live = false)
+  })
+
+  function selectRangeFile(f: FileChange) {
+    const r = multiRange
+    if (!r) return
+    file = { key: { kind: 'range', from: r.from, to: r.to, path: f.path }, src: { kind: 'range', from: r.from, to: r.to, path: f.path } }
+  }
+
+  const pickMany = () => {
+    const r = multiRange
+    if (!r) return
+    run('Cherry-Pick…', () => unwrap(api.cherryPickMany(r.sorted)), `${r.sorted.length} Commits übernommen`)
+  }
+  async function revertMany() {
+    const r = multiRange
+    if (!r) return
+    const ok = await api.confirm(`${r.sorted.length} Commits revertieren?`, 'Für jeden Commit entsteht ein Revert-Commit, der neueste zuerst.', 'Revertieren')
+    if (ok) run('Revert…', () => unwrap(api.revertMany([...r.sorted].reverse())), `${r.sorted.length} Commits revertiert`)
+  }
+  function squashMany() {
+    const r = multiRange
+    if (!r || !current) return
+    const first = multiCommits[0]
+    prompt = {
+      title: `${r.sorted.length} Commits zusammenfassen`,
+      hint: 'Die Commits werden zu einem einzigen zusammengefasst. „Rückgängig“ stellt sie wieder her.',
+      placeholder: 'Commit-Nachricht',
+      initial: first?.subject ?? '',
+      okLabel: 'Zusammenfassen',
+      onSubmit: async (message) => {
+        if (!message) return
+        const plan = await unwrap(api.rebasePlan(r.sorted[0])).catch((e) => (toast((e as Error).message), null))
+        if (!plan) return
+        const inSel = new Set(r.sorted)
+        const steps: RebaseStep[] = plan.map((c, i) =>
+          i === 0 ? { hash: c.hash, action: 'reword', message } : { hash: c.hash, action: inSel.has(c.hash) ? 'fixup' : 'pick' }
+        )
+        multi = []
+        doRebase(r.sorted[0], steps)
+      },
+    }
   }
 
   /** From the file history: what a commit changed in that file. */
@@ -860,8 +1071,239 @@
   // ---- network actions with progress ---------------------------------------------
 
   const fetchNow = () => run('Fetch…', async () => (await unwrap(api.fetch()), loadGithub()), 'Fetch abgeschlossen')
-  const pullNow = () => run('Pull…', () => unwrap(api.pull()), 'Pull abgeschlossen')
+  const PULL_LABEL = { ff: 'Pull', rebase: 'Pull mit Rebase', merge: 'Pull mit Merge' } as const
+  const pullNow = (mode: PullMode = prefs.pullMode) => run(`${PULL_LABEL[mode]}…`, () => unwrap(api.pull(mode)), `${PULL_LABEL[mode]} abgeschlossen`)
   const pushNow = () => run('Push…', async () => (await unwrap(api.push()), loadGithub()), 'Push abgeschlossen')
+  async function forcePush() {
+    const ok = await api.confirm(
+      `„${current ?? 'HEAD'}“ auf dem Remote überschreiben?`,
+      'Force-Push mit Lease: Der Remote-Branch wird durch deinen ersetzt – aber nur, wenn dort seit deinem letzten Fetch niemand etwas gepusht hat. So gehen keine fremden Commits verloren.',
+      'Überschreiben'
+    )
+    if (ok) run('Force-Push…', async () => (await unwrap(api.push(true)), loadGithub()), 'Force-Push abgeschlossen')
+  }
+  const pushTags = (name: string | null) => run('Push…', () => unwrap(api.pushTags(name)), name ? `Tag ${name} gepusht` : 'Alle Tags gepusht')
+
+  function pullMenu2(e: MouseEvent) {
+    openMenu(e, [
+      { heading: 'Pull' },
+      { label: 'Nur Fast-Forward', action: () => pullNow('ff') },
+      { label: 'Mit Rebase (lokale Commits obendrauf)', action: () => pullNow('rebase') },
+      { label: 'Mit Merge (Merge-Commit)', action: () => pullNow('merge') },
+      { sep: true },
+      { label: 'Standard in den Einstellungen festlegen…', action: () => (settings = 'general') },
+    ])
+  }
+  function pushMenu(e: MouseEvent) {
+    openMenu(e, [
+      { label: 'Push', action: pushNow },
+      { label: 'Force-Push (mit Lease)…', disabled: !current, action: forcePush },
+      { sep: true },
+      { label: 'Alle Tags pushen', disabled: refs.tags.length === 0, action: () => pushTags(null) },
+      { sep: true },
+      { label: '🔍 KI-Review der ungepushten Commits', action: () => reviewNow('unpushed') },
+    ])
+  }
+
+  // ---- open in editor, terminal, file manager ------------------------------------------
+
+  const FOLDER_APP = isMac ? 'Finder' : api.platform === 'win32' ? 'Explorer' : 'Dateimanager'
+  const openEditor = (path?: string) => run('Öffne…', () => unwrap(api.openInEditor(path)))
+  const openTerminal = () => run('Öffne…', () => unwrap(api.openTerminal()))
+  const showFolder = (path?: string) => run('Öffne…', () => unwrap(api.showInFolder(path)))
+
+  function tabMenu(t: RepoInfo, e: MouseEvent) {
+    const isActive = t.path === repo?.path
+    openMenu(e, [
+      ...(isActive
+        ? [
+            { label: 'Im Editor öffnen', action: () => openEditor() },
+            { label: 'Terminal hier öffnen', action: openTerminal },
+            { label: `Im ${FOLDER_APP} zeigen`, action: () => showFolder() },
+            { sep: true } as MenuItem,
+          ]
+        : [{ label: 'Wechseln', action: () => switchTab(t.path) }, { sep: true } as MenuItem]),
+      { label: 'Pfad kopieren', action: () => copy(t.path, 'Pfad') },
+      { label: 'Tab schließen', action: () => closeTab(t.path) },
+    ])
+  }
+
+  // ---- .gitignore and LFS for new files ---------------------------------------------------
+
+  function ignoreItems(path: string): MenuItem[] {
+    const name = path.split('/').pop() ?? path
+    const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : ''
+    const ext = /\.[^./]+$/.exec(name)?.[0]
+    const ign = (pattern: string) => run('Ignoriere…', () => unwrap(api.ignore(pattern)), `„${pattern}“ in .gitignore eingetragen`)
+    const items: MenuItem[] = [{ heading: 'Zu .gitignore hinzufügen' }, { label: `Diese Datei (/${path})`, action: () => ign(`/${path}`) }]
+    if (ext) items.push({ label: `Alle *${ext}-Dateien`, action: () => ign(`*${ext}`) })
+    if (dir) items.push({ label: `Ordner ${dir}`, action: () => ign(`/${dir}`) })
+    if (lfs?.installed && ext)
+      items.push({ sep: true }, { label: `*${ext} mit Git LFS verfolgen`, action: () => run('LFS…', () => unwrap(api.lfsTrack(`*${ext}`)), `*${ext} wird mit LFS verfolgt`) })
+    return items
+  }
+
+  // ---- bisect ------------------------------------------------------------------------------
+
+  const bisect = $derived(status?.bisect ?? null)
+  const bisectStart = (bad: string, good?: string) =>
+    run('Bisect…', () => unwrap(api.bisectStart(bad, good)), good ? 'Bisect gestartet – teste den ausgecheckten Commit' : 'Bisect gestartet – markiere jetzt einen guten Commit')
+  const MARK = { good: 'gut', bad: 'schlecht', skip: 'übersprungen' } as const
+  const bisectMark = (what: 'good' | 'bad' | 'skip', hash?: string) =>
+    run('Bisect…', () => unwrap(api.bisectMark(what, hash)), `${hash ? hash.slice(0, 7) : 'Commit'} als ${MARK[what]} markiert`)
+  const bisectReset = () => run('Bisect…', () => unwrap(api.bisectReset()), 'Bisect beendet')
+  const bisectCount = $derived(bisect ? bisect.candidates.filter((c) => !bisect.skipped.includes(c)).length : 0)
+
+  // ---- code search (pickaxe) -------------------------------------------------------------
+
+  $effect(() => {
+    const mode = searchMode
+    const term = filter.trim()
+    const all = allBranches
+    tick
+    if (mode === 'text' || term.length < 2) {
+      pickaxeHits = null
+      pickaxeBusy = false
+      return
+    }
+    let live = true
+    pickaxeBusy = true
+    const t = setTimeout(() => {
+      unwrap(api.pickaxe(term, mode, all))
+        .then((hits) => live && (pickaxeHits = hits))
+        .catch((e) => live && (toast((e as Error).message), (pickaxeHits = [])))
+        .finally(() => live && (pickaxeBusy = false))
+    }, 400)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  })
+
+  // ---- signatures for the rows in view -----------------------------------------------------
+
+  const sigPending = new Set<string>()
+  function loadSignatures(hashes: string[]) {
+    const missing = hashes.filter((h) => !(h in sigs) && !sigPending.has(h))
+    if (missing.length === 0) return
+    for (const h of missing) sigPending.add(h)
+    unwrap(api.signatures(missing))
+      .then((m) => (sigs = { ...sigs, ...m }))
+      .catch(() => {})
+      .finally(() => missing.forEach((h) => sigPending.delete(h)))
+  }
+  $effect(() => {
+    repo
+    sigs = {}
+  })
+
+  // ---- AI review and explanations ------------------------------------------------------------
+
+  async function reviewNow(kind: 'staged' | 'unpushed') {
+    if (reviewing) return
+    reviewing = true
+    try {
+      const r = await unwrap(api.aiReview(kind))
+      if ('needKey' in r) {
+        keyOk(r)
+        if (r.findings?.length) {
+          reviewResult = { summary: 'Ohne API-Schlüssel nur die lokale Prüfung auf Secrets.', findings: r.findings, scope: { kind: 'staged' }, truncated: false }
+          setTab('changes')
+        }
+        return
+      }
+      reviewResult = r
+      activeFinding = null
+      if (!showRight) toggleRight()
+      setTab('changes')
+      if (r.findings.length === 0) toast('KI-Review: nichts gefunden', true)
+    } catch (e) {
+      toast((e as Error).message)
+    } finally {
+      reviewing = false
+    }
+  }
+
+  function openFinding(f: ReviewFinding) {
+    const r = reviewResult
+    if (!r) return
+    activeFinding = f
+    if (r.scope.kind === 'staged') {
+      conflict = null
+      fileView = null
+      file = { key: { kind: 'working', staged: true, path: f.path }, src: { kind: 'working', path: f.path, staged: true, untracked: false } }
+    } else if (r.scope.from && r.scope.to) {
+      fileView = null
+      file = { key: { kind: 'range', from: r.scope.from, to: r.scope.to, path: f.path }, src: { kind: 'range', from: r.scope.from, to: r.scope.to, path: f.path } }
+    }
+    focusLine = f.line ? { line: f.line, n: (focusLine?.n ?? 0) + 1 } : null
+  }
+
+  async function explainNow(spec: ExplainSpec, title: string) {
+    busy = 'Claude erklärt…'
+    try {
+      const r = await unwrap(api.aiExplain(spec))
+      if (keyOk(r) && 'text' in r) textOut = { title, text: r.text, hint: 'Von Claude geschrieben, aus Commit, Diff und Pull Request – vor dem Verwenden prüfen.' }
+    } catch (e) {
+      toast((e as Error).message)
+    } finally {
+      busy = null
+    }
+  }
+
+  const explainLine = (l: BlameLine, rev: string | null, path: string) =>
+    explainNow({ kind: 'line', path, line: l.line, hash: l.hash, ...(rev ? { rev } : {}) }, `Was ist hier passiert? ${path.split('/').pop()}:${l.line}`)
+
+  function blameLineMenu(l: BlameLine, rev: string | null, path: string, e: MouseEvent) {
+    const zero = /^0+$/.test(l.hash)
+    openMenu(e, [
+      { heading: zero ? 'Noch nicht committet' : `${l.hash.slice(0, 7)} · ${l.author}` },
+      { label: '✨ Was ist hier passiert?', disabled: zero, action: () => explainLine(l, rev, path) },
+      { label: 'Commit im Verlauf zeigen', disabled: zero, action: () => selectAndShow(l.hash) },
+      { label: 'SHA kopieren', disabled: zero, action: () => copy(l.hash, 'SHA') },
+      { label: 'Zeile kopieren', action: () => copy(l.text, 'Zeile') },
+    ])
+  }
+
+  // ---- pull requests ----------------------------------------------------------------------------
+
+  const prBases = $derived.by(() => {
+    const names = new Set<string>()
+    if (gh?.defaultBranch) names.add(gh.defaultBranch)
+    for (const b of refs.branches) if (b.remote && b.name.startsWith('origin/')) names.add(b.name.slice(7))
+    if (current) names.delete(current)
+    return [...names]
+  })
+  const canCreatePr = $derived(!!gh && !!current && !gh.current && current !== gh.defaultBranch && prBases.length > 0)
+
+  async function generatePr(): Promise<{ title: string; body: string } | null> {
+    if (!current) return null
+    try {
+      const r = await unwrap(api.aiSummarize({ kind: 'branch', branch: current }))
+      if (!keyOk(r) || !('text' in r)) return null
+      const m = /^#\s+(.+)\n+([\s\S]*)$/.exec(r.text.trim())
+      return m ? { title: m[1].trim(), body: m[2].trim() } : { title: '', body: r.text }
+    } catch (e) {
+      toast((e as Error).message)
+      return null
+    }
+  }
+
+  async function submitPr(pr: NewPullRequest): Promise<boolean> {
+    busy = 'Pull Request…'
+    try {
+      const created = await unwrap(api.createPullRequest(pr))
+      toast(`Pull Request #${created.number} erstellt`, true, { actions: [{ label: 'Auf GitHub öffnen', run: () => openUrl(created.url) }] })
+      loadGithub()
+      return true
+    } catch (e) {
+      showError(e)
+      return false
+    } finally {
+      busy = null
+      refresh()
+    }
+  }
 
   // ---- command palette --------------------------------------------------------------
 
@@ -877,8 +1319,18 @@
         { group: A, label: showLeft ? 'Linkes Panel ausblenden' : 'Linkes Panel einblenden', hint: isMac ? '⌘B' : 'Strg+B', run: toggleLeft },
         { group: A, label: showRight ? 'Rechtes Panel ausblenden' : 'Rechtes Panel einblenden', hint: isMac ? '⌥⌘B' : 'Strg+Alt+B', run: toggleRight },
         { group: A, label: 'Fetch', hint: 'alle Remotes', run: fetchNow },
-        { group: A, label: 'Pull', run: pullNow },
+        { group: A, label: 'Pull', hint: PULL_LABEL[prefs.pullMode], run: () => pullNow() },
+        { group: A, label: 'Pull mit Rebase', run: () => pullNow('rebase') },
+        { group: A, label: 'Pull mit Merge', run: () => pullNow('merge') },
         { group: A, label: 'Push', run: pushNow },
+        { group: A, label: 'Force-Push (mit Lease)…', run: forcePush },
+        { group: A, label: 'Alle Tags pushen', run: () => pushTags(null) },
+        { group: A, label: 'Im Editor öffnen', hint: repo.name, run: () => openEditor() },
+        { group: A, label: 'Terminal öffnen', hint: repo.name, run: openTerminal },
+        { group: A, label: `Im ${FOLDER_APP} zeigen`, hint: repo.name, run: () => showFolder() },
+        { group: A, label: 'KI-Review der gestagten Änderungen', run: () => reviewNow('staged') },
+        { group: A, label: 'KI-Review der ungepushten Commits', hint: 'vor dem Push', run: () => reviewNow('unpushed') },
+        { group: A, label: searchMode === 'text' ? 'Code-Suche: wann kam ein Text rein oder raus?' : 'Normale Suche', hint: 'git log -S', run: () => (searchMode = searchMode === 'text' ? 'string' : 'text') },
         { group: A, label: 'Neuer Branch…', run: newBranch },
         { group: A, label: 'Änderungen stashen…', run: stash },
         { group: A, label: 'Einstellungen…', hint: isMac ? '⌘,' : 'Strg+,', run: () => (settings = 'general') },
@@ -891,11 +1343,20 @@
         { group: A, label: `Tab schließen: ${repo.name}`, run: () => closeTab(repo!.path) },
       )
       if (submodules.length) list.push({ group: A, label: 'Submodule aktualisieren', run: updateSubmodules })
+      if (lfs?.installed && lfs.patterns.length) list.push({ group: A, label: 'LFS-Dateien laden', hint: 'git lfs pull', run: lfsPull })
+      if (bisect) {
+        list.push(
+          { group: 'Bisect', label: 'Aktuellen Commit als gut markieren', run: () => bisectMark('good') },
+          { group: 'Bisect', label: 'Aktuellen Commit als schlecht markieren', run: () => bisectMark('bad') },
+          { group: 'Bisect', label: 'Aktuellen Commit überspringen', run: () => bisectMark('skip') },
+          { group: 'Bisect', label: 'Bisect beenden', run: bisectReset },
+        )
+      } else list.push({ group: A, label: 'Bisect starten: HEAD ist schlecht', hint: 'Fehlersuche', run: () => bisectStart('HEAD') })
       if (current && commits.length) list.push({ group: A, label: `Branch „${current}“ zusammenfassen (KI)`, run: () => aiSummarize({ kind: 'branch', branch: current! }, `Zusammenfassung: ${current}`) })
       if (gh) {
         list.push({ group: A, label: 'Repository auf GitHub öffnen', run: () => openUrl(gh!.url) })
         if (gh.current) list.push({ group: A, label: `Pull Request #${gh.current.number} öffnen`, run: () => openUrl(gh!.current!.url) })
-        if (gh.compareUrl) list.push({ group: A, label: 'Pull Request erstellen', run: () => openUrl(gh!.compareUrl!) })
+        if (canCreatePr) list.push({ group: A, label: 'Pull Request erstellen…', run: () => (prOpen = true) })
         list.push({ group: A, label: 'GitHub-Token festlegen…', run: () => (settings = 'github') })
       }
     }
@@ -915,6 +1376,7 @@
   })
 
   const updateSubmodules = () => run('Submodule…', () => unwrap(api.updateSubmodules()), 'Submodule aktualisiert')
+  const lfsPull = () => run('LFS…', () => unwrap(api.lfsPull()), 'LFS-Dateien geladen')
 
   // ---- context menus -----------------------------------------------------------
 
@@ -940,6 +1402,18 @@
   }
 
   function commitMenu(c: Commit, e: MouseEvent) {
+    if (multi.length > 1 && multi.includes(c.hash)) {
+      openMenu(e, [
+        { heading: `${multi.length} Commits` },
+        { label: `Alle in „${current ?? 'HEAD'}“ cherry-picken`, disabled: rewriting || !multiRange, action: pickMany },
+        { label: 'Alle revertieren…', disabled: rewriting || !multiRange, action: revertMany },
+        { label: 'Zusammenfassen…', disabled: rewriting || !canSquash, action: squashMany },
+        { sep: true },
+        { label: 'SHAs kopieren', action: () => copy((multiRange?.sorted ?? multi).join('\n'), 'SHAs') },
+        { label: 'Auswahl aufheben', action: () => (multi = []) },
+      ])
+      return
+    }
     onSelectCommit(c.hash)
     const short = c.hash.slice(0, 7)
     const target = current ?? 'HEAD'
@@ -965,7 +1439,13 @@
             title: `Tag bei ${short}`,
             placeholder: 'z. B. v1.2.0',
             okLabel: 'Tag erstellen',
-            onSubmit: (name) => run('Tag…', () => unwrap(api.createTag(name, c.hash, '')), `Tag ${name} erstellt`),
+            ...(hasRemote ? { checkbox: 'Direkt pushen', checkboxDefault: false } : {}),
+            onSubmit: (name, push) =>
+              name &&
+              run('Tag…', async () => {
+                await unwrap(api.createTag(name, c.hash, ''))
+                if (hasRemote && push) await unwrap(api.pushTags(name))
+              }, hasRemote && push ? `Tag ${name} erstellt und gepusht` : `Tag ${name} erstellt`),
           }),
       },
       { sep: true },
@@ -981,7 +1461,21 @@
       { label: 'SHA kopieren', action: () => copy(c.hash, 'SHA') },
       { label: 'Nachricht kopieren', action: () => copy(c.subject, 'Nachricht') },
       { sep: true },
+      { label: '✨ Was ist hier passiert?', action: () => explainNow({ kind: 'commit', hash: c.hash }, `Was ist in ${short} passiert?`) },
       { label: '✨ Änderungen seit hier zusammenfassen', action: () => aiSummarize({ kind: 'since', from: c.hash }, `Zusammenfassung seit ${short}`) },
+      { sep: true },
+      ...(bisect
+        ? [
+            { heading: 'Bisect' },
+            { label: 'Als gut markieren (Fehler noch nicht da)', action: () => bisectMark('good', c.hash) },
+            { label: 'Als schlecht markieren (Fehler da)', action: () => bisectMark('bad', c.hash) },
+            { label: 'Überspringen (nicht testbar)', action: () => bisectMark('skip', c.hash) },
+          ]
+        : [
+            { heading: 'Fehlersuche (Bisect)' },
+            { label: 'Hier ist der Fehler – Bisect starten', disabled: rewriting, action: () => bisectStart(c.hash) },
+            { label: 'Hier war noch alles gut – Bisect bis HEAD starten', disabled: rewriting || !!c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')), action: () => bisectStart('HEAD', c.hash) },
+          ]),
       ...(gh ? [{ label: 'Auf GitHub öffnen', action: () => openUrl(`${gh!.url}/commit/${c.hash}`) }] : []),
     ]
     openMenu(e, items)
@@ -1026,6 +1520,15 @@
         { label: 'Löschen…', danger: true, disabled: b.current, action: () => deleteBranch(b) }
       )
       if (!b.current) items.push({ label: 'Als Worktree auschecken…', action: () => addWorktree(b.name) })
+    } else {
+      items.push({
+        label: 'Auf dem Remote löschen…',
+        danger: true,
+        action: async () => {
+          const ok = await api.confirm(`„${b.name}“ auf dem Remote löschen?`, 'Der Branch verschwindet für alle. Lokale Branches bleiben erhalten.', 'Löschen')
+          if (ok) run('Lösche…', () => unwrap(api.deleteRemoteBranch(b.name)), `${b.name} gelöscht`)
+        },
+      })
     }
     items.push({ sep: true }, { label: '✨ Branch zusammenfassen', action: () => aiSummarize({ kind: 'branch', branch: b.name }, `Zusammenfassung: ${b.name}`) })
     const pr = gh?.pulls.find((p) => p.branch === (b.remote ? b.name.replace(/^[^/]+\//, '') : b.name))
@@ -1039,12 +1542,23 @@
       { label: 'Zum Commit springen', action: () => jump(t) },
       { label: 'Name kopieren', action: () => copy(t, 'Name') },
       { sep: true },
+      { label: 'Tag pushen', disabled: !hasRemote, action: () => pushTags(t) },
+      { sep: true },
       {
-        label: 'Tag löschen…',
+        label: 'Tag löschen (lokal)…',
         danger: true,
         action: async () => {
           const ok = await api.confirm(`Tag „${t}“ löschen?`, 'Nur lokal – ein bereits gepushter Tag bleibt auf dem Remote.', 'Löschen')
           if (ok) run('Lösche…', () => unwrap(api.deleteTag(t)), `Tag ${t} gelöscht`)
+        },
+      },
+      {
+        label: 'Tag auf dem Remote löschen…',
+        danger: true,
+        disabled: !hasRemote,
+        action: async () => {
+          const ok = await api.confirm(`Tag „${t}“ auf dem Remote löschen?`, 'Der Tag verschwindet für alle; der lokale Tag bleibt.', 'Löschen')
+          if (ok) run('Lösche…', () => unwrap(api.deleteRemoteTag(t)), `Tag ${t} auf dem Remote gelöscht`)
         },
       },
     ])
@@ -1098,7 +1612,7 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div class="rtab" class:on={t.path === repo?.path} title={t.path} onclick={() => switchTab(t.path)}
-        onauxclick={(e) => e.button === 1 && closeTab(t.path)}>
+        onauxclick={(e) => e.button === 1 && closeTab(t.path)} oncontextmenu={(e) => tabMenu(t, e)}>
         <span class="rtab-name">{t.name}</span>
         <button class="rtab-x" title="Tab schließen" onclick={(e) => { e.stopPropagation(); closeTab(t.path) }}>×</button>
       </div>
@@ -1156,8 +1670,8 @@
       </div>
       {#if gh?.current}
         <button class="chip gh-chip" onclick={() => openUrl(gh!.current!.url)} title="{gh.current.title}\nAuf GitHub öffnen">⇄ #{gh.current.number}</button>
-      {:else if gh?.compareUrl}
-        <button class="chip gh-chip" onclick={() => openUrl(gh!.compareUrl!)} title="Pull Request für diesen Branch auf GitHub erstellen">⇄ PR erstellen</button>
+      {:else if canCreatePr}
+        <button class="chip gh-chip" onclick={() => (prOpen = true)} title="Pull Request für diesen Branch auf GitHub erstellen">⇄ PR erstellen</button>
       {/if}
       {#if gh?.checks && gh.checks.state !== 'none'}
         <button class="ci-dot ci-{gh.checks.state}" onclick={() => openUrl(gh!.checks!.url)}
@@ -1182,10 +1696,11 @@
         ↶ Rückgängig
       </button>
       <button class="btn" disabled={!!busy || !hasRemote} onclick={fetchNow}>↓ Fetch</button>
-      <button class="btn" disabled={!!busy || !status?.tracking} onclick={pullNow}>
+      <button class="btn" disabled={!!busy || !status?.tracking} onclick={() => pullNow()} oncontextmenu={(e) => !busy && status?.tracking && pullMenu2(e)}
+        title="{PULL_LABEL[prefs.pullMode]} – Rechtsklick für Rebase oder Merge">
         ⇣ Pull {#if status?.behind}<b>{status.behind}</b>{/if}
       </button>
-      <button class="btn" disabled={!!busy || !hasRemote} onclick={pushNow}>
+      <button class="btn" disabled={!!busy || !hasRemote} onclick={pushNow} oncontextmenu={(e) => !busy && hasRemote && pushMenu(e)} title="Push – Rechtsklick für Force-Push, Tags und KI-Review">
         ⇡ Push {#if status?.ahead}<b>{status.ahead}</b>{/if}
       </button>
       <button class="btn" disabled={!!busy} onclick={newBranch}>⑂ Branch</button>
@@ -1204,6 +1719,35 @@
         <div class="spacer"></div>
         <button class="btn" disabled={!!busy} onclick={abortOp}>Abbrechen</button>
         <button class="btn primary" disabled={!!busy || status.conflicted.length > 0} onclick={continueOp}>Fortsetzen</button>
+      </div>
+    {/if}
+
+    {#if bisect}
+      <div class="opbar bisectbar">
+        <span class="op-ico">⌖</span>
+        <b>Bisect</b>
+        {#if bisect.found}
+          {@const fc = commits.find((c) => c.hash === bisect.found)}
+          <span>Erster schlechter Commit: <button class="link mono" onclick={() => selectAndShow(bisect.found!)}>{bisect.found.slice(0, 7)}</button> {fc?.subject ?? ''}</span>
+          <div class="spacer"></div>
+          <button class="btn small" onclick={() => explainNow({ kind: 'commit', hash: bisect.found! }, `Was ist in ${bisect.found!.slice(0, 7)} passiert?`)}>✨ Erklären</button>
+          <button class="btn small primary" disabled={!!busy} onclick={bisectReset}>Bisect beenden</button>
+        {:else if !bisect.good.length}
+          <span>Markiere einen Commit, bei dem der Fehler noch nicht auftrat (Rechtsklick → „Als gut markieren“).</span>
+          <div class="spacer"></div>
+          <button class="btn small" disabled={!!busy} onclick={bisectReset}>Abbrechen</button>
+        {:else}
+          <span>
+            Teste den ausgecheckten Commit
+            {#if bisect.current}<button class="link mono" onclick={() => selectAndShow(bisect.current!)}>{bisect.current.slice(0, 7)}</button>{/if}
+            – noch {bisectCount} {bisectCount === 1 ? 'Kandidat' : 'Kandidaten'}, etwa {bisect.steps} {bisect.steps === 1 ? 'Schritt' : 'Schritte'}
+          </span>
+          <div class="spacer"></div>
+          <button class="btn small good" disabled={!!busy} onclick={() => bisectMark('good')}>✓ Gut</button>
+          <button class="btn small bad" disabled={!!busy} onclick={() => bisectMark('bad')}>✕ Schlecht</button>
+          <button class="btn small" disabled={!!busy} onclick={() => bisectMark('skip')}>Überspringen</button>
+          <button class="btn small" disabled={!!busy} onclick={bisectReset}>Beenden</button>
+        {/if}
       </div>
     {/if}
 
@@ -1234,20 +1778,33 @@
         onUpdateSubmodules={updateSubmodules}
         onPull={(pr) => openUrl(pr.url)}
         onPullMenu={pullMenu}
+        {lfs}
+        onLfsPull={lfsPull}
       />
       {/if}
 
       <section class="hist">
         <div class="toolbar">
-          <input class="search" placeholder="⌕ Commits, Autoren, Refs oder SHA suchen…" bind:value={filter} />
+          <input class="search" placeholder={searchMode === 'text' ? '⌕ Commits, Autoren, Refs oder SHA suchen…' : searchMode === 'string' ? '⌕ Text im Code: wann kam er rein oder raus?' : '⌕ Regulärer Ausdruck: geänderte Zeilen'} bind:value={filter} />
+          {#if pickaxeBusy}<span class="spin search-spin"></span>{:else if searchMode !== 'text' && pickaxeHits}<span class="dim search-count">{pickaxeHits.length} {pickaxeHits.length === 1 ? 'Treffer' : 'Treffer'}</span>{/if}
+          <select class="btn" bind:value={searchMode} title="Suchart" aria-label="Suchart">
+            <option value="text">Nachricht</option>
+            <option value="string">Code (-S)</option>
+            <option value="regex">Code-Regex (-G)</option>
+          </select>
           <select class="btn" value={allBranches ? 'all' : 'head'} onchange={(e) => (allBranches = e.currentTarget.value === 'all')}>
             <option value="all">Alle Branches</option>
             <option value="head">Nur aktueller Branch</option>
           </select>
         </div>
         <History
-          {commits}
-          {filter}
+          commits={searchMode !== 'text' && pickaxeHits ? pickaxeHits : commits}
+          filter={searchMode === 'text' ? filter : ''}
+          flat={searchMode !== 'text' && !!pickaxeHits}
+          multi={multiSet}
+          {bisect}
+          signatures={sigs}
+          onVisible={loadSignatures}
           selected={selCommit}
           {scrollTo}
           onSelect={onSelectCommit}
@@ -1278,7 +1835,22 @@
               onDiff={(hash) => showFileInCommit(hash, fv.path)}
               onCommit={selectAndShow}
               onClose={() => (fileView = null)}
+              onLineMenu={(l, rev, e) => blameLineMenu(l, rev, fv.path, e)}
+              onExplain={(l, rev) => explainLine(l, rev, fv.path)}
             />
+          </div>
+        {:else if file && fileIsImage}
+          {@const f = file}
+          <div class="diff-overlay">
+            {#key f}
+              <ImageDiff
+                title={f.key.path}
+                subtitle={diffSubtitle}
+                load={() => unwrap(api.imagePair(f.src))}
+                onClose={() => (file = null)}
+                onFileView={f.src.kind === 'working' && f.src.untracked ? undefined : (mode) => openFileView(f.key.path, mode)}
+              />
+            {/key}
           </div>
         {:else if file}
           <div class="diff-overlay">
@@ -1291,6 +1863,9 @@
               onPatch={applyPatch}
               onClose={() => (file = null)}
               onFileView={file.key.kind === 'working' && file.src.kind === 'working' && file.src.untracked ? undefined : (mode) => openFileView(file!.key.path, mode)}
+              onEditor={file.key.kind === 'working' ? () => openEditor(file!.key.path) : undefined}
+              notes={diffNotes}
+              focus={diffNotes.length ? focusLine : null}
             />
           </div>
         {/if}
@@ -1305,6 +1880,17 @@
           <button class:on={tab === 'commit'} onclick={() => setTab('commit')}>Commit-Details</button>
         </div>
         {#if tab === 'changes' && status}
+          {#if reviewResult}
+            <ReviewPanel
+              summary={reviewResult.summary}
+              findings={reviewResult.findings}
+              scope={reviewResult.scope}
+              truncated={reviewResult.truncated}
+              active={activeFinding}
+              onOpen={openFinding}
+              onClose={() => ((reviewResult = null), (activeFinding = null))}
+            />
+          {/if}
           <ChangesList
             {status}
             selected={file?.key ?? null}
@@ -1327,11 +1913,31 @@
             onCommit={(msg, amend) => run('Commit…', () => unwrap(api.commit(msg, amend)), amend ? 'Commit geändert' : 'Commit erstellt')}
             onGenerate={generateMessage}
             onAiKey={() => askAiKey(false)}
+            onReview={() => reviewNow('staged')}
+            {reviewing}
           />
         {/if}
         {#if tab === 'commit'}
-          {#if details}
+          {#if multi.length > 1}
+            <MultiPanel
+              commits={multiCommits}
+              files={multiFiles}
+              error={multiError}
+              selected={file?.key ?? null}
+              target={current ?? 'HEAD'}
+              {canSquash}
+              disabled={rewriting || !multiRange || !!busy}
+              onFile={selectRangeFile}
+              onFileMenu={(f, e) => fileMenu(f.path, e, [{ label: 'Änderung anzeigen', action: () => selectRangeFile(f) }, { sep: true }])}
+              onPick={pickMany}
+              onRevert={revertMany}
+              onSquash={squashMany}
+              onCopy={() => copy((multiRange?.sorted ?? multi).join('\n'), 'SHAs')}
+              onClear={() => (multi = [])}
+            />
+          {:else if details}
             <CommitMeta
+              {signer}
               d={details}
               selected={file?.key ?? null}
               onSelect={selectCommitFile}
@@ -1398,6 +2004,18 @@
   {/if}
   {#if reflogOpen}
     <ReflogModal {...reflogActions} onClose={() => (reflogOpen = false)} />
+  {/if}
+  {#if prOpen && current}
+    <PrModal
+      branch={current}
+      bases={prBases}
+      base={gh?.defaultBranch && prBases.includes(gh.defaultBranch) ? gh.defaultBranch : prBases[0]}
+      needsPush={!status?.tracking || (status?.ahead ?? 0) > 0}
+      onGenerate={generatePr}
+      onSubmit={submitPr}
+      onBrowser={gh?.compareUrl ? () => ((prOpen = false), openUrl(gh!.compareUrl!)) : null}
+      onClose={() => (prOpen = false)}
+    />
   {/if}
   {#if textOut}
     <TextModal title={textOut.title} text={textOut.text} hint={textOut.hint} onCopy={(t) => copy(t, 'Text')} onClose={() => (textOut = null)} />

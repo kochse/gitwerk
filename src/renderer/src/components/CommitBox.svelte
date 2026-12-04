@@ -8,8 +8,11 @@
     /** Asks Claude for a message; null if nothing should be filled in */
     onGenerate: (amend: boolean) => Promise<{ summary: string; body: string } | null>
     onAiKey: () => void
+    /** asks Claude to review the staged changes */
+    onReview: () => void
+    reviewing: boolean
   }
-  let { branch, stagedCount, busy, getLastMessage, onCommit, onGenerate, onAiKey }: Props = $props()
+  let { branch, stagedCount, busy, getLastMessage, onCommit, onGenerate, onAiKey, onReview, reviewing }: Props = $props()
 
   // Height of the box, changed by dragging the grip at its top edge (null = default)
   const HEIGHT_KEY = 'gitwerk.commitBoxHeight'
@@ -102,6 +105,14 @@
       title="Commit-Nachricht aus den gestagten Änderungen von Claude schreiben lassen"
     >
       {#if generating}<span class="spin"></span> Schreibe…{:else}✨ KI-Nachricht{/if}
+    </button>
+    <button
+      class="btn ai"
+      disabled={busy || reviewing || stagedCount === 0}
+      onclick={onReview}
+      title="Claude prüft die gestagten Änderungen auf Fehler, Debug-Ausgaben und Secrets"
+    >
+      {#if reviewing}<span class="spin"></span> Prüfe…{:else}🔍 Review{/if}
     </button>
     <div class="spacer"></div>
     <button class="btn primary cb-commit" disabled={!can} onclick={submit} title="{commitLabel} (⌘/Strg + Enter)">

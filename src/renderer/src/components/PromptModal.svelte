@@ -5,6 +5,8 @@
     okLabel: string
     initial?: string
     checkbox?: string
+    /** start state of the checkbox (default: checked) */
+    checkboxDefault?: boolean
     /** hide the typed text (API keys) */
     secret?: boolean
     /** an empty value may be submitted */
@@ -21,7 +23,7 @@
 
   // the dialog starts from the initial value; later prop changes are ignored
   let value = $state(untrack(() => spec.initial) ?? '')
-  let checked = $state(true)
+  let checked = $state(untrack(() => spec.checkboxDefault) ?? true)
   let input: HTMLInputElement
 
   $effect(() => input.focus())
