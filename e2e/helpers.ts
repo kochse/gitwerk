@@ -184,21 +184,24 @@ export async function queueFolders(app: ElectronApplication, ...folders: string[
 
 // ---- locators ------------------------------------------------------------------
 
-export const branchChip = (page: Page) => page.locator('.titlebar .chip').first()
+export const branchChip = (page: Page) => page.locator('.titlebar .crumb-branch')
 export const tabs = (page: Page) => page.locator('.rtab')
 export const activeTab = (page: Page) => page.locator('.rtab.on .rtab-name')
 
 /** File row in the Changes list; `staged` picks the section. */
 export function fileRow(page: Page, path: string, staged: boolean): Locator {
   const action = staged ? 'Unstage' : 'Stage'
-  return page.locator('.files .f', { has: page.locator(`button[title="${action}"]`) }).filter({ hasText: path.split('/').pop()! })
+  return page.locator('.files .f', { has: page.locator(`[title="${action}"]`) }).filter({ hasText: path.split('/').pop()! })
 }
 
-/** Clicks a hover-only button inside a row. */
+/** Clicks a (possibly hover-only) control inside a row, found by its title. */
 export async function hoverClick(row: Locator, title: string) {
   await row.hover()
-  await row.locator(`button[title="${title}"]`).click()
+  await row.locator(`[title="${title}"]`).click()
 }
+
+/** The undo button in the title bar */
+export const undoButton = (page: Page, name = 'Rückgängig') => page.locator('.titlebar').getByRole('button', { name, exact: true })
 
 export const sidebarBranch = (page: Page, name: string) => page.locator('aside.side .item', { has: page.locator('.label', { hasText: new RegExp(`^${escape(name)}$`) }) })
 export const commitRow = (page: Page, subject: string) => page.locator('.crow', { hasText: subject })

@@ -14,6 +14,9 @@ export interface FileChange {
   from?: string
   /** Single-letter status: M, A, D, R, C, U (conflict), ? (untracked) */
   code: string
+  /** added / deleted lines (working tree only; missing for binary files) */
+  add?: number
+  del?: number
 }
 
 export interface StatusInfo {
@@ -205,12 +208,19 @@ export interface BranchInfo {
   current: boolean
   remote: boolean
   commit: string
+  /** commits ahead of / behind its upstream (local branches with an upstream) */
+  ahead?: number
+  behind?: number
+  /** committer date of the tip, unix seconds */
+  date?: number
 }
 
 export interface StashInfo {
   index: number
   message: string
   hash: string
+  /** unix seconds */
+  date?: number
 }
 
 export interface StashDetails extends StashInfo {

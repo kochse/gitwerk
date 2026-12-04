@@ -63,17 +63,27 @@ Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo n
 
 ### Oberfläche
 
-- **Verlauf:** farbiger Graph, die Linie des ausgecheckten Branches ist hervorgehoben; Tagestrenner („Heute“,
-  „Gestern“, Wochentag), Initialen-Avatare je Autor, genaues Datum im Tooltip; Kompaktmodus für mehr Zeilen
+- **Titelleiste:** Repository und Branch als ein Element, beide mit Menü (Tabs wechseln, Ordner öffnen,
+  Repository-Einstellungen bzw. Branch wechseln, PR); in der Mitte die Befehlsleiste (⌘K); **„⇅ Synchronisieren“**
+  holt und pusht in einem Schritt (Fetch, dann Pull falls nötig, dann Push), ▾ daneben bietet Fetch, die
+  Pull-Varianten, Push, Force-Push und Tags einzeln; der Avatar zeigt die Git-Identität
+- **Seitenleiste:** Änderungen, Verlauf, Vergleichen und Zeitmaschine; Branches mit ↑/↓ gegenüber ihrem Upstream
+  bzw. dem Alter des letzten Commits, Stashes mit Alter, unten der CI-Status von HEAD
+- **Verlauf:** farbiger Graph, die Linie des ausgecheckten Branches ist hervorgehoben; **nicht committete Änderungen
+  erscheinen als gestrichelter Punkt über HEAD** (Klick öffnet „Änderungen“); Filter „Alle Branches“,
+  „Merges ausblenden“ und „Nur meine“; Tagestrenner („Heute“, „Gestern“, Wochentag), Initialen-Avatare je Autor,
+  genaues Datum im Tooltip; Kompaktmodus für mehr Zeilen; in schmalen Fenstern nur Avatar statt Autor
+- **Änderungen:** Häkchen zum Stagen, hinzugefügte / entfernte Zeilen je Datei, beim Überfahren einer Datei eine
+  kurze Vorschau ihrer ersten Änderungen
 - **Diff:** Syntax-Highlighting für die gängigen Sprachen (eigener kleiner Tokenizer, keine Abhängigkeit),
   Minimap am Rand zum Springen, nächste / vorige Änderung mit n / p oder ↑ / ↓ im Kopf, ausgeblendete Zeilen
   zwischen den Hunks per Klick aufklappen („⇕ Ganze Datei“)
-- **Toolbar:** Pull und Push sind hervorgehoben, wenn es etwas zu holen oder zu pushen gibt (mit Anzahl bzw. „neu“)
-- **Commit-Box:** Branch und Anzahl gestagter Dateien über den Eingabefeldern, Hinweis ab 72 Zeichen
+- **Commit-Karte:** Branch und Anzahl gestagter Dateien, Zeichenzähler (Warnung ab 72), Schalter für Amend und
+  Signieren, KI-Nachricht und Review als Symbole, ein breiter Knopf „Commit auf ‹Branch›“ (⌘↵)
 - **Startseite:** zuletzt geöffnete Repositories mit Branch, geänderten Dateien, ↑/↓ und letztem Commit;
   einen Ordner auf das Fenster ziehen öffnet ihn
-- **Statusleiste:** 🔔 sammelt alle Meldungen der Sitzung (auch nachdem der Hinweis verschwunden ist),
-  ⚙ bündelt Einstellungen, Erscheinungsbild, Zeilenhöhe und Tastenkürzel; der Pfad öffnet den Ordner
+- **Statusleiste:** Branch, Abstand zum Remote, Auto-Fetch (Klick schaltet um); 🔔 sammelt alle Meldungen der
+  Sitzung, ⚙ bündelt Einstellungen, Erscheinungsbild, Zeilenhöhe und Tastenkürzel; der Pfad öffnet den Ordner
 - **Tastenkürzel:** `?` zeigt alle auf einen Blick
 - **Leere Zustände** erklären den nächsten Schritt (nichts gestaged, sauberes Arbeitsverzeichnis mit Push-Knopf,
   kein Remote → „Remote hinzufügen…“, keine Treffer)

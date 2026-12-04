@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures'
-import { branchChip, commitRow, git, hoverClick, makeRepo, sidebarBranch, toast, waitForRepo, write } from './helpers'
+import { branchChip, commitRow, git, hoverClick, makeRepo, sidebarBranch, toast, undoButton, waitForRepo, write } from './helpers'
 
 /** main plus a branch "feature" with one extra commit and an untouched branch "release". */
 function repoWithFeature(name: string) {
@@ -60,7 +60,7 @@ test('drag a branch onto a branch: merge menu', async ({ start }) => {
   await expect(commitRow(page, 'Feature-Arbeit').locator('.ref.head.current')).toHaveText('main')
 
   // the merge can be undone
-  await page.getByRole('button', { name: '↶ Rückgängig' }).click()
+  await undoButton(page).click()
   await expect(toast(page, 'Rückgängig gemacht: Merge')).toBeVisible()
   expect(log(repo, 'main')).not.toContain('Feature-Arbeit')
 })
@@ -84,7 +84,7 @@ test('drag a commit onto a branch: cherry-pick', async ({ start }) => {
   await expect(branchChip(page)).toContainText(git(repo, 'branch', '--show-current'))
 
   // undo moves release back and returns to main
-  await page.getByRole('button', { name: '↶ Rückgängig' }).click()
+  await undoButton(page).click()
   await expect(toast(page, 'Rückgängig gemacht: Cherry-Pick')).toBeVisible()
   expect(log(repo, 'release')[0]).toBe('App-Datei hinzugefügt')
   expect(git(repo, 'branch', '--show-current')).toBe('main')

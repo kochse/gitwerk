@@ -14,6 +14,7 @@
     reviewing: boolean
   }
   let { branch, stagedCount, busy, getLastMessage, onCommit, onGenerate, onAiKey, onReview, reviewing }: Props = $props()
+  const isMac = navigator.platform.toLowerCase().includes('mac')
 
   // Height of the box, changed by dragging the grip at its top edge (null = default)
   const HEIGHT_KEY = 'gitwerk.commitBoxHeight'
@@ -100,32 +101,34 @@
   <div class="cb-target">
     <span class="cb-branch" title={branch ? tr('Commit auf {p0}', { p0: branch }) : tr('detached HEAD')}>⎇ {branch ?? 'HEAD'}</span>
     <span class="dim">· {staged}</span>
-    {#if summary.length > 72}<span class="cb-len" title={tr('Git-Konvention: Zusammenfassung höchstens 72 Zeichen')}>{summary.length}/72</span>{/if}
+    {#if summary.length > 0}<span class="cb-len" class:over={summary.length > 72} title={tr('Git-Konvention: Zusammenfassung höchstens 72 Zeichen')}>{summary.length}/72</span>{/if}
   </div>
-  <input class="input" placeholder={tr('Zusammenfassung (erforderlich)')} bind:value={summary} onkeydown={onKey} />
-  <textarea class="input" placeholder={tr('Beschreibung (optional)…')} bind:value={body} onkeydown={onKey}></textarea>
+  <input class="cb-summary" placeholder={tr('Zusammenfassung (erforderlich)')} bind:value={summary} onkeydown={onKey} />
+  <textarea class="cb-body" placeholder={tr('Beschreibung (optional)…')} bind:value={body} onkeydown={onKey}></textarea>
   <div class="row cb-actions">
-    <label class="check"><input type="checkbox" bind:checked={amend} /> {tr('Amend')}</label>
-    <label class="check" title={tr('Commit mit GPG/SSH signieren (-S)')}><input type="checkbox" bind:checked={sign} /> {tr('Signieren')}</label>
+    <label class="switch"><input type="checkbox" bind:checked={amend} /><span class="sw"></span>{tr('Amend')}</label>
+    <label class="switch" title={tr('Commit mit GPG/SSH signieren (-S)')}><input type="checkbox" bind:checked={sign} /><span class="sw"></span>{tr('Signieren')}</label>
+    <div class="spacer"></div>
     <button
-      class="btn ai"
+      class="btn ai icon-only"
       disabled={busy || generating || (stagedCount === 0 && !amend)}
       onclick={generate}
+      aria-label={tr('KI-Nachricht')}
       title={tr('Commit-Nachricht aus den gestagten Änderungen von Claude schreiben lassen')}
     >
-      {#if generating}<span class="spin"></span> {tr('Schreibe…')}{:else}{tr('✨ KI-Nachricht')}{/if}
+      {#if generating}<span class="spin"></span>{:else}✨{/if}
     </button>
     <button
-      class="btn ai"
+      class="btn ai icon-only"
       disabled={busy || reviewing || stagedCount === 0}
       onclick={onReview}
+      aria-label={tr('Review')}
       title={tr('Claude prüft die gestagten Änderungen auf Fehler, Debug-Ausgaben und Secrets')}
     >
-      {#if reviewing}<span class="spin"></span> {tr('Prüfe…')}{:else}{tr('🔍 Review')}{/if}
-    </button>
-    <div class="spacer"></div>
-    <button class="btn primary cb-commit" disabled={!can} onclick={submit} title={tr('{commitLabel} (⌘/Strg + Enter)', { commitLabel })}>
-      <span>{amend ? tr('Amend') : tr('Commit')}</span>
+      {#if reviewing}<span class="spin"></span>{:else}🔍{/if}
     </button>
   </div>
+  <button class="btn primary cb-commit" disabled={!can} onclick={submit} title={tr('{commitLabel} (⌘/Strg + Enter)', { commitLabel })}>
+    <span>{commitLabel}</span><kbd>{isMac ? '⌘↵' : tr('Strg+↵')}</kbd>
+  </button>
 </div>

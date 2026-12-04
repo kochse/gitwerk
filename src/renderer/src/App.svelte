@@ -37,7 +37,7 @@
     BlameLine,
   } from '../../shared/types'
   import { api } from './api'
-  import { fullDate, GitError, matchesCommit, personColor, relTime, unwrap } from './util'
+  import { fullDate, GitError, initials, matchesCommit, personColor, relTime, unwrap } from './util'
   import CommandPalette, { type Command } from './components/CommandPalette.svelte'
   import RebaseModal from './components/RebaseModal.svelte'
   import FileView from './components/FileView.svelte'
@@ -508,7 +508,7 @@
     showRight = !showRight
     localStorage.setItem('gitwerk.showRight', showRight ? '1' : '0')
   }
-  const mainCols = $derived(`${showLeft ? '230px ' : ''}minmax(0, 1fr)${showRight ? ' 440px' : ''}`)
+  const mainCols = $derived(`${showLeft ? '236px ' : ''}minmax(0, 1fr)${showRight ? ' 420px' : ''}`)
 
   // ⌘K / Ctrl+K: command palette. Arrow keys / j k move through the history or the file list,
   // Enter opens the first file of a commit, S stages or unstages the selected file.
@@ -930,6 +930,12 @@
     conflict = null
     fileView = null
   }
+  /** "Verlauf" in the sidebar: closes whatever covers the history */
+  function showHistory() {
+    setTab('commit')
+    compareSpec = null
+    stashView = null
+  }
 
   function openConflict(path: string) {
     file = null
@@ -996,9 +1002,11 @@
       const ok = await api.confirm(tr('{what} verwerfen?', { what }), tr('Die Änderungen gehen verloren.'), tr('Verwerfen'))
       if (!ok) return
     }
+    const target = file
     const ok = await run(tr('Übernehme…'), () => unwrap(api.applyPatch(patch, mode)))
     // Staging lines of a new file makes git track it: the rest is now a normal unstaged change.
-    if (ok && file?.src.kind === 'working' && file.src.untracked) file = { ...file, src: { ...file.src, untracked: false } }
+    // Only for that file – another one may have been selected in the meantime.
+    if (ok && file === target && file?.src.kind === 'working' && file.src.untracked) file = { ...file, src: { ...file.src, untracked: false } }
   }
 
   const resolve = (path: string, side: 'ours' | 'theirs') =>
@@ -1186,6 +1194,154 @@
     if (ok) run(tr('Force-Push…'), async () => (await unwrap(api.push(true)), loadGithub()), tr('Force-Push abgeschlossen'))
   }
   const pushTags = (name: string | null) => run(tr('Push…'), () => unwrap(api.pushTags(name)), name ? tr('Tag {name} gepusht', { name }) : tr('Alle Tags gepusht'))
+
+  /** Branch is not on the remote yet, or there is something to pull or push */
+  const syncDue = $derived(!!status?.ahead || !!status?.behind || (hasRemote && !!status?.branch && !status?.tracking && !status?.detached))
+  const syncLabel = $derived(
+    !status?.tracking && hasRemote && status?.branch && !status.detached
+      ? tr('Branch {name} zum ersten Mal pushen', { name: status.branch })
+      : status?.behind && status.ahead
+        ? tr('Fetch, {pull}, dann Push', { pull: PULL_LABEL[prefs.pullMode] })
+        : status?.behind
+          ? tr('Fetch und {pull}', { pull: PULL_LABEL[prefs.pullMode] })
+          : status?.ahead
+            ? tr('Fetch und Push')
+            : tr('Fetch: nach neuen Commits auf dem Remote sehen')
+  )
+  /** One button for fetch, pull and push: fetches, pulls what is new, pushes what is local. */
+  async function syncNow() {
+    if (!status) return
+    if (!status.tracking) {
+      if (hasRemote && status.branch && !status.detached) return pushNow()
+      return fetchNow()
+    }
+    const mode = prefs.pullMode
+    let pulled = false
+    let pushed = false
+    await run(
+      tr('Synchronisiere…'),
+      async () => {
+        await unwrap(api.fetch())
+        let s = await unwrap(api.status())
+        if (s.behind > 0) {
+          await unwrap(api.pull(mode))
+          pulled = true
+          s = await unwrap(api.status())
+        }
+        if (s.ahead > 0) {
+          await unwrap(api.push())
+          pushed = true
+        }
+        loadGithub()
+      }
+    ).then((ok) => ok && toast(pulled && pushed ? tr('Synchronisiert: geholt und gepusht') : pulled ? tr('Synchronisiert: neue Commits geholt') : pushed ? tr('Synchronisiert: gepusht') : tr('Alles auf dem neuesten Stand'), true))
+  }
+  function syncMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    menu = {
+      x: r.right - 260,
+      y: r.bottom + 4,
+      items: [
+        { label: tr('↓ Fetch'), disabled: !hasRemote, action: fetchNow },
+        { sep: true },
+        { heading: tr('Pull') },
+        { label: tr('Nur Fast-Forward'), disabled: !status?.tracking, action: () => pullNow('ff') },
+        { label: tr('Mit Rebase (lokale Commits obendrauf)'), disabled: !status?.tracking, action: () => pullNow('rebase') },
+        { label: tr('Mit Merge (Merge-Commit)'), disabled: !status?.tracking, action: () => pullNow('merge') },
+        { sep: true },
+        { heading: tr('Push') },
+        { label: tr('Push'), disabled: !hasRemote, action: pushNow },
+        { label: tr('Force-Push (mit Lease)…'), disabled: !current || !hasRemote, action: forcePush },
+        { label: tr('Alle Tags pushen'), disabled: refs.tags.length === 0 || !hasRemote, action: () => pushTags(null) },
+        { sep: true },
+        { label: tr('🔍 KI-Review der ungepushten Commits'), action: () => reviewNow('unpushed') },
+        { label: tr('Pull-Standard festlegen…'), action: () => (settings = 'general') },
+      ],
+    }
+  }
+
+  /** menu below the element that was clicked */
+  function menuBelow(e: MouseEvent, items: MenuItem[]) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    menu = { x: r.left, y: r.bottom + 4, items }
+  }
+  function repoMenu(e: MouseEvent) {
+    const others = tabsInfo.tabs.filter((t) => t.path !== repo?.path)
+    menuBelow(e, [
+      { heading: repo?.path ?? '' },
+      ...others.map((t) => ({ label: tr('Wechseln zu {name}', { name: t.name }), action: () => switchTab(t.path) })),
+      { label: tr('Weiteres Repository öffnen…'), action: newTab },
+      { sep: true },
+      { label: tr('Im Editor öffnen'), action: () => openEditor() },
+      { label: tr('Terminal hier öffnen'), action: openTerminal },
+      { label: tr('Im {FOLDER_APP} zeigen', { FOLDER_APP }), action: () => showFolder() },
+      { sep: true },
+      { label: tr('Repository-Einstellungen und Remotes…'), action: () => (configOpen = true) },
+      { label: tr('Zeitmaschine (Reflog)…'), action: () => (reflogOpen = true) },
+      { sep: true },
+      { label: tr('Tab schließen'), action: () => repo && closeTab(repo.path) },
+    ])
+  }
+  function branchSwitchMenu(e: MouseEvent) {
+    const local = refs.branches.filter((b) => !b.remote && !b.current).sort((a, b) => (b.date ?? 0) - (a.date ?? 0))
+    menuBelow(e, [
+      { heading: tr('Branch wechseln') },
+      ...local.slice(0, 15).map((b) => ({ label: `⎇ ${b.name}`, action: () => checkout(b) })),
+      ...(local.length === 0 ? [{ label: tr('Keine weiteren Branches'), disabled: true, action: () => {} }] : []),
+      { sep: true },
+      { label: tr('Neuer Branch…'), action: newBranch },
+      ...(gh?.current ? [{ label: tr('Pull Request #{n} öffnen', { n: gh.current.number }), action: () => openUrl(gh!.current!.url) }] : canCreatePr ? [{ label: tr('Pull Request erstellen…'), action: () => (prOpen = true) }] : []),
+    ])
+  }
+  function compareMenu(e: MouseEvent) {
+    const base = current ?? 'HEAD'
+    const others = refs.branches.filter((b) => !b.current).sort((a, b) => (b.date ?? 0) - (a.date ?? 0)).slice(0, 20)
+    menuBelow(e, [
+      { heading: tr('„{base}“ vergleichen mit …', { base }) },
+      ...others.map((b) => ({ label: `${b.remote ? '☁' : '⎇'} ${b.name}`, action: () => openCompare(b.name, base, true) })),
+      ...(others.length === 0 ? [{ label: tr('Keine weiteren Branches'), disabled: true, action: () => {} }] : []),
+    ])
+  }
+
+  // git identity for the avatar in the title bar (reloaded when the settings close)
+  let identity = $state.raw<{ name: string; email: string }>({ name: '', email: '' })
+  $effect(() => {
+    if (settings) return
+    unwrap(api.appSettings())
+      .then((s) => (identity = s.identity))
+      .catch(() => {})
+  })
+  function meMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    menu = {
+      x: r.right - 240,
+      y: r.bottom + 4,
+      items: [
+        { heading: identity.name ? `${identity.name} <${identity.email}>` : tr('Keine Git-Identität eingerichtet') },
+        { label: tr('Git-Identität bearbeiten…'), action: () => (settings = 'git') },
+        { label: tr('Einstellungen…'), action: () => (settings = 'general') },
+        { sep: true },
+        { label: (showLeft ? '✓ ' : '\u2003') + tr('Linke Spalte'), action: toggleLeft },
+        { label: (showRight ? '✓ ' : '\u2003') + tr('Rechte Spalte'), action: toggleRight },
+      ],
+    }
+  }
+
+  // history filters (shown without graph)
+  let hideMerges = $state(false)
+  let onlyMine = $state(false)
+  const shownCommits = $derived.by(() => {
+    let list = searchMode !== 'text' && pickaxeHits ? pickaxeHits : commits
+    if (hideMerges) list = list.filter((c) => c.parents.length < 2)
+    if (onlyMine) list = list.filter((c) => (identity.email && c.email === identity.email) || (identity.name && c.author === identity.name))
+    return list
+  })
+  function branchFilterMenu(e: MouseEvent) {
+    menuBelow(e, [
+      { label: (allBranches ? '✓ ' : '\u2003') + tr('Alle Branches'), action: () => (allBranches = true) },
+      { label: (!allBranches ? '✓ ' : '\u2003') + tr('Nur aktueller Branch'), action: () => (allBranches = false) },
+    ])
+  }
 
   function pullMenu2(e: MouseEvent) {
     openMenu(e, [
@@ -1878,6 +2034,20 @@
 {#snippet tabStrip()}
   <div class="rtabs">
     {#each tabsInfo.tabs as t (t.path)}
+      {#if t.path === repo?.path}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="rtab on crumb" title={t.path} oncontextmenu={(e) => tabMenu(t, e)} onauxclick={(e) => e.button === 1 && closeTab(t.path)}>
+          <button class="crumb-part" onclick={repoMenu} title={tr('{path}\nRepository-Menü', { path: t.path })}>
+            <span class="repo-ic" style:background={`var(--lane${personColor(t.path)})`}>{t.name[0]?.toUpperCase() ?? '?'}</span>
+            <span class="rtab-name">{t.name}</span><span class="chev">▾</span>
+          </button>
+          <button class="crumb-part crumb-branch" class:detached={status?.detached} onclick={branchSwitchMenu}
+            title={status?.tracking ? tr('verfolgt {tracking}', { tracking: status.tracking }) : tr('kein Upstream')}>
+            ⎇ {status?.detached ? tr('detached HEAD') : (status?.branch ?? '…')}<span class="chev">▾</span>
+          </button>
+          <button class="rtab-x" title={tr('Tab schließen')} onclick={(e) => { e.stopPropagation(); closeTab(t.path) }}>×</button>
+        </div>
+      {:else}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div class="rtab" class:on={t.path === repo?.path} title={t.path} onclick={() => switchTab(t.path)}
@@ -1885,6 +2055,7 @@
         <span class="rtab-name">{t.name}</span>
         <button class="rtab-x" title={tr('Tab schließen')} onclick={(e) => { e.stopPropagation(); closeTab(t.path) }}>×</button>
       </div>
+      {/if}
     {/each}
     <button class="rtab-add" class:on={!repo} title={tr('Weiteres Repository öffnen')} onclick={newTab}>＋</button>
   </div>
@@ -1959,49 +2130,34 @@
   {:else}
     <div class="titlebar" class:mac={isMac}>
       {@render tabStrip()}
-      <div class="chip" title={status?.tracking ? tr('verfolgt {tracking}', { tracking: status.tracking }) : tr('kein Upstream')}>
-        <span class="dot" style:background={status?.detached ? 'var(--yellow)' : undefined}></span>
-        ⎇ {status?.detached ? tr('detached HEAD') : (status?.branch ?? '…')}
-      </div>
       {#if gh?.current}
         <button class="chip gh-chip" onclick={() => openUrl(gh!.current!.url)} title={tr('{title}\nAuf GitHub öffnen', { title: gh.current.title })}>⇄ #{gh.current.number}</button>
       {:else if canCreatePr}
         <button class="chip gh-chip" onclick={() => (prOpen = true)} title={tr('Pull Request für diesen Branch auf GitHub erstellen')}>{tr('⇄ PR erstellen')}</button>
       {/if}
-      {#if gh?.checks && gh.checks.state !== 'none'}
-        <button class="ci-dot ci-{gh.checks.state}" onclick={() => openUrl(gh!.checks!.url)}
-          title={tr('CI für HEAD: {p0} ({total} Checks)', { p0: gh.checks.state === 'success' ? tr('alle erfolgreich') : gh.checks.state === 'failure' ? tr('{n} fehlgeschlagen', { n: gh.checks.failed }) : tr('{pending} laufen noch', { pending: gh.checks.pending }), total: gh.checks.total })}>
-          {gh.checks.state === 'success' ? '✓' : gh.checks.state === 'failure' ? '✕' : '●'}
-        </button>
-      {/if}
       {#if gh?.error}<span class="gh-err" title={gh.error}>{tr('GitHub ⚠')}</span>{/if}
-      {#if busy}<span class="spin" title={busy}></span>{/if}
       <div class="spacer"></div>
+      <button class="cmdbar" onclick={() => (palette = true)} title={tr('Befehlspalette ({p0}K)', { p0: isMac ? '⌘' : tr('Strg+') })}>
+        <span class="cmd-ico">⌕</span><span class="cmd-text">{tr('Suchen, Branch wechseln oder Befehl ausführen…')}</span><kbd>{isMac ? '⌘K' : tr('Strg+K')}</kbd>
+      </button>
+      <div class="spacer"></div>
+      {#if busy}<span class="spin" title={busy}></span>{/if}
       {@render progressPill()}
-      <span class="panel-toggles">
-        <button class="btn icon-only" class:on={showLeft} onclick={toggleLeft} title={tr('Linkes Panel {p0} ({p1}B)', { p0: showLeft ? tr('ausblenden') : tr('einblenden'), p1: isMac ? '⌘' : tr('Strg+') })} aria-label={tr('Linkes Panel')}>
-          <svg width="16" height="14" viewBox="0 0 16 14"><rect x="0.75" y="0.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><rect x="2.5" y="2.5" width="4" height="9" rx="1" fill="currentColor" opacity={showLeft ? 1 : 0.25} /></svg>
-        </button>
-        <button class="btn icon-only" class:on={showRight} onclick={toggleRight} title={tr('Rechtes Panel {p0} ({p1}B)', { p0: showRight ? tr('ausblenden') : tr('einblenden'), p1: isMac ? '⌥⌘' : tr('Strg+Alt+') })} aria-label={tr('Rechtes Panel')}>
-          <svg width="16" height="14" viewBox="0 0 16 14"><rect x="0.75" y="0.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><rect x="9.5" y="2.5" width="4" height="9" rx="1" fill="currentColor" opacity={showRight ? 1 : 0.25} /></svg>
-        </button>
-      </span>
-      <button class="btn icon-only" onclick={() => (palette = true)} title={tr('Befehlspalette ({p0}K)', { p0: isMac ? '⌘' : tr('Strg+') })}>⌘K</button>
-      <button class="btn" disabled={!!busy || !status?.undo} onclick={undo} title={status?.undo ? tr('Rückgängig: {undo} ({p0}Z)', { undo: status.undo, p0: isMac ? '⌘' : tr('Strg+') }) : tr('Nichts zum Rückgängigmachen')}>
-        {tr('↶ Rückgängig')}
-      </button>
-      <button class="btn" disabled={!!busy || !hasRemote} onclick={fetchNow}>{tr('↓ Fetch')}</button>
-      <button class="btn" class:due={!!status?.behind} disabled={!!busy || !status?.tracking} onclick={() => pullNow()} oncontextmenu={(e) => !busy && status?.tracking && pullMenu2(e)}
-        title={tr('{p0} – Rechtsklick für Rebase oder Merge', { p0: PULL_LABEL[prefs.pullMode] })}>
-        {tr('⇣ Pull')} {#if status?.behind}<b class="count">{status.behind}</b>{/if}
-      </button>
-      <button class="btn" class:due={!!status?.ahead || (hasRemote && !!status?.branch && !status?.tracking && !status?.detached)} disabled={!!busy || !hasRemote} onclick={pushNow} oncontextmenu={(e) => !busy && hasRemote && pushMenu(e)} title={tr('Push – Rechtsklick für Force-Push, Tags und KI-Review')}>
-        {tr('⇡ Push')} {#if status?.ahead}<b class="count">{status.ahead}</b>{:else if hasRemote && status?.branch && !status.tracking && !status.detached}<b class="count new" title={tr('Noch nicht auf dem Remote')}>{tr('neu')}</b>{/if}
-      </button>
+      <button class="btn icon-only ghost" disabled={!!busy || !status?.undo} onclick={undo} aria-label={tr('Rückgängig')}
+        title={status?.undo ? tr('Rückgängig: {undo} ({p0}Z)', { undo: status.undo, p0: isMac ? '⌘' : tr('Strg+') }) : tr('Nichts zum Rückgängigmachen')}>↶</button>
       <button class="btn" disabled={!!busy} onclick={newBranch}>{tr('⑂ Branch')}</button>
       <button class="btn" disabled={!!busy || changeCount === 0} onclick={stash}>{tr('⊟ Stash')}</button>
-      <button class="btn icon-only" onclick={() => (reflogOpen = true)} title={tr('Zeitmaschine (Reflog)')}>⟲</button>
-      <button class="btn icon-only" onclick={() => (configOpen = true)} title="Repository-Einstellungen & Remotes">⚙</button>
+      <span class="sync" class:due={syncDue}>
+        <button class="btn sync-main" disabled={!!busy || !hasRemote} onclick={syncNow} title={syncLabel}>
+          {tr('⇅ Synchronisieren')}
+          {#if status?.ahead}<span class="pill" title={tr('Noch nicht gepusht')}>↑{status.ahead}</span>{/if}
+          {#if status?.behind}<span class="pill" title={tr('Auf dem Remote neu')}>↓{status.behind}</span>{/if}
+          {#if hasRemote && status?.branch && !status.tracking && !status.detached}<span class="pill" title={tr('Noch nicht auf dem Remote')}>{tr('neu')}</span>{/if}
+        </button>
+        <button class="btn sync-more" disabled={!!busy} onclick={syncMenu} aria-label={tr('Fetch, Pull und Push')} title={tr('Fetch, Pull und Push einzeln')}>▾</button>
+      </span>
+      <button class="me" onclick={meMenu} title={identity.name ? `${identity.name} <${identity.email}>` : tr('Git-Identität')} aria-label={tr('Konto und Ansicht')}
+        style:background={`var(--lane${personColor(identity.email || identity.name || '?')})`}>{identity.name ? initials(identity.name) : '?'}</button>
     </div>
 
     {#if status?.operation}
@@ -2052,6 +2208,12 @@
       {#if showLeft}
       <Sidebar
         onReflog={() => (reflogOpen = true)}
+        onHistory={showHistory}
+        historyOn={tab === 'commit' && !compareSpec && !stashView}
+        onCompare={compareMenu}
+        compareOn={!!compareSpec}
+        ci={gh?.checks && gh.checks.state !== 'none' ? gh.checks : null}
+        onCi={(url) => openUrl(url)}
         {refs}
         {changeCount}
         {tab}
@@ -2085,23 +2247,30 @@
       {/if}
 
       <section class="hist">
-        <div class="toolbar">
-          <input class="search" placeholder={searchMode === 'text' ? tr('⌕ Commits, Autoren, Refs oder SHA suchen…') : searchMode === 'string' ? tr('⌕ Text im Code: wann kam er rein oder raus?') : tr('⌕ Regulärer Ausdruck: geänderte Zeilen')} bind:value={filter} />
-          {#if pickaxeBusy}<span class="spin search-spin"></span>{:else if searchMode !== 'text' && pickaxeHits}<span class="dim search-count">{pickaxeHits.length} {pickaxeHits.length === 1 ? tr('Treffer') : tr('Treffer')}</span>{/if}
-          <select class="btn" bind:value={searchMode} title={tr('Suchart')} aria-label={tr('Suchart')}>
-            <option value="text">{tr('Nachricht')}</option>
-            <option value="string">{tr('Code (-S)')}</option>
-            <option value="regex">{tr('Code-Regex (-G)')}</option>
-          </select>
-          <select class="btn" value={allBranches ? 'all' : 'head'} onchange={(e) => (allBranches = e.currentTarget.value === 'all')}>
-            <option value="all">{tr('Alle Branches')}</option>
-            <option value="head">{tr('Nur aktueller Branch')}</option>
-          </select>
+        <div class="hbar">
+          <h1>{tr('Verlauf')}</h1>
+          <span class="hcount">{shownCommits.length >= LOG_LIMIT ? tr('{LOG_LIMIT}+ Commits', { LOG_LIMIT }) : shownCommits.length === 1 ? tr('1 Commit') : tr('{n} Commits', { n: shownCommits.length })}</span>
+          <button class="fchip on" onclick={branchFilterMenu}>⎇ {allBranches ? tr('Alle Branches') : tr('Nur {name}', { name: current ?? 'HEAD' })} ▾</button>
+          <button class="fchip" class:on={hideMerges} aria-pressed={hideMerges} onclick={() => (hideMerges = !hideMerges)}>{tr('Merges ausblenden')}</button>
+          <button class="fchip" class:on={onlyMine} aria-pressed={onlyMine} disabled={!identity.email && !identity.name} onclick={() => (onlyMine = !onlyMine)}
+            title={identity.email ? tr('Nur Commits von {email}', { email: identity.email }) : tr('Keine Git-Identität eingerichtet')}>{tr('Nur meine')}</button>
+          <div class="hsearch">
+            <input class="search" placeholder={searchMode === 'text' ? tr('⌕ Nachricht, Autor, Refs oder SHA…') : searchMode === 'string' ? tr('⌕ Text im Code: wann kam er rein oder raus?') : tr('⌕ Regulärer Ausdruck: geänderte Zeilen')} bind:value={filter} />
+            {#if pickaxeBusy}<span class="spin search-spin"></span>{:else if searchMode !== 'text' && pickaxeHits}<span class="dim search-count">{pickaxeHits.length} {tr('Treffer')}</span>{/if}
+            <select class="search-mode" bind:value={searchMode} title={tr('Suchart')} aria-label={tr('Suchart')}>
+              <option value="text">{tr('Nachricht')}</option>
+              <option value="string">{tr('Code (-S)')}</option>
+              <option value="regex">{tr('Code-Regex (-G)')}</option>
+            </select>
+          </div>
         </div>
         <History
-          commits={searchMode !== 'text' && pickaxeHits ? pickaxeHits : commits}
+          commits={shownCommits}
           filter={searchMode === 'text' ? filter : ''}
-          flat={searchMode !== 'text' && !!pickaxeHits}
+          flat={(searchMode !== 'text' && !!pickaxeHits) || hideMerges || onlyMine}
+          working={status && changeCount > 0 ? { staged: status.staged.length, changed: status.unstaged.length + status.conflicted.length } : null}
+          workingOn={tab === 'changes'}
+          onWorking={() => setTab('changes')}
           multi={multiSet}
           {bisect}
           signatures={sigs}
@@ -2225,6 +2394,7 @@
           <ChangesList
             {status}
             onPush={hasRemote ? pushNow : undefined}
+            loadPreview={(f, staged) => unwrap(api.diff({ kind: 'working', path: f.path, staged, untracked: f.code === '?' }))}
             selected={file?.key ?? null}
             onSelect={selectWorking}
             onStage={(p) => run(tr('Stage…'), () => unwrap(api.stage(p)))}
@@ -2297,10 +2467,10 @@
     <div class="status">
       <span>⎇ {status?.branch ?? '—'}</span>
       {#if status?.tracking}<span>{tr('↑{ahead} ↓{behind} gegenüber {tracking}', { ahead: status.ahead, behind: status.behind, tracking: status.tracking })}</span>{/if}
-      {#if status}<span>{tr('{n} staged · {n2} geändert', { n: status.staged.length, n2: status.unstaged.length })}</span>{/if}
+      <button class="theme-btn autofetch" class:on={autoFetch} onclick={toggleAutoFetch} title={tr('Automatischer Fetch {p0} – klicken zum Umschalten', { p0: every(prefs.fetchMinutes) })}>
+        <span class="af-dot"></span>{autoFetch ? tr('Auto-Fetch aktiv') : tr('Auto-Fetch aus')}
+      </button>
       <div class="spacer"></div>
-      <button class="theme-btn" onclick={toggleAutoFetch} title={tr('Automatischer Fetch {p0} – klicken zum Umschalten', { p0: every(prefs.fetchMinutes) })}>{autoFetch ? tr('⟳ Auto-Fetch') : tr('⟳ aus')}</button>
-      <span>{commits.length >= LOG_LIMIT ? tr('{LOG_LIMIT}+ Commits', { LOG_LIMIT }) : tr('{n} Commits', { n: commits.length })}</span>
       <button class="theme-btn path-btn" title={tr('{path}\nKlicken: im {app} zeigen', { path: repo.path, app: FOLDER_APP })} onclick={() => showFolder()}>{shortPath(repo.path)}</button>
       {@render statusRight()}
     </div>

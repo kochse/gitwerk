@@ -11,7 +11,7 @@ test('opens a repository from the start page', async ({ start }) => {
   await expect(activeTab(page)).toHaveText('alpha')
   await expect(commitRow(page, 'App-Datei hinzugefügt')).toBeVisible()
   await expect(commitRow(page, 'Erster Commit')).toBeVisible()
-  await expect(page.locator('.status')).toContainText('2 Commits')
+  await expect(page.locator('.hbar')).toContainText('2 Commits')
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle())).toBe('alpha — Gitwerk')
 })
 

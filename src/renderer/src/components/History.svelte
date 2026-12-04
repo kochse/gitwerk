@@ -28,8 +28,15 @@
     signatures?: Record<string, string>
     /** the rows in view changed (to load signatures for them) */
     onVisible?: (hashes: string[]) => void
+    /** uncommitted changes: shown as a dashed node above HEAD */
+    working?: { staged: number; changed: number } | null
+    workingOn?: boolean
+    onWorking?: () => void
   }
-  let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop, multi, flat = false, bisect = null, signatures = {}, onVisible }: Props = $props()
+  let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop, multi, flat = false, bisect = null, signatures = {}, onVisible, working = null, workingOn = false, onWorking }: Props = $props()
+
+  /** hash of the virtual "local changes" row */
+  const WC = '~working'
 
   const SIG: Record<string, { icon: string; cls: string; title: string }> = $derived({
     G: { icon: '✓', cls: 'good', title: tr('Gültige Signatur') },
@@ -52,24 +59,40 @@
     return null
   }
 
-  const ROW = $derived(prefs.density === 'compact' ? 22 : 28)
+  const ROW = $derived(prefs.density === 'compact' ? 24 : 32)
   const DAY = 26
   const LANE_W = 16
   const PAD = 12
   const OVERSCAN = 400 // px above and below the view
 
-  const chain = $derived(headChain(commits))
-  const graph = $derived(layoutGraph(commits, chain))
   const q = $derived(filter.trim().toLowerCase())
+  const headIdx = $derived(commits.findIndex((c) => c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> '))))
+  /** the list with the "local changes" row on top (its parent is HEAD) */
+  const list = $derived(
+    working && !q && !flat && headIdx !== -1
+      ? [{ hash: WC, parents: [commits[headIdx].hash], refs: [], author: '', email: '', date: Date.now(), subject: '' } as Commit, ...commits]
+      : commits
+  )
+  const hasWc = $derived(list !== commits)
+  const chain = $derived.by(() => {
+    const c = headChain(list)
+    if (hasWc) c.add(WC)
+    return c
+  })
+  const graph = $derived(layoutGraph(list, chain))
+  /** rows above HEAD (and HEAD's upper half): the HEAD line there leads to the local changes and is dashed */
+  const aboveHead = $derived(new Set(hasWc ? list.slice(0, headIdx + 1).map((c) => c.hash) : []))
+  const headHash = $derived(headIdx !== -1 ? commits[headIdx].hash : null)
+  const dashed = (hash: string, s: { head?: boolean; y1: number }) => !!s.head && aboveHead.has(hash) && (hash !== headHash || s.y1 === 0)
   const rows = $derived.by(() => {
-    const all = commits.map((c, i) => ({ c, g: graph.rows[i] }))
+    const all = list.map((c, i) => ({ c, g: graph.rows[i] }))
     if (!q || flat) return all
     return all.filter(({ c }) => matchesCommit(c, q))
   })
   const showGraph = $derived(!q && !flat)
   const gw = $derived(showGraph ? Math.max(56, Math.min(PAD * 2 + (graph.width - 1) * LANE_W, 240)) : 0)
 
-  type Lane = { x: number; color: number; head: boolean }
+  type Lane = { x: number; color: number; head: boolean; dashed: boolean }
   type Item =
     | { kind: 'commit'; c: Commit; g: GraphRow; top: number; h: number }
     | { kind: 'day'; key: number; label: string; top: number; h: number; lanes: Lane[] }
@@ -84,7 +107,7 @@
       const k = dayKey(r.c.date)
       if (k !== day) {
         day = k
-        const lanes = showGraph ? r.g.segments.filter((s) => s.y1 === 0).map((s) => ({ x: s.x1, color: s.color, head: !!s.head })) : []
+        const lanes = showGraph ? r.g.segments.filter((s) => s.y1 === 0).map((s) => ({ x: s.x1, color: s.color, head: !!s.head, dashed: dashed(r.c.hash, s) })) : []
         out.push({ kind: 'day', key: k, label: dayLabel(r.c.date), top, h: DAY, lanes })
         top += DAY
       }
@@ -117,9 +140,9 @@
   })
 
   $effect(() => {
-    const list = visible.flatMap((r) => (r.kind === 'commit' ? [r.c.hash] : []))
-    if (!onVisible || list.length === 0) return
-    const t = setTimeout(() => onVisible(list), 150)
+    const hashes = visible.flatMap((r) => (r.kind === 'commit' && r.c.hash !== WC ? [r.c.hash] : []))
+    if (!onVisible || hashes.length === 0) return
+    const t = setTimeout(() => onVisible(hashes), 150)
     return () => clearTimeout(t)
   })
 
@@ -164,13 +187,6 @@
   }
 </script>
 
-<div class="thead" style:--gw="{gw}px">
-  <div style="padding-left: 10px">{showGraph ? tr('Graph') : ''}</div>
-  <div>{tr('Nachricht')}</div>
-  <div>{tr('Autor')}</div>
-  <div>{tr('Datum')}</div>
-  <div>{tr('SHA')}</div>
-</div>
 <div class="scroller" bind:this={scroller} bind:clientHeight={height} onscroll={() => (scrollTop = scroller.scrollTop)}>
   {#if rows.length === 0}
     <div class="empty empty-state">
@@ -190,11 +206,34 @@
           {#if showGraph}
             <svg width={gw} height={it.h} class="day-lanes">
               {#each it.lanes as l, i (i)}
-                <line x1={lx(l.x)} x2={lx(l.x)} y1="0" y2={it.h} style:stroke={LANE_COLORS[l.color]} stroke-width={lineW(l.head)} class:dimline={!l.head && chain.size > 0} />
+                <line x1={lx(l.x)} x2={lx(l.x)} y1="0" y2={it.h} style:stroke={LANE_COLORS[l.color]} stroke-width={lineW(l.head)} class:dimline={!l.head && chain.size > 0} class:dashed={l.dashed} />
               {/each}
             </svg>
           {/if}
           <span class="day-label">{it.label}</span>
+        </div>
+      {:else if it.c.hash === WC}
+        {@const g = it.g}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div class="crow wcrow" class:sel={workingOn} role="button" tabindex="-1" style:top="{it.top}px" style:height="{it.h}px" style:--gw="{gw}px" onclick={onWorking}
+          title={tr('Lokale Änderungen anzeigen')}>
+          <div>
+            <svg width={gw} height={ROW}>
+              {#each g.segments as s, i (i)}
+                <path d={path(s)} style:stroke={LANE_COLORS[s.color]} stroke-width={lineW(s.head)} fill="none" class="dashed" />
+              {/each}
+              <circle cx={lx(g.lane)} cy={ROW / 2} r="5.5" class="node-wc" style:stroke={LANE_COLORS[g.color]} />
+            </svg>
+          </div>
+          <div class="wc-text">
+            <span class="wc-title">{tr('Lokale Änderungen')}</span>
+            <span class="wc-meta">
+              {#if working!.staged}<b>{tr('{n} gestaged', { n: working!.staged })}</b>{/if}{#if working!.staged && working!.changed}{' · '}{/if}{#if working!.changed}{tr('{n} geändert', { n: working!.changed })}{/if}
+            </span>
+          </div>
+          <div></div>
+          <div class="dim">{tr('jetzt')}</div>
+          <div></div>
         </div>
       {:else}
       {@const c = it.c}
@@ -204,7 +243,7 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div class="crow" class:sel={c.hash === selected || multi?.has(c.hash)} class:multi={multi?.has(c.hash)} class:out={cand && !cand.has(c.hash) && !bm}
-        class:dragging={drag.commit?.hash === c.hash} class:onhead={showGraph && g.head} style:top="{it.top}px" style:height="{it.h}px" style:--gw="{gw}px" onclick={(e) => onSelect(c.hash, e)}
+        class:dragging={drag.commit?.hash === c.hash} class:onhead={showGraph && g.head} class:offhead={showGraph && !g.head && chain.size > 0} style:top="{it.top}px" style:height="{it.h}px" style:--gw="{gw}px" onclick={(e) => onSelect(c.hash, e)}
         oncontextmenu={(e) => onContext(c, e)}
         draggable="true"
         ondragstart={(e) => startCommitDrag(e, { hash: c.hash, subject: c.subject })}
@@ -214,7 +253,7 @@
           {#if showGraph}
             <svg width={gw} height={ROW}>
               {#each g.segments as s, i (i)}
-                <path d={path(s)} style:stroke={LANE_COLORS[s.color]} stroke-width={lineW(s.head)} fill="none" stroke-linecap="round" class:dimline={!s.head && chain.size > 0} />
+                <path d={path(s)} style:stroke={LANE_COLORS[s.color]} stroke-width={lineW(s.head)} fill="none" stroke-linecap="round" class:dimline={!s.head && chain.size > 0} class:dashed={dashed(c.hash, s)} />
               {/each}
               {#if g.merge}
                 <circle cx={lx(g.lane)} cy={ROW / 2} r={g.head ? 5 : 4.5} style:fill="var(--bg)" style:stroke={LANE_COLORS[g.color]} stroke-width="2" />

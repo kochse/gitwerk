@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures'
-import { commitRow, fileRow, git, gitMaybe, hoverClick, makeRepo, toast, waitForRepo, write } from './helpers'
+import { commitRow, fileRow, git, gitMaybe, hoverClick, makeRepo, toast, waitForRepo, write, undoButton } from './helpers'
 
 /** app.txt modified in two places, neu.txt untracked. */
 function repoWithChanges(name: string) {
@@ -15,19 +15,19 @@ test('stage and unstage a file', async ({ start }) => {
   const repo = repoWithChanges('stage')
   const { page } = await start({ open: repo })
   await waitForRepo(page)
-  await expect(page.locator('.files .sec', { hasText: 'Unstaged' })).toContainText('Unstaged (2)')
+  await expect(page.locator('.files .sec', { hasText: 'Nicht gestaged' })).toContainText('Nicht gestaged · 2')
 
   await hoverClick(fileRow(page, 'app.txt', false), 'Stage')
   await expect(fileRow(page, 'app.txt', true)).toBeVisible()
-  await expect(page.locator('.files .sec', { hasText: 'Staged' }).first()).toContainText('Staged (1)')
+  await expect(page.locator('.files .sec', { hasText: 'Gestaged' }).first()).toContainText('Gestaged · 1')
   expect(staged(repo)).toEqual(['app.txt'])
 
   await hoverClick(fileRow(page, 'app.txt', true), 'Unstage')
   await expect(fileRow(page, 'app.txt', false)).toBeVisible()
   expect(staged(repo)).toEqual([])
 
-  // "＋ alle" stages everything, including the untracked file
-  await page.locator('.files .sec', { hasText: 'Unstaged' }).getByRole('button', { name: '＋ alle' }).click()
+  // "Alle stagen" stages everything, including the untracked file
+  await page.locator('.files .sec', { hasText: 'Nicht gestaged' }).getByRole('button', { name: 'Alle stagen' }).click()
   await expect(fileRow(page, 'neu.txt', true)).toBeVisible()
   await expect.poll(() => staged(repo)).toEqual(['app.txt', 'neu.txt'])
 })
@@ -74,14 +74,14 @@ test('commit and undo it with "Rückgängig"', async ({ start }) => {
   const repo = repoWithChanges('commit')
   const { page } = await start({ open: repo })
   await waitForRepo(page)
-  const undo = page.getByRole('button', { name: '↶ Rückgängig' })
+  const undo = undoButton(page)
   await expect(undo).toBeDisabled()
 
   await hoverClick(fileRow(page, 'app.txt', false), 'Stage')
   await expect(fileRow(page, 'app.txt', true)).toBeVisible()
   const commit = page.locator('.cb-commit')
-  await expect(commit).toHaveText('Commit')
-  expect((await commit.boundingBox())!.width).toBeGreaterThanOrEqual(90) // never squeezed by the buttons next to it
+  await expect(commit).toContainText('Commit auf main')
+  expect((await commit.boundingBox())!.width).toBeGreaterThanOrEqual(200) // spans the commit card
   await expect(page.locator('.cb-target')).toContainText('main · 1 Datei gestaged')
   await expect(commit).toBeDisabled() // no message yet
   await page.getByPlaceholder('Zusammenfassung (erforderlich)').fill('Zahlen geändert')

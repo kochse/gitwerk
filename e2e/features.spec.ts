@@ -133,7 +133,8 @@ test('push rejected after amend: force push with lease from the error', async ({
   const { page } = await start({ open: repo })
   await waitForRepo(page)
 
-  await page.locator('.titlebar').getByRole('button', { name: /Push/ }).click()
+  await page.locator('.titlebar .sync-more').click()
+  await page.locator('.ctx').getByRole('menuitem', { name: 'Push', exact: true }).click()
   const t = toast(page, 'Push abgelehnt')
   await expect(t).toBeVisible()
   await t.getByRole('button', { name: 'Force-Push (sicher)…' }).click()
@@ -175,7 +176,7 @@ test('English UI: switching the language in the settings', async ({ start }) => 
   await page.locator('.settings').getByRole('button', { name: 'English' }).click()
   await expect(page.locator('.settings h2')).toHaveText('Settings')
   await page.locator('.settings').getByRole('button', { name: 'Done' }).click()
-  await expect(page.getByRole('button', { name: '↶ Undo' })).toBeVisible()
+  await expect(page.locator('.titlebar').getByRole('button', { name: 'Undo', exact: true })).toBeVisible()
   await expect(page.locator('.tabs button').first()).toContainText('Changes')
 
   // and back
@@ -268,3 +269,49 @@ test('history with commits out of date order (merged older branch) still renders
   await expect(commitRow(page, 'Merge alt')).toBeVisible()
 })
 
+
+test('new layout: local changes in the graph, sync button, history filters', async ({ start }) => {
+  const origin = join(tempDir('origin'), 'origin.git')
+  const repo = makeRepo('layout', (d) => {
+    git(d, 'init', '-q', '--bare', origin)
+    git(d, 'remote', 'add', 'origin', origin)
+    git(d, 'push', '-q', '-u', 'origin', 'main')
+    git(d, 'checkout', '-q', '-b', 'seite')
+    write(d, 'seite.txt', 's\n')
+    git(d, 'add', '.')
+    git(d, 'commit', '-q', '-m', 'Auf der Seite')
+    git(d, 'checkout', '-q', 'main')
+    git(d, 'merge', '-q', '--no-ff', '-m', 'Seite gemergt', 'seite')
+    write(d, 'app.txt', 'geändert\n')
+  })
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+
+  // uncommitted changes sit on top of the graph; clicking them opens "Änderungen"
+  const wc = page.locator('.wcrow')
+  await expect(wc).toContainText('Lokale Änderungen')
+  await expect(wc).toContainText('1 geändert')
+  await page.locator('.detail .tabs button', { hasText: 'Commit-Details' }).click()
+  await wc.click()
+  await expect(page.locator('.detail .tabs button.on')).toContainText('Änderungen')
+  await expect(page.locator('.f', { hasText: 'app.txt' }).locator('.delta')).toHaveText(/^\+1−\d+$/)
+
+  // filters: without merges, the merge commit is gone (and the graph with it)
+  await expect(commitRow(page, 'Seite gemergt')).toBeVisible()
+  await page.getByRole('button', { name: 'Merges ausblenden' }).click()
+  await expect(commitRow(page, 'Seite gemergt')).toHaveCount(0)
+  await expect(commitRow(page, 'Auf der Seite')).toBeVisible()
+  await expect(wc).toHaveCount(0)
+  await page.getByRole('button', { name: 'Merges ausblenden' }).click()
+  await expect(commitRow(page, 'Seite gemergt')).toBeVisible()
+
+  // one button for fetch, pull and push: the two local commits go to the remote
+  const sync = page.locator('.titlebar .sync-main')
+  await expect(sync).toContainText('↑2')
+  await sync.click()
+  await expect(toast(page, 'Synchronisiert: gepusht')).toBeVisible()
+  expect(git(origin, 'log', '-1', '--format=%s', 'main')).toBe('Seite gemergt')
+  await expect(sync).not.toContainText('↑')
+  await sync.click()
+  await expect(toast(page, 'Alles auf dem neuesten Stand')).toBeVisible()
+})

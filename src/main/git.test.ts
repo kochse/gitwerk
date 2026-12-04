@@ -5,7 +5,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { globalIdentity, Repo, repoSummary, setGlobalIdentity } from './git.ts'
+import { globalIdentity, parseNumstat, parseTrack, Repo, repoSummary, setGlobalIdentity } from './git.ts'
 import { buildHunkPatch, itemIds, parsePatch } from '../shared/patch.ts'
 import { buildPatch } from '../renderer/src/diff.ts'
 import { explainError } from '../shared/errors.ts'
@@ -810,4 +810,27 @@ describe('images, signatures, lfs, explanations', () => {
     assert.ok(s.date && s.date > 0)
     assert.equal((await repoSummary(join(dir, 'gibt-es-nicht'))).missing, true)
   })
+
+  test('status counts added and deleted lines per file, refs carry ahead/behind, dates', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'erster', files: { 'a.txt': 'a\nb\nc\n' } }])
+    await writeFile(join(dir, 'a.txt'), 'a\nB\nc\nd\n')
+    await writeFile(join(dir, 'neu.txt'), 'x\ny\n')
+    sh(dir, 'add', 'a.txt')
+    await writeFile(join(dir, 'a.txt'), 'a\nB\nc\nd\ne\n')
+    const st = await repo.status()
+    assert.deepEqual(st.staged.map((f) => [f.path, f.add, f.del]), [['a.txt', 2, 1]])
+    assert.deepEqual(st.unstaged.map((f) => [f.path, f.add, f.del]).sort(), [['a.txt', 1, 0], ['neu.txt', 2, 0]])
+    sh(dir, 'stash', '-u')
+    const refs = await repo.refs()
+    assert.ok(refs.branches[0].date! > 0)
+    assert.ok(refs.stashes[0].date! > 0)
+  })
+})
+
+test('parseTrack and parseNumstat', () => {
+  assert.deepEqual(parseTrack('ahead 2, behind 1'), { ahead: 2, behind: 1 })
+  assert.deepEqual(parseTrack(''), { ahead: 0, behind: 0 })
+  assert.deepEqual(parseTrack('gone'), {})
+  const m = parseNumstat('3\t1\ta.txt\0-\t-\tbild.png\0' + '2\t0\t\0alt.txt\0neu.txt\0')
+  assert.deepEqual([...m], [['a.txt', [3, 1]], ['neu.txt', [2, 0]]])
 })

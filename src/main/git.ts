@@ -141,6 +141,7 @@ export class Repo {
       if (f.index && f.index !== ' ') staged.push({ path: f.path, from: f.from, code: f.index })
       if (f.working_dir && f.working_dir !== ' ') unstaged.push({ path: f.path, code: f.working_dir })
     }
+    await this.addLineCounts(staged, unstaged)
     return {
       branch: s.current,
       tracking: s.tracking,
@@ -154,6 +155,38 @@ export class Repo {
       undo: null,
       bisect: await this.bisect().catch(() => null)
     }
+  }
+
+  /** Fills in added/deleted lines per file (git diff --numstat); errors leave them out. */
+  private async addLineCounts(staged: FileChange[], unstaged: FileChange[]): Promise<void> {
+    const [cached, work] = await Promise.all([
+      staged.length ? this.g.raw(['diff', '--cached', '--numstat', '-z', '--find-renames']).catch(() => '') : '',
+      unstaged.some((f) => f.code !== '?') ? this.g.raw(['diff', '--numstat', '-z']).catch(() => '') : ''
+    ])
+    const apply = (files: FileChange[], counts: Map<string, [number, number]>) => {
+      for (const f of files) {
+        const c = counts.get(f.path)
+        if (c) [f.add, f.del] = c
+      }
+    }
+    apply(staged, parseNumstat(cached))
+    apply(unstaged, parseNumstat(work))
+    // new files are not in the diff: count their lines (small text files only)
+    const fresh = unstaged.filter((f) => f.code === '?').slice(0, 200)
+    await Promise.all(
+      fresh.map(async (f) => {
+        try {
+          const full = join(this.info.path, f.path)
+          if ((await stat(full)).size > 1_000_000) return
+          const text = await readFile(full, 'utf8')
+          if (text.includes('\0')) return
+          f.add = text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
+          f.del = 0
+        } catch {
+          // unreadable: no counts
+        }
+      })
+    )
   }
 
   async log(all: boolean, limit: number): Promise<Commit[]> {
@@ -184,25 +217,27 @@ export class Repo {
     const [branchOut, tagOut, remoteOut, stashOut] = await Promise.all([
       this.g.raw([
         'for-each-ref',
-        '--format=%(HEAD)%1f%(refname)%1f%(objectname:short)',
+        '--format=%(HEAD)%1f%(refname)%1f%(objectname:short)%1f%(upstream:track,nobracket)%1f%(committerdate:unix)%1f%(upstream)',
         'refs/heads',
         'refs/remotes'
       ]),
       this.g.raw(['tag', '--sort=-creatordate']),
       this.g.raw(['remote']),
-      this.g.raw(['stash', 'list', `--format=%gd${'%x1f'}%H${'%x1f'}%gs`])
+      this.g.raw(['stash', 'list', `--format=%gd${'%x1f'}%H${'%x1f'}%gs${'%x1f'}%ct`])
     ])
     const branches: BranchInfo[] = branchOut
       .split('\n')
       .filter(Boolean)
       .map((l) => {
-        const [head, ref, commit] = l.split(US)
+        const [head, ref, commit, track = '', date = '', upstream = ''] = l.split(US)
         const remote = ref.startsWith('refs/remotes/')
         return {
           name: ref.replace(/^refs\/(heads|remotes)\//, ''),
           current: head === '*',
           remote,
-          commit
+          commit,
+          ...(upstream ? parseTrack(track) : {}),
+          ...(Number(date) ? { date: Number(date) } : {})
         }
       })
       .filter((b) => !(b.remote && b.name.endsWith('/HEAD')))
@@ -210,8 +245,8 @@ export class Repo {
       .split('\n')
       .filter(Boolean)
       .map((l) => {
-        const [ref, hash, message] = l.split(US)
-        return { index: Number(/\{(\d+)\}/.exec(ref)?.[1] ?? 0), hash, message }
+        const [ref, hash, message, date] = l.split(US)
+        return { index: Number(/\{(\d+)\}/.exec(ref)?.[1] ?? 0), hash, message, ...(Number(date) ? { date: Number(date) } : {}) }
       })
     return {
       branches,
@@ -1357,4 +1392,30 @@ export async function repoSummary(path: string): Promise<RepoSummary> {
   } catch {
     return base
   }
+}
+
+/** "ahead 2, behind 1" (from %(upstream:track,nobracket)) of a branch with an upstream; "" = in sync */
+export function parseTrack(track: string): { ahead?: number; behind?: number } {
+  if (track === 'gone') return {}
+  return { ahead: Number(/ahead (\d+)/.exec(track)?.[1] ?? 0), behind: Number(/behind (\d+)/.exec(track)?.[1] ?? 0) }
+}
+
+/**
+ * Parses `git diff --numstat -z`: "add\tdel\tpath\0", renames as "add\tdel\t\0from\0to\0".
+ * Binary files ("-\t-") are left out.
+ */
+export function parseNumstat(out: string): Map<string, [number, number]> {
+  const map = new Map<string, [number, number]>()
+  const parts = out.split('\0')
+  for (let i = 0; i < parts.length; i++) {
+    const m = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(parts[i])
+    if (!m) continue
+    let path = m[3]
+    if (path === '') {
+      path = parts[i + 2] ?? ''
+      i += 2
+    }
+    if (m[1] !== '-' && path) map.set(path, [Number(m[1]), Number(m[2])])
+  }
+  return map
 }

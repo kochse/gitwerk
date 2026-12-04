@@ -33,6 +33,20 @@ export function relTime(ms: number): string {
   return new Date(ms).toLocaleDateString(locale())
 }
 
+/** Short age for lists: "5 Min.", "3 Std.", "2 T.", "3 Wo.", "4 Mon.", "2 J." (ms since epoch). */
+export function shortAge(ms: number): string {
+  const m = Math.max(0, Math.round((Date.now() - ms) / 60000))
+  if (m < 1) return tr('jetzt')
+  if (m < 60) return tr('{n} Min.', { n: m })
+  const h = Math.round(m / 60)
+  if (h < 24) return tr('{n} Std.', { n: h })
+  const d = Math.round(h / 24)
+  if (d < 7) return tr('{n} T.', { n: d })
+  if (d < 30) return tr('{n} Wo.', { n: Math.round(d / 7) })
+  if (d < 365) return tr('{n} Mon.', { n: Math.round(d / 30) })
+  return tr('{n} J.', { n: Math.round(d / 365) })
+}
+
 const locale = () => (lang.value === 'en' ? 'en-US' : 'de-DE')
 
 /** Date and time for tooltips, in the UI language. */

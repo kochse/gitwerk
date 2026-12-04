@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tr } from '../i18n.svelte'
-  import type { BranchInfo, LfsInfo, PullRequest, RefsInfo, Submodule, Worktree } from '../../../shared/types'
+  import type { BranchInfo, ChecksInfo, LfsInfo, PullRequest, RefsInfo, Submodule, Worktree } from '../../../shared/types'
+  import { shortAge } from '../util'
   import { canDrop, drag, dragLeave, dragOver, endDrag, startDrag, takeDrop, type DragBranch, type DragSource } from '../dnd.svelte'
 
   interface Props {
@@ -9,6 +10,13 @@
     tab: 'changes' | 'commit'
     onTab: (t: 'changes' | 'commit') => void
     onReflog: () => void
+    onHistory: () => void
+    historyOn: boolean
+    onCompare: (e: MouseEvent) => void
+    compareOn: boolean
+    /** CI of HEAD (GitHub) */
+    ci: ChecksInfo | null
+    onCi: (url: string) => void
     onCheckout: (b: BranchInfo) => void
     onNewBranch: () => void
     onMerge: (b: BranchInfo) => void
@@ -56,16 +64,21 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <aside class="side">
-  <div class="sec">{tr('Workspace')}</div>
-  <div class="item" class:active={p.tab === 'changes'} onclick={() => p.onTab('changes')}>
-    <span class="ico">◉</span>{tr('Änderungen')}<span class="n">{p.changeCount || ''}</span>
-  </div>
-  <div class="item" class:active={p.tab === 'commit'} onclick={() => p.onTab('commit')}>
-    <span class="ico">≡</span>{tr('Commit-Details')}
-  </div>
-  <div class="item" onclick={p.onReflog} title={tr('Reflog: verlorene Commits und gelöschte Branches zurückholen')}>
-    <span class="ico">⟲</span>{tr('Zeitmaschine')}
-  </div>
+  <div class="side-scroll">
+  <nav class="side-nav">
+    <div class="item nav" class:active={p.tab === 'changes'} onclick={() => p.onTab('changes')}>
+      <span class="ico">◉</span>{tr('Änderungen')}{#if p.changeCount}<span class="n badge">{p.changeCount}</span>{/if}
+    </div>
+    <div class="item nav" class:active={p.tab === 'commit' && p.historyOn} onclick={p.onHistory} title={tr('Verlauf und Commit-Details')}>
+      <span class="ico">≡</span>{tr('Verlauf')}
+    </div>
+    <div class="item nav" class:active={p.compareOn} onclick={(e) => p.onCompare(e)} title={tr('Aktuellen Branch mit einem anderen vergleichen')}>
+      <span class="ico">⇄</span>{tr('Vergleichen')}
+    </div>
+    <div class="item nav" onclick={p.onReflog} title={tr('Reflog: verlorene Commits und gelöschte Branches zurückholen')}>
+      <span class="ico">⟲</span>{tr('Zeitmaschine')}
+    </div>
+  </nav>
 
   <div class="sec">{tr('Branches')} <button title={tr('Neuer Branch')} onclick={p.onNewBranch}>＋</button></div>
   {#each local as b (b.name)}
@@ -86,8 +99,13 @@
       ondragleave={() => dragLeave(b.name)}
       ondrop={(e) => drop(e, b.name)}
     >
-      <span class="ico">{b.current ? '●' : '○'}</span>
+      <span class="ico bdot" class:cur={b.current}></span>
       <span class="label">{b.name}</span>
+      {#if b.ahead || b.behind}
+        <span class="ab" title={tr('↑ noch nicht gepusht, ↓ neu auf dem Remote')}>{#if b.ahead}<b>↑{b.ahead}</b>{/if}{#if b.behind} ↓{b.behind}{/if}</span>
+      {:else if !b.current && b.date}
+        <span class="age" title={tr('Letzter Commit')}>{shortAge(b.date * 1000)}</span>
+      {/if}
       {#if !b.current}
         <span class="acts">
           <button class="iconbtn" title={tr('Auschecken')} onclick={stop(() => p.onCheckout(b))}>⎇</button>
@@ -109,7 +127,7 @@
     <div class="item" onclick={() => (open[r] = !open[r])} oncontextmenu={(e) => p.onRemoteMenu(r, e)}>
       <span class="ico">{open[r] ? '▾' : '▸'}</span>
       <span class="label">{r}</span>
-      <span class="n">{list.length}</span>
+      <span class="n">{list.length === 1 ? tr('1 Branch') : tr('{n} Branches', { n: list.length })}</span>
     </div>
     {#if open[r]}
       {#each list as b (b.name)}
@@ -191,6 +209,7 @@
     <div class="item" title="{s.message}\nKlicken: Vorschau öffnen" onclick={() => p.onStashView(s.index)} oncontextmenu={(e) => p.onStashMenu(s.index, s.message, e)}>
       <span class="ico">⊟</span>
       <span class="label">{s.message.replace(/^(WIP )?[Oo]n [^:]+: /, '')}</span>
+      {#if s.date}<span class="age">{shortAge(s.date * 1000)}</span>{/if}
       <span class="acts">
         <button class="iconbtn" title={tr('Anwenden und entfernen (pop)')} onclick={stop(() => p.onStashApply(s.index, true))}>↥</button>
         <button class="iconbtn" title={tr('Anwenden (behalten)')} onclick={stop(() => p.onStashApply(s.index, false))}>⧉</button>
@@ -198,4 +217,15 @@
       </span>
     </div>
   {/each}
+  </div>
+  {#if p.ci}
+    {@const ci = p.ci}
+    <button class="ci-card ci-{ci.state}" onclick={() => p.onCi(ci.url)} title={tr('Checks auf GitHub öffnen')}>
+      <span class="ci-ring">{ci.state === 'success' ? '✓' : ci.state === 'failure' ? '✕' : '●'}</span>
+      <span class="ci-text">
+        <b>{ci.state === 'success' ? tr('CI bestanden') : ci.state === 'failure' ? tr('CI fehlgeschlagen') : tr('CI läuft')}</b>
+        <small>{ci.state === 'failure' ? tr('{failed} von {total} Checks fehlgeschlagen', { failed: ci.failed, total: ci.total }) : ci.state === 'pending' ? tr('{pending} von {total} Checks laufen', { pending: ci.pending, total: ci.total }) : ci.total === 1 ? tr('1 Check') : tr('{n} Checks', { n: ci.total })}</small>
+      </span>
+    </button>
+  {/if}
 </aside>
