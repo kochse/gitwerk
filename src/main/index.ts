@@ -35,6 +35,8 @@ import type {
   SplitCommit,
   SummarySpec,
   Tabs,
+  UpdateChannel,
+  UpdateCheck,
 } from '../shared/types'
 
 let win: BrowserWindow | null = null
@@ -90,8 +92,9 @@ const ZOOM_MAX = 2.4
 let zoom = 1
 let tools: ToolSettings = DEFAULT_TOOLS
 let language: Language = 'de'
+let updateChannel: UpdateChannel = 'stable'
 
-const saveSettings = () => writeJson(settingsFile, { zoom, tools, language }).catch(() => {})
+const saveSettings = () => writeJson(settingsFile, { zoom, tools, language, updateChannel }).catch(() => {})
 
 function setZoom(value: number) {
   zoom = Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value)) * 10) / 10
@@ -850,7 +853,7 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   },
   appSettings: async (): Promise<AppSettings> => {
     const [key, gh, identity, signing] = await Promise.all([getStoredKey().catch(() => null), github.tokenSource(), globalIdentity(), signingConfig()])
-    return { zoom, aiKey: !!key, githubToken: gh, identity, signing, tools, language }
+    return { zoom, aiKey: !!key, githubToken: gh, identity, signing, tools, language, updateChannel, version: app.getVersion() }
   },
   setZoom: async (value: number) => (setZoom(Number(value) || 1), null),
   setGitIdentity: async (name: string, email: string) => (await setGlobalIdentity(String(name ?? ''), String(email ?? '')), null),
@@ -877,6 +880,12 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     buildMenu()
     return null
   },
+  setUpdateChannel: async (channel: UpdateChannel) => {
+    updateChannel = channel === 'beta' ? 'beta' : 'stable'
+    saveSettings()
+    return null
+  },
+  checkForUpdates: async (): Promise<UpdateCheck> => checkForUpdates(),
   ignore: async (pattern: string) => (await needRepo().ignore(String(pattern ?? '')), null),
 
   bisectStart: async (bad: string, good?: string) => (await needRepo().bisectStart(arg(bad, tr('Commit')), good ? arg(good, tr('Commit')) : undefined), null),
@@ -1075,14 +1084,30 @@ function buildMenu() {
 
 // ---- updates ----------------------------------------------------------------------
 
-/** Signed release builds update themselves from GitHub Releases (see package.json "publish"). */
-async function checkForUpdates() {
+/**
+ * Signed release builds update themselves from GitHub Releases (see package.json "publish").
+ * The beta channel also takes prereleases; electron-updater would otherwise enable them by
+ * itself whenever the running version is a prerelease, so it is always set explicitly.
+ */
+async function checkForUpdates(): Promise<UpdateCheck> {
+  if (!app.isPackaged) return { status: 'unsupported' }
+  let autoUpdater: import('electron-updater').AppUpdater
   try {
-    const { default: updater } = await import('electron-updater')
-    updater.autoUpdater.checkForUpdatesAndNotify().catch(() => {})
+    autoUpdater = (await import('electron-updater')).default.autoUpdater
   } catch {
-    // no updater in this build
+    return { status: 'unsupported' }
   }
+  autoUpdater.allowPrerelease = updateChannel === 'beta'
+  let result: Awaited<ReturnType<typeof autoUpdater.checkForUpdatesAndNotify>>
+  try {
+    result = await autoUpdater.checkForUpdatesAndNotify()
+  } catch (e) {
+    // electron-updater's messages carry the whole HTTP response; keep the first line
+    const message = (e instanceof Error ? e.message : String(e)).split('\n')[0].trim()
+    throw new Error(/\b404\b/.test(message) ? tr('Auf GitHub wurde kein passendes Release gefunden.') : message)
+  }
+  if (!result || !result.isUpdateAvailable) return { status: 'none', version: result?.updateInfo.version }
+  return { status: 'available', version: result.updateInfo.version }
 }
 
 // ---- start -----------------------------------------------------------------------
@@ -1130,7 +1155,8 @@ async function start() {
   await app.whenReady()
   // The packaged app gets its icon from build/ via electron-builder; in development set it by hand.
   if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(join(app.getAppPath(), 'build/icon.png'))
-  const saved0 = await readJson<{ zoom?: number; tools?: Partial<ToolSettings>; language?: Language }>(settingsFile, {})
+  const saved0 = await readJson<{ zoom?: number; tools?: Partial<ToolSettings>; language?: Language; updateChannel?: UpdateChannel }>(settingsFile, {})
+  updateChannel = saved0.updateChannel === 'beta' ? 'beta' : 'stable'
   zoom = saved0.zoom ?? 1
   tools = cleanTools(saved0.tools)
   language = saved0.language === 'en' ? 'en' : 'de'
@@ -1147,7 +1173,7 @@ async function start() {
   }
   const startPath = process.env.GITWERK_OPEN || cliArgs[0] || (saved ? saved.active : (await loadRecent())[0])
   if (startPath) await openPath(startPath).catch(() => {})
-  if (app.isPackaged) checkForUpdates()
+  if (app.isPackaged) checkForUpdates().catch(() => {})
 
   buildMenu()
   const opened = repo as Repo | null

@@ -6,7 +6,7 @@
   import { tr } from '../i18n.svelte'
   import { untrack } from 'svelte'
   import { api } from '../api'
-  import type { AppSettings, EditorChoice, Language, SigningConfig, TerminalChoice, ToolSettings } from '../../../shared/types'
+  import type { AppSettings, EditorChoice, Language, SigningConfig, TerminalChoice, ToolSettings, UpdateChannel } from '../../../shared/types'
   import { lang, setLanguage } from '../i18n.svelte'
   import { unwrap } from '../util'
   import { setTheme, theme, THEME_LABEL, type ThemeMode } from '../theme.svelte'
@@ -139,6 +139,34 @@
     { id: 'merge', label: tr('Merge') },
   ])
 
+  const CHANNELS: { id: UpdateChannel; label: string }[] = $derived([
+    { id: 'stable', label: tr('Stabil') },
+    { id: 'beta', label: tr('Beta') },
+  ])
+  const setChannel = (c: UpdateChannel) =>
+    act(() => unwrap(api.setUpdateChannel(c)), c === 'beta' ? tr('Update-Kanal: Beta') : tr('Update-Kanal: Stabil'))
+
+  /** result of the last manual update check, shown next to the button */
+  let updateStatus = $state('')
+  let checking = $state(false)
+  async function checkUpdates() {
+    checking = true
+    updateStatus = tr('Suche nach Updates…')
+    try {
+      const r = await unwrap(api.checkForUpdates())
+      updateStatus =
+        r.status === 'available'
+          ? tr('Version {version} gefunden – wird geladen und beim Beenden installiert.', { version: r.version ?? '?' })
+          : r.status === 'none'
+            ? tr('Gitwerk ist aktuell.')
+            : tr('Diese Version kann sich nicht selbst aktualisieren (Entwicklungs- oder lokaler Build).')
+    } catch (e) {
+      updateStatus = tr('Update-Suche fehlgeschlagen: {error}', { error: (e as Error).message })
+    } finally {
+      checking = false
+    }
+  }
+
   const MODES: ThemeMode[] = ['system', 'light', 'dark']
   const GH_SOURCE = $derived({ stored: tr('In Gitwerk gespeichert'), gh: tr('Von der GitHub CLI („gh auth token“)'), none: tr('Kein Token') } as const)
 </script>
@@ -214,6 +242,19 @@
             {#each FETCH_MINUTES as n (n)}<option value={n}>{every(n)}</option>{/each}
           </select>
         </div>
+
+        <h3>{tr('Updates')}</h3>
+        <div class="seg">
+          {#each CHANNELS as c (c.id)}
+            <button class:on={s?.updateChannel === c.id} disabled={busy || !s} onclick={() => setChannel(c.id)}>{c.label}</button>
+          {/each}
+        </div>
+        <p class="dim st-hint">{tr('Beta bekommt auch Vorabversionen (Prereleases auf GitHub). Sie sind früher dran, aber weniger erprobt.')}</p>
+        <div class="st-row">
+          <button class="btn small" disabled={checking} onclick={checkUpdates}>{tr('Jetzt nach Updates suchen')}</button>
+          {#if s}<span class="dim st-hint">{tr('Installiert: {version}', { version: s.version })}</span>{/if}
+        </div>
+        {#if updateStatus}<div class="st-status">{updateStatus}</div>{/if}
       {:else if active === 'diff'}
         <h3>{tr('Schriftgröße')}</h3>
         <div class="st-row">

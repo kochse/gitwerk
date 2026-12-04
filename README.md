@@ -14,7 +14,7 @@ npm install          # Abhängigkeiten installieren (Electron lädt sein Binary 
 npm run dev          # starten, lädt Änderungen an der Oberfläche sofort neu
 npm run typecheck    # TypeScript und Svelte prüfen (svelte-check)
 npm run build        # Haupt-, Preload- und Oberflächen-Code nach out/ bauen
-npm run dist         # fertige App für die Verteilung bauen (electron-builder)
+npm run dist         # fertige App lokal bauen, ohne Upload (electron-builder --publish never)
 ```
 
 Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo npm run dev`.
@@ -188,6 +188,41 @@ installiert sie beim Beenden. Für signierte, notarisierte macOS-Builds braucht 
 `MAC_CERTS` (Developer-ID-Zertifikat als Base64-.p12), `MAC_CERTS_PASSWORD`, `APPLE_ID`,
 `APPLE_APP_SPECIFIC_PASSWORD` und `APPLE_TEAM_ID`; ohne sie entstehen unsignierte Builds, die sich nicht
 automatisch aktualisieren.
+
+### Lokal signieren (macOS)
+
+`npm run dist` (und damit `npm run install:mac`) signiert unter macOS mit dem Zertifikat
+„Apple Development“ aus dem Schlüsselbund (`scripts/dist.mjs`). So trägt die App eine Team ID, und die
+Hardened Runtime lädt das ebenso signierte Electron Framework – ohne die Ausnahme
+`disable-library-validation`. Fehlt das Zertifikat, bricht der Build mit einem Hinweis ab, statt ein
+anderes Zertifikat zu nehmen; anlegen lässt es sich in Xcode unter Settings → Accounts → Manage
+Certificates. Ein anderes Zertifikat wählt `CSC_NAME` (Teil des Namens genügt), z. B.
+`CSC_NAME="Developer ID Application" npm run dist`. Notarisiert wird lokal nicht (`mac.notarize=false`),
+das übernimmt `npm run release` in der CI mit Developer ID. Prüfen:
+
+```bash
+codesign -dvvv dist/mac-arm64/Gitwerk.app 2>&1 | grep TeamIdentifier
+codesign --verify --deep --strict dist/mac-arm64/Gitwerk.app
+```
+
+Mit „Apple Development“ signierte Builds laufen nur auf diesem Mac (bzw. registrierten Geräten); zum
+Weitergeben braucht es Developer ID und Notarisierung.
+
+### Update-Kanäle: Stabil und Beta
+
+In den Einstellungen unter „Allgemein → Updates“ wählt man den Kanal; er steht als `updateChannel` in
+`settings.json` im Einstellungsordner. „Jetzt nach Updates suchen“ prüft sofort und meldet das Ergebnis.
+
+- **Stabil** (Standard): nur reguläre GitHub-Releases von `kochse/gitwerk`.
+- **Beta**: zusätzlich Prereleases (`autoUpdater.allowPrerelease`).
+
+Eine Beta veröffentlichen: Version mit Vorabkennung setzen (z. B. `0.3.0-beta.1` in `package.json`) und
+den Tag `v0.3.0-beta.1` pushen. electron-builder legt dann einen Release-Entwurf mit `beta-mac.yml` an;
+auf GitHub beim Veröffentlichen „Set as a pre-release“ ankreuzen (oder in der CI `EP_PRE_RELEASE=true`
+setzen). Stabile Versionen (`v0.3.0`) werden als normales Release veröffentlicht und erreichen beide Kanäle.
+`npm run dev` sucht nicht nach Updates. Ein lokal mit „Apple Development“ signierter Build findet zwar
+Updates, kann sich aber nicht durch einen mit Developer ID signierten Release ersetzen, weil die
+Signaturen nicht zusammenpassen; er wird mit `npm run install:mac` aktualisiert.
 
 ## Aufbau
 

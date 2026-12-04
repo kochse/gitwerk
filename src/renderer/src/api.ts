@@ -127,6 +127,8 @@ export const api: GitApi = {
   lfsPull: call('lfsPull'),
   recentInfo: call('recentInfo'),
   setLanguage: call('setLanguage'),
+  setUpdateChannel: call('setUpdateChannel'),
+  checkForUpdates: call('checkForUpdates'),
   compare: call('compare'),
   restoreFileFrom: call('restoreFileFrom'),
   addToGitignore: call('addToGitignore'),
