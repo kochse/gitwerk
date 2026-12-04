@@ -31,6 +31,7 @@
 </script>
 
 <script lang="ts">
+  import { tr } from '../i18n.svelte'
   let { commands, onClose }: { commands: Command[]; onClose: () => void } = $props()
 
   const MAX = 60
@@ -40,7 +41,7 @@
   let list: HTMLDivElement
 
   const shown = $derived.by(() => {
-    if (!query.trim()) return commands.filter((c) => c.group === 'Aktion').slice(0, MAX)
+    if (!query.trim()) return commands.filter((c) => c.group === tr('Aktion')).slice(0, MAX)
     return commands
       .map((c) => ({ c, s: score(c.label, query) }))
       .filter((x) => x.s > 0)
@@ -78,7 +79,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div class="backdrop pal-backdrop" onmousedown={onClose}>
   <div class="palette" onmousedown={(e) => e.stopPropagation()}>
-    <input bind:this={input} class="pal-input" placeholder="Befehl, Branch oder Commit suchen…" bind:value={query} onkeydown={onKey} />
+    <input bind:this={input} class="pal-input" placeholder={tr('Befehl, Branch oder Commit suchen…')} bind:value={query} onkeydown={onKey} />
     <div class="pal-list" bind:this={list}>
       {#each shown as c, i (c.group + c.label + i)}
         <button class="pal-item" class:on={i === active} onmousemove={() => (active = i)} onclick={() => pick(c)}>
@@ -87,9 +88,9 @@
           <span class="pal-group">{c.group}</span>
         </button>
       {:else}
-        <div class="empty">Nichts gefunden</div>
+        <div class="empty">{tr('Nichts gefunden')}</div>
       {/each}
     </div>
-    <div class="pal-foot dim">↑↓ auswählen · Enter ausführen · Esc schließen</div>
+    <div class="pal-foot dim">{tr('↑↓ auswählen · Enter ausführen · Esc schließen')}</div>
   </div>
 </div>

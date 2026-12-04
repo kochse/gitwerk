@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../i18n.svelte'
   import { untrack } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import type { PatchMode, ReviewFinding } from '../../../shared/types'
@@ -127,7 +128,7 @@
     if (patch) onPatch(patch, mode, what)
   }
 
-  const plural = (n: number) => (n === 1 ? '1 Zeile' : `${n} Zeilen`)
+  const plural = (n: number) => (n === 1 ? tr('1 Zeile') : tr('{n} Zeilen', { n }))
 </script>
 
 <div class="diff mono" style:--diff-size="{size}px" bind:this={root}>
@@ -137,39 +138,39 @@
     {#if loading}<span class="spin"></span>{/if}
     <span class="spacer"></span>
     {#if onEditor}
-      <button class="btn small" onclick={onEditor} title="Datei im eingestellten Editor öffnen">Im Editor öffnen</button>
+      <button class="btn small" onclick={onEditor} title={tr('Datei im eingestellten Editor öffnen')}>{tr('Im Editor öffnen')}</button>
     {/if}
     {#if onFileView}
-      <button class="btn small" onclick={() => onFileView('history')} title="Alle Commits dieser Datei">Historie</button>
-      <button class="btn small" onclick={() => onFileView('blame')} title="Wer welche Zeile zuletzt geändert hat">Blame</button>
+      <button class="btn small" onclick={() => onFileView('history')} title={tr('Alle Commits dieser Datei')}>{tr('Historie')}</button>
+      <button class="btn small" onclick={() => onFileView('blame')} title={tr('Wer welche Zeile zuletzt geändert hat')}>{tr('Blame')}</button>
     {/if}
-    <button class="btn small" class:on={split} onclick={toggleSplit} title="Alte und neue Fassung nebeneinander zeigen">{split ? '▥ Nebeneinander' : '☰ Untereinander'}</button>
-    <span class="sizer" title="Schriftgröße im Diff">
+    <button class="btn small" class:on={split} onclick={toggleSplit} title={tr('Alte und neue Fassung nebeneinander zeigen')}>{split ? tr('▥ Nebeneinander') : tr('☰ Untereinander')}</button>
+    <span class="sizer" title={tr('Schriftgröße im Diff')}>
       <button class="btn small" onclick={() => changeSize(-1)} disabled={size <= MIN_SIZE}>A−</button>
       <span class="dim">{size}</span>
       <button class="btn small" onclick={() => changeSize(1)} disabled={size >= MAX_SIZE}>A+</button>
     </span>
     {#if onClose}
-      <button class="btn small" onclick={onClose} title="Zurück zum Verlauf (Esc)">✕ Schließen</button>
+      <button class="btn small" onclick={onClose} title={tr('Zurück zum Verlauf (Esc)')}>{tr('✕ Schließen')}</button>
     {/if}
   </div>
   {#if canStage && sel.size > 0}
     <div class="selbar">
-      <span>{plural(sel.size)} ausgewählt</span>
+      <span>{tr('{p0} ausgewählt', { p0: plural(sel.size) })}</span>
       <span class="spacer"></span>
       {#if stageMode === 'unstaged' || stageMode === 'untracked'}
-        {#if stageMode === 'unstaged'}<button class="btn small danger" onclick={() => apply(sel, 'discard', plural(sel.size))}>Zeilen verwerfen</button>{/if}
-        <button class="btn small primary" onclick={() => apply(sel, 'stage', plural(sel.size))}>Zeilen stagen</button>
+        {#if stageMode === 'unstaged'}<button class="btn small danger" onclick={() => apply(sel, 'discard', plural(sel.size))}>{tr('Zeilen verwerfen')}</button>{/if}
+        <button class="btn small primary" onclick={() => apply(sel, 'stage', plural(sel.size))}>{tr('Zeilen stagen')}</button>
       {:else}
-        <button class="btn small primary" onclick={() => apply(sel, 'unstage', plural(sel.size))}>Zeilen unstagen</button>
+        <button class="btn small primary" onclick={() => apply(sel, 'unstage', plural(sel.size))}>{tr('Zeilen unstagen')}</button>
       {/if}
-      <button class="btn small" onclick={() => sel.clear()}>Auswahl aufheben</button>
+      <button class="btn small" onclick={() => sel.clear()}>{tr('Auswahl aufheben')}</button>
     </div>
   {/if}
   {#if lfs}
     <div class="lfs-note">
-      <b>Git-LFS-Datei</b> – Git speichert nur einen Zeiger; der Inhalt liegt im LFS-Speicher.
-      {#if lfs.before !== null && lfs.after !== null}Größe {kb(lfs.before)} → {kb(lfs.after)}{:else if lfs.after !== null}Größe {kb(lfs.after)}{/if}
+      <b>{tr('Git-LFS-Datei')}</b> {tr('– Git speichert nur einen Zeiger; der Inhalt liegt im LFS-Speicher.')}
+      {#if lfs.before !== null && lfs.after !== null}{tr('Größe {p0} → {p1}', { p0: kb(lfs.before), p1: kb(lfs.after) })}{:else if lfs.after !== null}{tr('Größe {p0}', { p0: kb(lfs.after) })}{/if}
     </div>
   {/if}
   {#each notesAt.get(0) ?? [] as n, k (k)}
@@ -183,7 +184,7 @@
     {/if}
   {/snippet}
   {#if diff !== null && lines.length === 0}
-    <div class="empty">Keine Textänderungen</div>
+    <div class="empty">{tr('Keine Textänderungen')}</div>
   {/if}
   {#snippet text(l: DiffLine)}
     <span class="tx">{#if l.kind === 'add' || l.kind === 'del'}{l.text[0]}{#each spans(l) as sp, k (k)}{#if sp.changed}<span class="wd">{sp.text}</span>{:else}{sp.text}{/if}{/each}{:else}{l.text}{/if}</span>
@@ -191,10 +192,10 @@
   {#snippet hunkActs(l: DiffLine)}
     <span class="hunk-acts">
       {#if stageMode === 'unstaged' || stageMode === 'untracked'}
-        {#if stageMode === 'unstaged'}<button class="btn small danger" onclick={() => apply(hunkLines(lines, l.hunk), 'discard', 'Hunk')}>Hunk verwerfen</button>{/if}
-        <button class="btn small" onclick={() => apply(hunkLines(lines, l.hunk), 'stage', 'Hunk')}>Hunk stagen</button>
+        {#if stageMode === 'unstaged'}<button class="btn small danger" onclick={() => apply(hunkLines(lines, l.hunk), 'discard', tr('Hunk'))}>{tr('Hunk verwerfen')}</button>{/if}
+        <button class="btn small" onclick={() => apply(hunkLines(lines, l.hunk), 'stage', tr('Hunk'))}>{tr('Hunk stagen')}</button>
       {:else}
-        <button class="btn small" onclick={() => apply(hunkLines(lines, l.hunk), 'unstage', 'Hunk')}>Hunk unstagen</button>
+        <button class="btn small" onclick={() => apply(hunkLines(lines, l.hunk), 'unstage', tr('Hunk'))}>{tr('Hunk unstagen')}</button>
       {/if}
     </span>
   {/snippet}
@@ -239,7 +240,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div class="dl {l.kind} pickable" data-b={l.b} class:picked={sel.has(l.idx)} onclick={(e) => toggle(l.idx, e)}
-          onmousedown={(e) => down(l.idx, e)} onmouseenter={(e) => enter(l.idx, e)} title="Klicken zum Auswählen, ziehen oder Shift-Klick für einen Bereich">
+          onmousedown={(e) => down(l.idx, e)} onmouseenter={(e) => enter(l.idx, e)} title={tr('Klicken zum Auswählen, ziehen oder Shift-Klick für einen Bereich')}>
           <span class="ln">{l.a ?? ''}</span>
           <span class="ln">{l.b ?? ''}</span>
           {@render text(l)}
@@ -256,6 +257,6 @@
     {/each}
   {/if}
   {#if lines.length > MAX_LINES}
-    <div class="empty">… {lines.length - MAX_LINES} weitere Zeilen ausgeblendet</div>
+    <div class="empty">{tr('… {p0} weitere Zeilen ausgeblendet', { p0: lines.length - MAX_LINES })}</div>
   {/if}
 </div>

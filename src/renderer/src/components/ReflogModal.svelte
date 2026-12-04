@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../i18n.svelte'
   import type { DeletedBranch, ReflogEntry, ReflogInfo } from '../../../shared/types'
   import { relTime } from '../util'
 
@@ -27,24 +28,24 @@
   const shown = $derived(info ? (onlyLost ? info.entries.filter((e) => e.lost) : info.entries) : [])
   const lostCount = $derived(info?.entries.filter((e) => e.lost).length ?? 0)
 
-  const ACTION: Record<string, string> = {
-    commit: 'Commit',
-    'commit (initial)': 'Erster Commit',
-    'commit (amend)': 'Amend',
-    'commit (merge)': 'Merge-Commit',
-    checkout: 'Checkout',
-    reset: 'Reset',
-    merge: 'Merge',
-    pull: 'Pull',
-    'cherry-pick': 'Cherry-Pick',
-    revert: 'Revert',
-    branch: 'Branch',
-  }
+  const ACTION: Record<string, string> = $derived({
+    commit: tr('Commit'),
+    'commit (initial)': tr('Erster Commit'),
+    'commit (amend)': tr('Amend'),
+    'commit (merge)': tr('Merge-Commit'),
+    checkout: tr('Checkout'),
+    reset: tr('Reset'),
+    merge: tr('Merge'),
+    pull: tr('Pull'),
+    'cherry-pick': tr('Cherry-Pick'),
+    revert: tr('Revert'),
+    branch: tr('Branch'),
+  })
   function label(a: string): string {
     if (ACTION[a]) return ACTION[a]
-    if (a.startsWith('rebase')) return 'Rebase'
-    if (a.startsWith('merge ')) return 'Merge'
-    if (a.startsWith('pull')) return 'Pull'
+    if (a.startsWith('rebase')) return tr('Rebase')
+    if (a.startsWith('merge ')) return tr('Merge')
+    if (a.startsWith('pull')) return tr('Pull')
     return a
   }
 
@@ -57,10 +58,9 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div class="backdrop" onmousedown={onClose}>
   <div class="modal wide reflog" onmousedown={(e) => e.stopPropagation()}>
-    <h2>Zeitmaschine</h2>
+    <h2>{tr('Zeitmaschine')}</h2>
     <p class="dim hint">
-      Jeder Stand, auf dem HEAD in letzter Zeit war (Reflog). Auch Commits, die nach Reset, Rebase oder Amend in keinem Branch mehr
-      stecken, lassen sich hier zurückholen.
+      {tr('Jeder Stand, auf dem HEAD in letzter Zeit war (Reflog). Auch Commits, die nach Reset, Rebase oder Amend in keinem Branch mehr stecken, lassen sich hier zurückholen.')}
     </p>
 
     {#if error}
@@ -69,23 +69,23 @@
       <div class="empty"><span class="spin"></span></div>
     {:else}
       {#if info.deleted.length > 0}
-        <div class="sec rl-sec">Gelöschte Branches</div>
+        <div class="sec rl-sec">{tr('Gelöschte Branches')}</div>
         <div class="rl-list rl-deleted">
           {#each info.deleted as b (b.name)}
             <div class="rl-row">
               <span class="rl-branch">⑂ {b.name}</span>
               <span class="mono dim">{b.hash.slice(0, 7)}</span>
-              <span class="dim rl-msg">Stand beim letzten Verlassen</span>
+              <span class="dim rl-msg">{tr('Stand beim letzten Verlassen')}</span>
               <span class="dim" title={date(b.date)}>{relTime(b.date)}</span>
-              <span class="rl-acts"><button class="btn small primary" onclick={() => onRestore(b)}>Wiederherstellen</button></span>
+              <span class="rl-acts"><button class="btn small primary" onclick={() => onRestore(b)}>{tr('Wiederherstellen')}</button></span>
             </div>
           {/each}
         </div>
       {/if}
 
       <div class="sec rl-sec">
-        Verlauf von HEAD
-        <label class="rl-filter"><input type="checkbox" bind:checked={onlyLost} /> nur nicht erreichbare ({lostCount})</label>
+        {tr('Verlauf von HEAD')}
+        <label class="rl-filter"><input type="checkbox" bind:checked={onlyLost} /> {tr('nur nicht erreichbare ({lostCount})', { lostCount })}</label>
       </div>
       <div class="rl-list">
         {#each shown as e (e.selector)}
@@ -93,26 +93,26 @@
             <span class="rl-action">{label(e.action)}</span>
             <span class="mono dim">{e.hash.slice(0, 7)}</span>
             <span class="rl-msg" title="{e.action}: {e.message}{e.subject && e.subject !== e.message ? `\n${e.subject}` : ''}">
-              {#if e.lost}<span class="rl-lost" title="Kein Branch und kein Tag enthält diesen Commit mehr">nicht erreichbar</span>{/if}
+              {#if e.lost}<span class="rl-lost" title={tr('Kein Branch und kein Tag enthält diesen Commit mehr')}>{tr('nicht erreichbar')}</span>{/if}
               {e.message || e.subject}
             </span>
             <span class="dim" title={date(e.date)}>{relTime(e.date)}</span>
             <span class="rl-acts">
-              {#if !e.lost}<button class="iconbtn" title="Im Verlauf zeigen" onclick={() => onShow(e.hash)}>⌖</button>{/if}
-              <button class="iconbtn" title="Neuen Branch auf diesem Stand erstellen" onclick={() => onBranch(e)}>⑂ Branch</button>
-              <button class="iconbtn" title="Diesen Stand auschecken (detached HEAD)" onclick={() => onCheckout(e)}>Auschecken</button>
-              <button class="iconbtn" title="Aktuellen Branch auf diesen Stand zurücksetzen" onclick={() => onReset(e)}>Zurücksetzen</button>
+              {#if !e.lost}<button class="iconbtn" title={tr('Im Verlauf zeigen')} onclick={() => onShow(e.hash)}>⌖</button>{/if}
+              <button class="iconbtn" title={tr('Neuen Branch auf diesem Stand erstellen')} onclick={() => onBranch(e)}>{tr('⑂ Branch')}</button>
+              <button class="iconbtn" title={tr('Diesen Stand auschecken (detached HEAD)')} onclick={() => onCheckout(e)}>{tr('Auschecken')}</button>
+              <button class="iconbtn" title={tr('Aktuellen Branch auf diesen Stand zurücksetzen')} onclick={() => onReset(e)}>{tr('Zurücksetzen')}</button>
             </span>
           </div>
         {:else}
-          <div class="empty">{onlyLost ? 'Keine verlorenen Commits' : 'Noch kein Verlauf'}</div>
+          <div class="empty">{onlyLost ? tr('Keine verlorenen Commits') : tr('Noch kein Verlauf')}</div>
         {/each}
       </div>
     {/if}
 
     <div class="row">
       <div class="spacer"></div>
-      <button class="btn" onclick={onClose}>Schließen</button>
+      <button class="btn" onclick={onClose}>{tr('Schließen')}</button>
     </div>
   </div>
 </div>

@@ -1,5 +1,5 @@
 import type { Language } from '../../shared/types'
-import { setLocale, t as translate } from '../../shared/i18n'
+import { setLocale, tr as translate } from '../../shared/i18n'
 import { api } from './api'
 
 /** The UI language; reading it in t() makes every translated text update when it changes. */
@@ -9,7 +9,7 @@ export const lang = $state<{ value: Language }>({ value: stored === 'en' ? 'en' 
 setLocale(lang.value)
 document.documentElement.lang = lang.value
 
-export function t(de: string, vars?: Record<string, string | number>): string {
+export function tr(de: string, vars?: Record<string, unknown>): string {
   void lang.value
   return translate(de, vars)
 }

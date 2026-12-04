@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../i18n.svelte'
   interface Props {
     branch: string | null
     stagedCount: number
@@ -88,34 +89,34 @@
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit()
   }
-  const commitLabel = $derived(amend ? 'Commit ändern' : `Commit auf ${branch ?? 'HEAD'}`)
+  const commitLabel = $derived(amend ? tr('Commit ändern') : tr('Commit auf {p0}', { p0: branch ?? 'HEAD' }))
 </script>
 
 <div class="commitbox" class:sized={height !== null} style:height={height ? `${height}px` : undefined} bind:this={box}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="cb-grip" title="Ziehen, um die Commit-Box zu vergrößern – Doppelklick setzt zurück" onmousedown={startResize} ondblclick={resetHeight}></div>
-  <input class="input" placeholder="Zusammenfassung (erforderlich)" bind:value={summary} onkeydown={onKey} />
-  <textarea class="input" placeholder="Beschreibung (optional)…" bind:value={body} onkeydown={onKey}></textarea>
+  <div class="cb-grip" title={tr('Ziehen, um die Commit-Box zu vergrößern – Doppelklick setzt zurück')} onmousedown={startResize} ondblclick={resetHeight}></div>
+  <input class="input" placeholder={tr('Zusammenfassung (erforderlich)')} bind:value={summary} onkeydown={onKey} />
+  <textarea class="input" placeholder={tr('Beschreibung (optional)…')} bind:value={body} onkeydown={onKey}></textarea>
   <div class="row cb-actions">
-    <label class="check"><input type="checkbox" bind:checked={amend} /> Amend</label>
+    <label class="check"><input type="checkbox" bind:checked={amend} /> {tr('Amend')}</label>
     <button
       class="btn ai"
       disabled={busy || generating || (stagedCount === 0 && !amend)}
       onclick={generate}
-      title="Commit-Nachricht aus den gestagten Änderungen von Claude schreiben lassen"
+      title={tr('Commit-Nachricht aus den gestagten Änderungen von Claude schreiben lassen')}
     >
-      {#if generating}<span class="spin"></span> Schreibe…{:else}✨ KI-Nachricht{/if}
+      {#if generating}<span class="spin"></span> {tr('Schreibe…')}{:else}{tr('✨ KI-Nachricht')}{/if}
     </button>
     <button
       class="btn ai"
       disabled={busy || reviewing || stagedCount === 0}
       onclick={onReview}
-      title="Claude prüft die gestagten Änderungen auf Fehler, Debug-Ausgaben und Secrets"
+      title={tr('Claude prüft die gestagten Änderungen auf Fehler, Debug-Ausgaben und Secrets')}
     >
-      {#if reviewing}<span class="spin"></span> Prüfe…{:else}🔍 Review{/if}
+      {#if reviewing}<span class="spin"></span> {tr('Prüfe…')}{:else}{tr('🔍 Review')}{/if}
     </button>
     <div class="spacer"></div>
-    <button class="btn primary cb-commit" disabled={!can} onclick={submit} title="{commitLabel} (⌘/Strg + Enter)">
+    <button class="btn primary cb-commit" disabled={!can} onclick={submit} title={tr('{commitLabel} (⌘/Strg + Enter)', { commitLabel })}>
       <span>{commitLabel}</span>
     </button>
   </div>

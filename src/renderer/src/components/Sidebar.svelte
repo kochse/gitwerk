@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../i18n.svelte'
   import type { BranchInfo, LfsInfo, PullRequest, RefsInfo, Submodule, Worktree } from '../../../shared/types'
   import { canDrop, drag, dragLeave, dragOver, endDrag, startDrag, takeDrop, type DragBranch, type DragSource } from '../dnd.svelte'
 
@@ -34,7 +35,7 @@
 
   let open = $state<Record<string, boolean>>({})
   const local = $derived(p.refs.branches.filter((b) => !b.remote))
-  const SUB_STATE = { ' ': 'aktuell', '-': 'nicht initialisiert', '+': 'anderer Commit ausgecheckt', U: 'Konflikt' } as const
+  const SUB_STATE = $derived({ ' ': tr('aktuell'), '-': tr('nicht initialisiert'), '+': tr('anderer Commit ausgecheckt'), U: tr('Konflikt') } as const)
   const base = (path: string) => path.split(/[\\/]/).pop() ?? path
   const remote = $derived(p.refs.branches.filter((b) => b.remote))
   const stop = (fn: () => void) => (e: MouseEvent) => {
@@ -51,18 +52,18 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <aside class="side">
-  <div class="sec">Workspace</div>
+  <div class="sec">{tr('Workspace')}</div>
   <div class="item" class:active={p.tab === 'changes'} onclick={() => p.onTab('changes')}>
-    <span class="ico">◉</span>Änderungen<span class="n">{p.changeCount || ''}</span>
+    <span class="ico">◉</span>{tr('Änderungen')}<span class="n">{p.changeCount || ''}</span>
   </div>
   <div class="item" class:active={p.tab === 'commit'} onclick={() => p.onTab('commit')}>
-    <span class="ico">≡</span>Commit-Details
+    <span class="ico">≡</span>{tr('Commit-Details')}
   </div>
-  <div class="item" onclick={p.onReflog} title="Reflog: verlorene Commits und gelöschte Branches zurückholen">
-    <span class="ico">⟲</span>Zeitmaschine
+  <div class="item" onclick={p.onReflog} title={tr('Reflog: verlorene Commits und gelöschte Branches zurückholen')}>
+    <span class="ico">⟲</span>{tr('Zeitmaschine')}
   </div>
 
-  <div class="sec">Branches <button title="Neuer Branch" onclick={p.onNewBranch}>＋</button></div>
+  <div class="sec">{tr('Branches')} <button title={tr('Neuer Branch')} onclick={p.onNewBranch}>＋</button></div>
   {#each local as b (b.name)}
     <div
       class="item"
@@ -70,7 +71,7 @@
       class:droppable={canDrop(b.name)}
       class:drop={drag.over === b.name}
       class:dragging={drag.branch?.name === b.name}
-      title={b.current ? 'Aktueller Branch – auf einen anderen Branch ziehen zum Mergen/Rebasen' : 'Doppelklick zum Auschecken, ziehen zum Mergen/Rebasen'}
+      title={b.current ? tr('Aktueller Branch – auf einen anderen Branch ziehen zum Mergen/Rebasen') : tr('Doppelklick zum Auschecken, ziehen zum Mergen/Rebasen')}
       draggable="true"
       onclick={() => p.onJump(b.name)}
       ondblclick={() => !b.current && p.onCheckout(b)}
@@ -85,15 +86,15 @@
       <span class="label">{b.name}</span>
       {#if !b.current}
         <span class="acts">
-          <button class="iconbtn" title="Auschecken" onclick={stop(() => p.onCheckout(b))}>⎇</button>
-          <button class="iconbtn" title="In aktuellen Branch mergen" onclick={stop(() => p.onMerge(b))}>⤵</button>
-          <button class="iconbtn" title="Löschen" onclick={stop(() => p.onDeleteBranch(b))}>✕</button>
+          <button class="iconbtn" title={tr('Auschecken')} onclick={stop(() => p.onCheckout(b))}>⎇</button>
+          <button class="iconbtn" title={tr('In aktuellen Branch mergen')} onclick={stop(() => p.onMerge(b))}>⤵</button>
+          <button class="iconbtn" title={tr('Löschen')} onclick={stop(() => p.onDeleteBranch(b))}>✕</button>
         </span>
       {/if}
     </div>
   {/each}
 
-  {#if p.refs.remotes.length > 0}<div class="sec">Remotes</div>{/if}
+  {#if p.refs.remotes.length > 0}<div class="sec">{tr('Remotes')}</div>{/if}
   {#each p.refs.remotes as r (r)}
     {@const list = remote.filter((b) => b.name.startsWith(r + '/'))}
     <div class="item" onclick={() => (open[r] = !open[r])}>
@@ -105,7 +106,7 @@
       {#each list as b (b.name)}
         <div
           class="item sub"
-          title="Doppelklick: lokalen Branch auschecken"
+          title={tr('Doppelklick: lokalen Branch auschecken')}
           draggable="true"
           onclick={() => p.onJump(b.name)}
           ondblclick={() => p.onCheckout(b)}
@@ -121,70 +122,70 @@
     {/if}
   {/each}
 
-  {#if p.pulls.length > 0}<div class="sec">Pull Requests</div>{/if}
+  {#if p.pulls.length > 0}<div class="sec">{tr('Pull Requests')}</div>{/if}
   {#each p.pulls as pr (pr.number)}
-    <div class="item" title="{pr.title}\n{pr.branch} → {pr.base} · {pr.author}{pr.draft ? ' · Entwurf' : ''}\nKlicken: auf GitHub öffnen" onclick={() => p.onPull(pr)} oncontextmenu={(e) => p.onPullMenu(pr, e)}>
+    <div class="item" title={tr('{title}\n{branch} → {base} · {author}{p0}\nKlicken: auf GitHub öffnen', { title: pr.title, branch: pr.branch, base: pr.base, author: pr.author, p0: pr.draft ? tr(' · Entwurf') : '' })} onclick={() => p.onPull(pr)} oncontextmenu={(e) => p.onPullMenu(pr, e)}>
       <span class="ico pr-ico" class:draft={pr.draft}>⇄</span>
       <span class="label"><span class="dim">#{pr.number}</span> {pr.title}</span>
     </div>
   {/each}
 
   {#if p.worktrees.length > 1}
-    <div class="sec">Worktrees <button title="Neuer Worktree" onclick={p.onAddWorktree}>＋</button></div>
+    <div class="sec">{tr('Worktrees')} <button title={tr('Neuer Worktree')} onclick={p.onAddWorktree}>＋</button></div>
     {#each p.worktrees as w (w.path)}
-      <div class="item" class:current={w.current} title="{w.path}{w.locked ? ' (gesperrt)' : ''}{w.current ? '' : '\nDoppelklick: als Tab öffnen'}"
+      <div class="item" class:current={w.current} title="{w.path}{w.locked ? tr(' (gesperrt)') : ''}{w.current ? '' : '\n' + tr('Doppelklick: als Tab öffnen')}"
         ondblclick={() => !w.current && p.onOpenRepo(w.path)} oncontextmenu={(e) => p.onWorktreeMenu(w, e)}>
         <span class="ico">{w.current ? '●' : '▣'}</span>
-        <span class="label">{w.branch ?? `detached ${w.head.slice(0, 7)}`} <span class="dim">{base(w.path)}</span></span>
+        <span class="label">{w.branch ?? tr('detached {p0}', { p0: w.head.slice(0, 7) })} <span class="dim">{base(w.path)}</span></span>
         {#if !w.current}
-          <span class="acts"><button class="iconbtn" title="Als Tab öffnen" onclick={stop(() => p.onOpenRepo(w.path))}>↗</button></span>
+          <span class="acts"><button class="iconbtn" title={tr('Als Tab öffnen')} onclick={stop(() => p.onOpenRepo(w.path))}>↗</button></span>
         {/if}
       </div>
     {/each}
   {/if}
 
   {#if p.submodules.length > 0}
-    <div class="sec">Submodule <button title="Alle initialisieren und aktualisieren" onclick={p.onUpdateSubmodules}>↻</button></div>
+    <div class="sec">{tr('Submodule')} <button title={tr('Alle initialisieren und aktualisieren')} onclick={p.onUpdateSubmodules}>↻</button></div>
     {#each p.submodules as m (m.path)}
-      <div class="item" title="{m.path} · {SUB_STATE[m.state]} · {m.sha.slice(0, 7)}{m.state === '-' ? '' : '\nDoppelklick: als Tab öffnen'}"
+      <div class="item" title="{m.path} · {SUB_STATE[m.state]} · {m.sha.slice(0, 7)}{m.state === '-' ? '' : '\n' + tr('Doppelklick: als Tab öffnen')}"
         ondblclick={() => m.state !== '-' && p.onOpenRepo(m.path)}>
         <span class="ico sub-state s{m.state === ' ' ? 'ok' : m.state === '-' ? 'off' : m.state === '+' ? 'mod' : 'cf'}">◫</span>
         <span class="label">{m.path}</span>
         {#if m.state !== '-'}
-          <span class="acts"><button class="iconbtn" title="Als Tab öffnen" onclick={stop(() => p.onOpenRepo(m.path))}>↗</button></span>
+          <span class="acts"><button class="iconbtn" title={tr('Als Tab öffnen')} onclick={stop(() => p.onOpenRepo(m.path))}>↗</button></span>
         {/if}
       </div>
     {/each}
   {/if}
 
   {#if p.lfs && p.lfs.patterns.length > 0}
-    <div class="sec">Git LFS {#if p.lfs.installed}<button title="LFS-Dateien vom Server laden (git lfs pull)" onclick={p.onLfsPull}>↓</button>{/if}</div>
+    <div class="sec">{tr('Git LFS')} {#if p.lfs.installed}<button title={tr('LFS-Dateien vom Server laden (git lfs pull)')} onclick={p.onLfsPull}>↓</button>{/if}</div>
     {#if !p.lfs.installed}
-      <div class="item lfs-warn" title="Dieses Repository nutzt Git LFS. Installiere git-lfs, sonst siehst du nur Zeigerdateien."><span class="ico">⚠</span><span class="label">git-lfs nicht installiert</span></div>
+      <div class="item lfs-warn" title={tr('Dieses Repository nutzt Git LFS. Installiere git-lfs, sonst siehst du nur Zeigerdateien.')}><span class="ico">⚠</span><span class="label">{tr('git-lfs nicht installiert')}</span></div>
     {:else}
-      <div class="item" title="Dateien, die im LFS-Speicher liegen"><span class="ico">⛁</span><span class="label">{p.lfs.files} {p.lfs.files === 1 ? 'Datei' : 'Dateien'}</span></div>
+      <div class="item" title={tr('Dateien, die im LFS-Speicher liegen')}><span class="ico">⛁</span><span class="label">{p.lfs.files} {p.lfs.files === 1 ? tr('Datei') : tr('Dateien')}</span></div>
     {/if}
     {#each p.lfs.patterns as pat (pat)}
-      <div class="item sub" title="In .gitattributes mit LFS verfolgt"><span class="ico">·</span><span class="label mono">{pat}</span></div>
+      <div class="item sub" title={tr('In .gitattributes mit LFS verfolgt')}><span class="ico">·</span><span class="label mono">{pat}</span></div>
     {/each}
   {/if}
 
-  {#if p.refs.tags.length > 0}<div class="sec">Tags</div>{/if}
+  {#if p.refs.tags.length > 0}<div class="sec">{tr('Tags')}</div>{/if}
   {#each p.refs.tags.slice(0, 50) as t (t)}
     <div class="item" onclick={() => p.onJump(t)} oncontextmenu={(e) => p.onTagMenu(t, e)}>
       <span class="ico">⌂</span><span class="label">{t}</span>
     </div>
   {/each}
 
-  {#if p.refs.stashes.length > 0}<div class="sec">Stashes</div>{/if}
+  {#if p.refs.stashes.length > 0}<div class="sec">{tr('Stashes')}</div>{/if}
   {#each p.refs.stashes as s (s.hash)}
     <div class="item" title={s.message}>
       <span class="ico">⊟</span>
       <span class="label">{s.message.replace(/^(WIP )?[Oo]n [^:]+: /, '')}</span>
       <span class="acts">
-        <button class="iconbtn" title="Anwenden und entfernen (pop)" onclick={() => p.onStashApply(s.index, true)}>↥</button>
-        <button class="iconbtn" title="Anwenden (behalten)" onclick={() => p.onStashApply(s.index, false)}>⧉</button>
-        <button class="iconbtn" title="Verwerfen" onclick={() => p.onStashDrop(s.index)}>✕</button>
+        <button class="iconbtn" title={tr('Anwenden und entfernen (pop)')} onclick={() => p.onStashApply(s.index, true)}>↥</button>
+        <button class="iconbtn" title={tr('Anwenden (behalten)')} onclick={() => p.onStashApply(s.index, false)}>⧉</button>
+        <button class="iconbtn" title={tr('Verwerfen')} onclick={() => p.onStashDrop(s.index)}>✕</button>
       </span>
     </div>
   {/each}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from './i18n.svelte'
   import { untrack } from 'svelte'
   import type {
     AiSplitResult,
@@ -135,7 +136,7 @@
   const remoteSet = $derived(new Set(refs.branches.filter((b) => b.remote).map((b) => b.name)))
   /** Checked-out branch, null when detached */
   const current = $derived(status && !status.detached ? status.branch : null)
-  const OP_LABEL = { merge: 'Merge', rebase: 'Rebase', 'cherry-pick': 'Cherry-Pick', revert: 'Revert' } as const
+  const OP_LABEL = $derived({ merge: tr('Merge'), rebase: tr('Rebase'), 'cherry-pick': tr('Cherry-Pick'), revert: tr('Revert') } as const)
   const stageMode = $derived(
     file?.src.kind !== 'working'
       ? null
@@ -150,8 +151,8 @@
       ? ''
       : file.key.kind === 'working'
         ? file.key.staged
-          ? 'Staged'
-          : 'Arbeitsverzeichnis'
+          ? tr('Staged')
+          : tr('Arbeitsverzeichnis')
         : file.key.kind === 'range'
           ? `${file.key.from.replace(/\^$/, '').slice(0, 7)}…${file.key.to.slice(0, 7)}`
           : `Commit ${file.key.hash.slice(0, 7)}`
@@ -183,33 +184,33 @@
     switch (err.code) {
       case 'local-changes':
       case 'untracked-overwritten':
-        actions.push({ label: 'Änderungen stashen…', run: stash })
+        actions.push({ label: tr('Änderungen stashen…'), run: stash })
         break
       case 'push-rejected':
-        actions.push({ label: 'Pull', run: () => pullNow() }, { label: 'Force-Push (sicher)…', run: forcePush })
+        actions.push({ label: tr('Pull'), run: () => pullNow() }, { label: tr('Force-Push (sicher)…'), run: forcePush })
         break
       case 'stale-lease':
-        actions.push({ label: 'Fetch', run: fetchNow })
+        actions.push({ label: tr('Fetch'), run: fetchNow })
         break
       case 'no-ff':
-        actions.push({ label: 'Pull mit Rebase', run: () => pullNow('rebase') }, { label: 'Pull mit Merge', run: () => pullNow('merge') })
+        actions.push({ label: tr('Pull mit Rebase'), run: () => pullNow('rebase') }, { label: tr('Pull mit Merge'), run: () => pullNow('merge') })
         break
       case 'signing':
-        actions.push({ label: 'Einstellungen öffnen', run: () => (settings = 'signing') })
+        actions.push({ label: tr('Einstellungen öffnen'), run: () => (settings = 'signing') })
         break
       case undefined:
         // an error Gitwerk has no own explanation for: Claude can explain it
-        if (label && err.message) actions.push({ label: '✨ Erklären', run: () => explainNow({ kind: 'error', message: err.message, action: label }, 'Fehler erklärt') })
+        if (label && err.message) actions.push({ label: tr('✨ Erklären'), run: () => explainNow({ kind: 'error', message: err.message, action: label }, tr('Fehler erklärt')) })
         break
       case 'identity':
-        actions.push({ label: 'Einstellungen öffnen', run: () => (settings = 'git') })
+        actions.push({ label: tr('Einstellungen öffnen'), run: () => (settings = 'git') })
         break
       case 'auth':
-        actions.push({ label: 'GitHub-Token festlegen', run: () => (settings = 'github') })
+        actions.push({ label: tr('GitHub-Token festlegen'), run: () => (settings = 'github') })
         break
       case 'network':
       case 'locked':
-        if (retry) actions.push({ label: 'Erneut versuchen', run: retry })
+        if (retry) actions.push({ label: tr('Erneut versuchen'), run: retry })
         break
     }
     toast(err.message, false, { actions, detail: err.detail })
@@ -287,7 +288,7 @@
         const st = g?.checks?.state
         if (st && sha) {
           if (lastCi?.sha === sha && lastCi.state === 'pending' && (st === 'success' || st === 'failure'))
-            notify(st === 'success' ? 'CI erfolgreich' : 'CI fehlgeschlagen', `${repo?.name}: ${g!.checks!.total} Checks${st === 'failure' ? `, ${g!.checks!.failed} fehlgeschlagen` : ''}`)
+            notify(st === 'success' ? tr('CI erfolgreich') : tr('CI fehlgeschlagen'), tr('{name}: {p0} Checks{p1}', { name: repo?.name, p0: g!.checks!.total, p1: st === 'failure' ? tr(', {p0} fehlgeschlagen', { p0: g!.checks!.failed }) : '' }))
           lastCi = { sha, state: st }
         }
       })
@@ -338,9 +339,9 @@
     await refresh()
     const moved = refs.branches.filter((b) => b.remote && before.get(b.name) !== b.commit).map((b) => b.name)
     if (moved.length) {
-      const text = `Neue Commits auf ${moved.slice(0, 3).join(', ')}${moved.length > 3 ? ` und ${moved.length - 3} weiteren` : ''}`
+      const text = tr('Neue Commits auf {p0}{p1}', { p0: moved.slice(0, 3).join(', '), p1: moved.length > 3 ? tr(' und {p0} weiteren', { p0: moved.length - 3 }) : '' })
       toast(text, true)
-      notify(repo?.name ?? 'Gitwerk', text)
+      notify(repo?.name ?? tr('Gitwerk'), text)
     }
     loadGithub()
   }
@@ -356,7 +357,7 @@
 
   function toggleAutoFetch() {
     setPref('autoFetch', !prefs.autoFetch)
-    toast(prefs.autoFetch ? `Automatischer Fetch an (${every(prefs.fetchMinutes)})` : 'Automatischer Fetch aus', true)
+    toast(prefs.autoFetch ? tr('Automatischer Fetch an ({p0})', { p0: every(prefs.fetchMinutes) }) : tr('Automatischer Fetch aus'), true)
   }
 
   // Recent list for the start page
@@ -497,8 +498,8 @@
       else if (key === 'Enter' && tab === 'commit' && details?.files[0] && !file) selectCommitFile(details.files[0])
       else if ((key === 's' || key === 'S') && file?.key.kind === 'working') {
         const k = file.key
-        if (k.staged) run('Unstage…', () => unwrap(api.unstage([k.path])))
-        else run('Stage…', () => unwrap(api.stage([k.path])))
+        if (k.staged) run(tr('Unstage…'), () => unwrap(api.unstage([k.path])))
+        else run(tr('Stage…'), () => unwrap(api.stage([k.path])))
       } else return
       e.preventDefault()
     }
@@ -541,7 +542,7 @@
 
   async function openRepo(fn: () => Promise<RepoInfo | null>) {
     try {
-      busy = 'Öffne…'
+      busy = tr('Öffne…')
       const r = await fn()
       if (!r) return
       if (r.path !== repo?.path) {
@@ -616,22 +617,22 @@
   function fileMenu(path: string, e: MouseEvent, extra: MenuItem[] = [], after: MenuItem[] = []) {
     openMenu(e, [
       ...extra,
-      { label: 'Datei-Historie', action: () => openFileView(path, 'history') },
-      { label: 'Blame', action: () => openFileView(path, 'blame') },
+      { label: tr('Datei-Historie'), action: () => openFileView(path, 'history') },
+      { label: tr('Blame'), action: () => openFileView(path, 'blame') },
       { sep: true },
-      { label: 'Im Editor öffnen', action: () => openEditor(path) },
-      { label: `Im ${FOLDER_APP} zeigen`, action: () => showFolder(path) },
-      { label: 'Pfad kopieren', action: () => copy(path, 'Pfad') },
+      { label: tr('Im Editor öffnen'), action: () => openEditor(path) },
+      { label: tr('Im {FOLDER_APP} zeigen', { FOLDER_APP }), action: () => showFolder(path) },
+      { label: tr('Pfad kopieren'), action: () => copy(path, tr('Pfad')) },
       ...(after.length ? [{ sep: true } as MenuItem, ...after] : []),
     ])
   }
 
   function workingFileMenu(f: FileChange, staged: boolean, e: MouseEvent) {
     const extra: MenuItem[] = staged
-      ? [{ label: 'Unstage', action: () => run('Unstage…', () => unwrap(api.unstage([f.path]))) }]
+      ? [{ label: tr('Unstage'), action: () => run(tr('Unstage…'), () => unwrap(api.unstage([f.path]))) }]
       : [
-          { label: 'Stage', action: () => run('Stage…', () => unwrap(api.stage([f.path]))) },
-          { label: 'Änderungen verwerfen…', danger: true, action: () => discard(f) },
+          { label: tr('Stage'), action: () => run(tr('Stage…'), () => unwrap(api.stage([f.path]))) },
+          { label: tr('Änderungen verwerfen…'), danger: true, action: () => discard(f) },
         ]
     fileMenu(f.path, e, [...extra, { sep: true }], f.code === '?' ? ignoreItems(f.path) : [])
   }
@@ -730,24 +731,24 @@
   const pickMany = () => {
     const r = multiRange
     if (!r) return
-    run('Cherry-Pick…', () => unwrap(api.cherryPickMany(r.sorted)), `${r.sorted.length} Commits übernommen`)
+    run(tr('Cherry-Pick…'), () => unwrap(api.cherryPickMany(r.sorted)), tr('{n} Commits übernommen', { n: r.sorted.length }))
   }
   async function revertMany() {
     const r = multiRange
     if (!r) return
-    const ok = await api.confirm(`${r.sorted.length} Commits revertieren?`, 'Für jeden Commit entsteht ein Revert-Commit, der neueste zuerst.', 'Revertieren')
-    if (ok) run('Revert…', () => unwrap(api.revertMany([...r.sorted].reverse())), `${r.sorted.length} Commits revertiert`)
+    const ok = await api.confirm(tr('{n} Commits revertieren?', { n: r.sorted.length }), tr('Für jeden Commit entsteht ein Revert-Commit, der neueste zuerst.'), tr('Revertieren'))
+    if (ok) run(tr('Revert…'), () => unwrap(api.revertMany([...r.sorted].reverse())), tr('{n} Commits revertiert', { n: r.sorted.length }))
   }
   function squashMany() {
     const r = multiRange
     if (!r || !current) return
     const first = multiCommits[0]
     prompt = {
-      title: `${r.sorted.length} Commits zusammenfassen`,
-      hint: 'Die Commits werden zu einem einzigen zusammengefasst. „Rückgängig“ stellt sie wieder her.',
-      placeholder: 'Commit-Nachricht',
+      title: tr('{n} Commits zusammenfassen', { n: r.sorted.length }),
+      hint: tr('Die Commits werden zu einem einzigen zusammengefasst. „Rückgängig“ stellt sie wieder her.'),
+      placeholder: tr('Commit-Nachricht'),
       initial: first?.subject ?? '',
-      okLabel: 'Zusammenfassen',
+      okLabel: tr('Zusammenfassen'),
       onSubmit: async (message) => {
         if (!message) return
         const plan = await unwrap(api.rebasePlan(r.sorted[0])).catch((e) => (toast((e as Error).message), null))
@@ -776,32 +777,32 @@
     load: () => unwrap(api.reflog()),
     onRestore: (b: DeletedBranch) => {
       reflogOpen = false
-      run('Branch…', () => unwrap(api.createBranch(b.name, false, b.hash)), `Branch ${b.name} wiederhergestellt`)
+      run(tr('Branch…'), () => unwrap(api.createBranch(b.name, false, b.hash)), tr('Branch {name} wiederhergestellt', { name: b.name }))
     },
     onBranch: (e: ReflogEntry) => {
       reflogOpen = false
       prompt = {
-        title: `Branch auf ${e.hash.slice(0, 7)} erstellen`,
-        placeholder: 'z. B. rettung/alter-stand',
-        okLabel: 'Erstellen',
-        checkbox: 'Direkt auschecken',
-        onSubmit: (name, co) => run('Branch…', () => unwrap(api.createBranch(name, co, e.hash)), `Branch ${name} erstellt`),
+        title: tr('Branch auf {p0} erstellen', { p0: e.hash.slice(0, 7) }),
+        placeholder: tr('z. B. rettung/alter-stand'),
+        okLabel: tr('Erstellen'),
+        checkbox: tr('Direkt auschecken'),
+        onSubmit: (name, co) => run(tr('Branch…'), () => unwrap(api.createBranch(name, co, e.hash)), tr('Branch {name} erstellt', { name })),
       }
     },
     onCheckout: (e: ReflogEntry) => {
       reflogOpen = false
-      run('Checkout…', () => unwrap(api.checkoutCommit(e.hash)), `${e.hash.slice(0, 7)} ausgecheckt`)
+      run(tr('Checkout…'), () => unwrap(api.checkoutCommit(e.hash)), tr('{p0} ausgecheckt', { p0: e.hash.slice(0, 7) }))
     },
     onReset: async (e: ReflogEntry) => {
       const target = current ? `„${current}“` : 'HEAD'
       const ok = await api.confirm(
-        `${target} auf ${e.hash.slice(0, 7)} zurücksetzen?`,
-        'Nicht committete Änderungen gehen verloren (reset --hard). Mit „Rückgängig“ lässt sich der Branch zurückholen.',
-        'Zurücksetzen'
+        tr('{target} auf {p0} zurücksetzen?', { target, p0: e.hash.slice(0, 7) }),
+        tr('Nicht committete Änderungen gehen verloren (reset --hard). Mit „Rückgängig“ lässt sich der Branch zurückholen.'),
+        tr('Zurücksetzen')
       )
       if (!ok) return
       reflogOpen = false
-      run('Reset…', () => unwrap(api.reset(e.hash, 'hard')), `Auf ${e.hash.slice(0, 7)} zurückgesetzt`)
+      run(tr('Reset…'), () => unwrap(api.reset(e.hash, 'hard')), tr('Auf {p0} zurückgesetzt', { p0: e.hash.slice(0, 7) }))
     },
     onShow: (hash: string) => {
       reflogOpen = false
@@ -835,95 +836,95 @@
   }
 
   const checkout = (b: BranchInfo) =>
-    run('Checkout…', () => unwrap(api.checkout(b.name, b.remote)), `Ausgecheckt: ${b.remote ? b.name.split('/').slice(1).join('/') : b.name}`)
+    run(tr('Checkout…'), () => unwrap(api.checkout(b.name, b.remote)), tr('Ausgecheckt: {name}', { name: b.remote ? b.name.split('/').slice(1).join('/') : b.name }))
 
   const newBranch = () =>
     (prompt = {
-      title: 'Neuer Branch',
-      placeholder: 'z. B. feature/neues-feature',
-      okLabel: 'Erstellen',
-      checkbox: 'Direkt auschecken',
-      onSubmit: (name, co) => run('Branch…', () => unwrap(api.createBranch(name, co)), `Branch ${name} erstellt`),
+      title: tr('Neuer Branch'),
+      placeholder: tr('z. B. feature/neues-feature'),
+      okLabel: tr('Erstellen'),
+      checkbox: tr('Direkt auschecken'),
+      onSubmit: (name, co) => run(tr('Branch…'), () => unwrap(api.createBranch(name, co)), tr('Branch {name} erstellt', { name })),
     })
 
   const stash = () =>
     (prompt = {
-      title: 'Änderungen stashen',
-      placeholder: 'Nachricht (optional)',
-      okLabel: 'Stash',
-      onSubmit: (msg) => run('Stash…', () => unwrap(api.stash(msg)), 'Änderungen gestasht'),
+      title: tr('Änderungen stashen'),
+      placeholder: tr('Nachricht (optional)'),
+      okLabel: tr('Stash'),
+      onSubmit: (msg) => run(tr('Stash…'), () => unwrap(api.stash(msg)), tr('Änderungen gestasht')),
     })
 
   const clone = () =>
     (prompt = {
-      title: 'Repository klonen',
+      title: tr('Repository klonen'),
       placeholder: 'https://github.com/user/repo.git',
-      okLabel: 'Zielordner wählen…',
+      okLabel: tr('Zielordner wählen…'),
       onSubmit: (url) => openRepo(() => unwrap(api.clone(url))),
     })
 
   async function discard(f: FileChange) {
     const ok = await api.confirm(
-      `Änderungen an „${f.path}“ verwerfen?`,
-      f.code === '?' ? 'Die neue Datei wird gelöscht.' : 'Die Änderungen gehen verloren.',
-      'Verwerfen'
+      tr('Änderungen an „{path}“ verwerfen?', { path: f.path }),
+      f.code === '?' ? tr('Die neue Datei wird gelöscht.') : tr('Die Änderungen gehen verloren.'),
+      tr('Verwerfen')
     )
-    if (ok) run('Verwerfe…', () => unwrap(api.discard(f)))
+    if (ok) run(tr('Verwerfe…'), () => unwrap(api.discard(f)))
   }
 
   async function deleteBranch(b: BranchInfo) {
-    const ok = await api.confirm(`Branch „${b.name}“ löschen?`, 'Nur möglich, wenn er vollständig gemergt ist.', 'Löschen')
-    if (ok) run('Lösche…', () => unwrap(api.deleteBranch(b.name)), `Branch ${b.name} gelöscht`)
+    const ok = await api.confirm(tr('Branch „{name}“ löschen?', { name: b.name }), tr('Nur möglich, wenn er vollständig gemergt ist.'), tr('Löschen'))
+    if (ok) run(tr('Lösche…'), () => unwrap(api.deleteBranch(b.name)), tr('Branch {name} gelöscht', { name: b.name }))
   }
 
   async function merge(b: BranchInfo) {
-    const ok = await api.confirm(`„${b.name}“ in „${status?.branch}“ mergen?`, '', 'Mergen')
-    if (ok) run('Merge…', () => unwrap(api.merge(b.name)), `${b.name} gemergt`)
+    const ok = await api.confirm(tr('„{name}“ in „{branch}“ mergen?', { name: b.name, branch: status?.branch }), '', tr('Mergen'))
+    if (ok) run(tr('Merge…'), () => unwrap(api.merge(b.name)), `${b.name} gemergt`)
   }
 
   // ---- undo, partial staging, conflicts ------------------------------------
 
   const undo = () =>
-    run('Rückgängig…', async () => {
+    run(tr('Rückgängig…'), async () => {
       const label = await unwrap(api.undo())
-      toast(`Rückgängig gemacht: ${label}`, true)
+      toast(tr('Rückgängig gemacht: {label}', { label }), true)
     })
 
   async function applyPatch(patch: string, mode: PatchMode, what: string) {
     if (mode === 'discard') {
-      const ok = await api.confirm(`${what} verwerfen?`, 'Die Änderungen gehen verloren.', 'Verwerfen')
+      const ok = await api.confirm(tr('{what} verwerfen?', { what }), tr('Die Änderungen gehen verloren.'), tr('Verwerfen'))
       if (!ok) return
     }
-    const ok = await run('Übernehme…', () => unwrap(api.applyPatch(patch, mode)))
+    const ok = await run(tr('Übernehme…'), () => unwrap(api.applyPatch(patch, mode)))
     // Staging lines of a new file makes git track it: the rest is now a normal unstaged change.
     if (ok && file?.src.kind === 'working' && file.src.untracked) file = { ...file, src: { ...file.src, untracked: false } }
   }
 
   const resolve = (path: string, side: 'ours' | 'theirs') =>
-    run('Löse…', () => unwrap(api.resolveConflict(path, side)), `${path}: ${side === 'ours' ? 'unsere' : 'deren'} Version übernommen`)
+    run(tr('Löse…'), () => unwrap(api.resolveConflict(path, side)), tr('{path}: {p0} Version übernommen', { path, p0: side === 'ours' ? 'unsere' : 'deren' }))
 
   async function abortOp() {
     const op = status?.operation
     if (!op) return
-    const ok = await api.confirm(`${OP_LABEL[op]} abbrechen?`, 'Der Stand vor dem Start wird wiederhergestellt.', 'Abbrechen')
-    if (ok) run('Breche ab…', () => unwrap(api.abortOperation()), `${OP_LABEL[op]} abgebrochen`)
+    const ok = await api.confirm(tr('{op} abbrechen?', { op: OP_LABEL[op] }), tr('Der Stand vor dem Start wird wiederhergestellt.'), tr('Abbrechen'))
+    if (ok) run(tr('Breche ab…'), () => unwrap(api.abortOperation()), tr('{op} abgebrochen', { op: OP_LABEL[op] }))
   }
 
-  const continueOp = () => run('Fortsetzen…', () => unwrap(api.continueOperation()), 'Fortgesetzt')
+  const continueOp = () => run(tr('Fortsetzen…'), () => unwrap(api.continueOperation()), tr('Fortgesetzt'))
 
   // ---- AI commit messages -------------------------------------------------------
 
   function askAiKey(invalid: boolean) {
     prompt = {
-      title: invalid ? 'API-Schlüssel ungültig' : 'Anthropic-API-Schlüssel',
+      title: invalid ? tr('API-Schlüssel ungültig') : tr('Anthropic-API-Schlüssel'),
       hint: invalid
-        ? 'Der gespeicherte Schlüssel wurde abgelehnt. Bitte einen gültigen Schlüssel eingeben.'
-        : 'Für KI-Commit-Nachrichten. Wird im macOS-Schlüsselbund gespeichert. Leer speichern, um ihn zu entfernen.',
-      placeholder: 'sk-ant-…',
-      okLabel: 'Speichern',
+        ? tr('Der gespeicherte Schlüssel wurde abgelehnt. Bitte einen gültigen Schlüssel eingeben.')
+        : tr('Für KI-Commit-Nachrichten. Wird im macOS-Schlüsselbund gespeichert. Leer speichern, um ihn zu entfernen.'),
+      placeholder: tr('sk-ant-…'),
+      okLabel: tr('Speichern'),
       secret: true,
       allowEmpty: true,
-      onSubmit: (key) => run('Speichere…', () => unwrap(api.setAiKey(key)), key ? 'API-Schlüssel gespeichert' : 'API-Schlüssel entfernt'),
+      onSubmit: (key) => run(tr('Speichere…'), () => unwrap(api.setAiKey(key)), key ? tr('API-Schlüssel gespeichert') : tr('API-Schlüssel entfernt')),
     }
   }
 
@@ -932,10 +933,10 @@
       const r = await unwrap(api.aiCommitMessage(amend))
       if ('needKey' in r) {
         askAiKey(r.invalid)
-        toast(r.invalid ? 'Der API-Schlüssel wurde abgelehnt.' : 'Für KI-Nachrichten wird ein Anthropic-API-Schlüssel benötigt.')
+        toast(r.invalid ? tr('Der API-Schlüssel wurde abgelehnt.') : tr('Für KI-Nachrichten wird ein Anthropic-API-Schlüssel benötigt.'))
         return null
       }
-      if (r.truncated) toast('Sehr großer Diff – Claude hat nur den Anfang und die Dateiübersicht gesehen.', true)
+      if (r.truncated) toast(tr('Sehr großer Diff – Claude hat nur den Anfang und die Dateiübersicht gesehen.'), true)
       return r
     } catch (e) {
       toast((e as Error).message)
@@ -948,7 +949,7 @@
     if (!('needKey' in r)) return true
     const invalid = !!(r as { invalid?: boolean }).invalid
     askAiKey(invalid)
-    toast(invalid ? 'Der API-Schlüssel wurde abgelehnt.' : 'Für KI-Funktionen wird ein Anthropic-API-Schlüssel benötigt.')
+    toast(invalid ? tr('Der API-Schlüssel wurde abgelehnt.') : tr('Für KI-Funktionen wird ein Anthropic-API-Schlüssel benötigt.'))
     return false
   }
 
@@ -966,7 +967,7 @@
   }
 
   const applySplit = (commits: SplitCommit[]) =>
-    run('Commits…', () => unwrap(api.applySplit(commits)), commits.length === 1 ? 'Commit erstellt' : `${commits.length} Commits erstellt`)
+    run(tr('Commits…'), () => unwrap(api.applySplit(commits)), commits.length === 1 ? tr('Commit erstellt') : tr('{n} Commits erstellt', { n: commits.length }))
 
   async function aiConflict(path: string): Promise<string | null> {
     try {
@@ -979,11 +980,11 @@
   }
 
   async function aiSummarize(spec: SummarySpec, title: string) {
-    busy = 'Claude fasst zusammen…'
+    busy = tr('Claude fasst zusammen…')
     try {
       const r = await unwrap(api.aiSummarize(spec))
       if (keyOk(r) && 'text' in r)
-        textOut = { title, text: r.text, hint: r.truncated ? 'Großer Diff – Claude hat nur einen Teil davon gesehen, dazu alle Commit-Nachrichten.' : 'Von Claude geschrieben – vor dem Verwenden prüfen.' }
+        textOut = { title, text: r.text, hint: r.truncated ? tr('Großer Diff – Claude hat nur einen Teil davon gesehen, dazu alle Commit-Nachrichten.') : tr('Von Claude geschrieben – vor dem Verwenden prüfen.') }
     } catch (e) {
       toast((e as Error).message)
     } finally {
@@ -994,10 +995,10 @@
   // ---- interactive rebase -----------------------------------------------------------
 
   async function startRebase(c: Commit) {
-    if (!current) return toast('Interaktiver Rebase braucht einen ausgecheckten Branch.')
+    if (!current) return toast(tr('Interaktiver Rebase braucht einen ausgecheckten Branch.'))
     try {
       const list = await unwrap(api.rebasePlan(c.hash))
-      if (list.length === 0) return toast('Keine Commits zum Umsortieren.')
+      if (list.length === 0) return toast(tr('Keine Commits zum Umsortieren.'))
       rebase = { from: c.hash, branch: current, commits: list }
     } catch (e) {
       toast((e as Error).message)
@@ -1005,7 +1006,7 @@
   }
 
   const doRebase = (from: string, steps: RebaseStep[]) =>
-    run('Rebase…', () => unwrap(api.interactiveRebase(from, steps)), 'Rebase abgeschlossen')
+    run(tr('Rebase…'), () => unwrap(api.interactiveRebase(from, steps)), tr('Rebase abgeschlossen'))
 
   // ---- worktrees, GitHub ---------------------------------------------------------------
 
@@ -1014,41 +1015,41 @@
     const parent = repo.path.replace(/[\\/][^\\/]+$/, '')
     const exists = (b: string) => localSet.has(b)
     prompt = {
-      title: branch ? `„${branch}“ als Worktree auschecken` : 'Neuer Worktree',
+      title: branch ? tr('„{branch}“ als Worktree auschecken', { branch }) : tr('Neuer Worktree'),
       hint: branch
-        ? 'Ein zweiter Ordner mit diesem Branch – gleichzeitig mit dem aktuellen bearbeitbar.'
-        : 'Name eines bestehenden oder neuen Branches. Der Ordner entsteht neben dem Repository.',
-      placeholder: 'z. B. feature/neues-feature',
+        ? tr('Ein zweiter Ordner mit diesem Branch – gleichzeitig mit dem aktuellen bearbeitbar.')
+        : tr('Name eines bestehenden oder neuen Branches. Der Ordner entsteht neben dem Repository.'),
+      placeholder: tr('z. B. feature/neues-feature'),
       initial: branch ?? '',
-      okLabel: 'Worktree anlegen',
+      okLabel: tr('Worktree anlegen'),
       onSubmit: (name) => {
         const b = name.trim()
         if (!b) return
         const path = `${parent}/${repo!.name}-${b.replace(/[^\w.-]+/g, '-')}`
-        run('Worktree…', async () => {
+        run(tr('Worktree…'), async () => {
           await unwrap(api.addWorktree(path, b, !exists(b)))
           await openRepo(() => unwrap(api.open(path)))
-        }, `Worktree ${b} angelegt`)
+        }, tr('Worktree {b} angelegt', { b }))
       },
     }
   }
 
   function worktreeMenu(w: Worktree, e: MouseEvent) {
-    const items: MenuItem[] = [{ label: 'Pfad kopieren', action: () => copy(w.path, 'Pfad') }]
+    const items: MenuItem[] = [{ label: tr('Pfad kopieren'), action: () => copy(w.path, tr('Pfad')) }]
     if (!w.current) {
-      items.unshift({ label: 'Als Tab öffnen', action: () => openRepo(() => unwrap(api.open(w.path))) }, { sep: true })
+      items.unshift({ label: tr('Als Tab öffnen'), action: () => openRepo(() => unwrap(api.open(w.path))) }, { sep: true })
       items.push(
         { sep: true },
         {
-          label: 'Worktree entfernen…',
+          label: tr('Worktree entfernen…'),
           danger: true,
           disabled: w.locked,
           action: async () => {
-            const ok = await api.confirm(`Worktree „${w.path}“ entfernen?`, 'Der Ordner wird gelöscht. Nur möglich ohne uncommittete Änderungen; der Branch bleibt.', 'Entfernen')
+            const ok = await api.confirm(tr('Worktree „{path}“ entfernen?', { path: w.path }), tr('Der Ordner wird gelöscht. Nur möglich ohne uncommittete Änderungen; der Branch bleibt.'), tr('Entfernen'))
             if (!ok) return
             const open = tabsInfo.tabs.find((t) => t.path === w.path)
             if (open) await closeTab(open.path)
-            run('Entferne…', () => unwrap(api.removeWorktree(w.path)), 'Worktree entfernt')
+            run(tr('Entferne…'), () => unwrap(api.removeWorktree(w.path)), tr('Worktree entfernt'))
           },
         }
       )
@@ -1056,75 +1057,75 @@
     openMenu(e, items)
   }
 
-  const openUrl = (url: string) => run('Öffne…', () => unwrap(api.openUrl(url)))
+  const openUrl = (url: string) => run(tr('Öffne…'), () => unwrap(api.openUrl(url)))
 
   function pullMenu(pr: PullRequest, e: MouseEvent) {
     const remoteName = refs.branches.find((b) => b.remote && b.name.endsWith('/' + pr.branch))
     openMenu(e, [
       { heading: `#${pr.number} ${pr.branch} → ${pr.base}` },
-      { label: 'Auf GitHub öffnen', action: () => openUrl(pr.url) },
-      ...(remoteName ? [{ label: 'Branch auschecken', action: () => checkout(remoteName) }] : []),
-      { label: 'Link kopieren', action: () => copy(pr.url, 'Link') },
+      { label: tr('Auf GitHub öffnen'), action: () => openUrl(pr.url) },
+      ...(remoteName ? [{ label: tr('Branch auschecken'), action: () => checkout(remoteName) }] : []),
+      { label: tr('Link kopieren'), action: () => copy(pr.url, tr('Link')) },
     ])
   }
 
   // ---- network actions with progress ---------------------------------------------
 
-  const fetchNow = () => run('Fetch…', async () => (await unwrap(api.fetch()), loadGithub()), 'Fetch abgeschlossen')
-  const PULL_LABEL = { ff: 'Pull', rebase: 'Pull mit Rebase', merge: 'Pull mit Merge' } as const
-  const pullNow = (mode: PullMode = prefs.pullMode) => run(`${PULL_LABEL[mode]}…`, () => unwrap(api.pull(mode)), `${PULL_LABEL[mode]} abgeschlossen`)
-  const pushNow = () => run('Push…', async () => (await unwrap(api.push()), loadGithub()), 'Push abgeschlossen')
+  const fetchNow = () => run(tr('Fetch…'), async () => (await unwrap(api.fetch()), loadGithub()), tr('Fetch abgeschlossen'))
+  const PULL_LABEL = $derived({ ff: tr('Pull'), rebase: tr('Pull mit Rebase'), merge: tr('Pull mit Merge') } as const)
+  const pullNow = (mode: PullMode = prefs.pullMode) => run(`${PULL_LABEL[mode]}…`, () => unwrap(api.pull(mode)), tr('{label} abgeschlossen', { label: PULL_LABEL[mode] }))
+  const pushNow = () => run(tr('Push…'), async () => (await unwrap(api.push()), loadGithub()), tr('Push abgeschlossen'))
   async function forcePush() {
     const ok = await api.confirm(
-      `„${current ?? 'HEAD'}“ auf dem Remote überschreiben?`,
-      'Force-Push mit Lease: Der Remote-Branch wird durch deinen ersetzt – aber nur, wenn dort seit deinem letzten Fetch niemand etwas gepusht hat. So gehen keine fremden Commits verloren.',
-      'Überschreiben'
+      tr('„{p0}“ auf dem Remote überschreiben?', { p0: current ?? 'HEAD' }),
+      tr('Force-Push mit Lease: Der Remote-Branch wird durch deinen ersetzt – aber nur, wenn dort seit deinem letzten Fetch niemand etwas gepusht hat. So gehen keine fremden Commits verloren.'),
+      tr('Überschreiben')
     )
-    if (ok) run('Force-Push…', async () => (await unwrap(api.push(true)), loadGithub()), 'Force-Push abgeschlossen')
+    if (ok) run(tr('Force-Push…'), async () => (await unwrap(api.push(true)), loadGithub()), tr('Force-Push abgeschlossen'))
   }
-  const pushTags = (name: string | null) => run('Push…', () => unwrap(api.pushTags(name)), name ? `Tag ${name} gepusht` : 'Alle Tags gepusht')
+  const pushTags = (name: string | null) => run(tr('Push…'), () => unwrap(api.pushTags(name)), name ? tr('Tag {name} gepusht', { name }) : tr('Alle Tags gepusht'))
 
   function pullMenu2(e: MouseEvent) {
     openMenu(e, [
-      { heading: 'Pull' },
-      { label: 'Nur Fast-Forward', action: () => pullNow('ff') },
-      { label: 'Mit Rebase (lokale Commits obendrauf)', action: () => pullNow('rebase') },
-      { label: 'Mit Merge (Merge-Commit)', action: () => pullNow('merge') },
+      { heading: tr('Pull') },
+      { label: tr('Nur Fast-Forward'), action: () => pullNow('ff') },
+      { label: tr('Mit Rebase (lokale Commits obendrauf)'), action: () => pullNow('rebase') },
+      { label: tr('Mit Merge (Merge-Commit)'), action: () => pullNow('merge') },
       { sep: true },
-      { label: 'Standard in den Einstellungen festlegen…', action: () => (settings = 'general') },
+      { label: tr('Standard in den Einstellungen festlegen…'), action: () => (settings = 'general') },
     ])
   }
   function pushMenu(e: MouseEvent) {
     openMenu(e, [
-      { label: 'Push', action: pushNow },
-      { label: 'Force-Push (mit Lease)…', disabled: !current, action: forcePush },
+      { label: tr('Push'), action: pushNow },
+      { label: tr('Force-Push (mit Lease)…'), disabled: !current, action: forcePush },
       { sep: true },
-      { label: 'Alle Tags pushen', disabled: refs.tags.length === 0, action: () => pushTags(null) },
+      { label: tr('Alle Tags pushen'), disabled: refs.tags.length === 0, action: () => pushTags(null) },
       { sep: true },
-      { label: '🔍 KI-Review der ungepushten Commits', action: () => reviewNow('unpushed') },
+      { label: tr('🔍 KI-Review der ungepushten Commits'), action: () => reviewNow('unpushed') },
     ])
   }
 
   // ---- open in editor, terminal, file manager ------------------------------------------
 
-  const FOLDER_APP = isMac ? 'Finder' : api.platform === 'win32' ? 'Explorer' : 'Dateimanager'
-  const openEditor = (path?: string) => run('Öffne…', () => unwrap(api.openInEditor(path)))
-  const openTerminal = () => run('Öffne…', () => unwrap(api.openTerminal()))
-  const showFolder = (path?: string) => run('Öffne…', () => unwrap(api.showInFolder(path)))
+  const FOLDER_APP = $derived(isMac ? tr('Finder') : api.platform === 'win32' ? tr('Explorer') : tr('Dateimanager'))
+  const openEditor = (path?: string) => run(tr('Öffne…'), () => unwrap(api.openInEditor(path)))
+  const openTerminal = () => run(tr('Öffne…'), () => unwrap(api.openTerminal()))
+  const showFolder = (path?: string) => run(tr('Öffne…'), () => unwrap(api.showInFolder(path)))
 
   function tabMenu(t: RepoInfo, e: MouseEvent) {
     const isActive = t.path === repo?.path
     openMenu(e, [
       ...(isActive
         ? [
-            { label: 'Im Editor öffnen', action: () => openEditor() },
-            { label: 'Terminal hier öffnen', action: openTerminal },
-            { label: `Im ${FOLDER_APP} zeigen`, action: () => showFolder() },
+            { label: tr('Im Editor öffnen'), action: () => openEditor() },
+            { label: tr('Terminal hier öffnen'), action: openTerminal },
+            { label: tr('Im {FOLDER_APP} zeigen', { FOLDER_APP }), action: () => showFolder() },
             { sep: true } as MenuItem,
           ]
-        : [{ label: 'Wechseln', action: () => switchTab(t.path) }, { sep: true } as MenuItem]),
-      { label: 'Pfad kopieren', action: () => copy(t.path, 'Pfad') },
-      { label: 'Tab schließen', action: () => closeTab(t.path) },
+        : [{ label: tr('Wechseln'), action: () => switchTab(t.path) }, { sep: true } as MenuItem]),
+      { label: tr('Pfad kopieren'), action: () => copy(t.path, tr('Pfad')) },
+      { label: tr('Tab schließen'), action: () => closeTab(t.path) },
     ])
   }
 
@@ -1134,12 +1135,12 @@
     const name = path.split('/').pop() ?? path
     const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : ''
     const ext = /\.[^./]+$/.exec(name)?.[0]
-    const ign = (pattern: string) => run('Ignoriere…', () => unwrap(api.ignore(pattern)), `„${pattern}“ in .gitignore eingetragen`)
-    const items: MenuItem[] = [{ heading: 'Zu .gitignore hinzufügen' }, { label: `Diese Datei (/${path})`, action: () => ign(`/${path}`) }]
-    if (ext) items.push({ label: `Alle *${ext}-Dateien`, action: () => ign(`*${ext}`) })
-    if (dir) items.push({ label: `Ordner ${dir}`, action: () => ign(`/${dir}`) })
+    const ign = (pattern: string) => run(tr('Ignoriere…'), () => unwrap(api.ignore(pattern)), tr('„{pattern}“ in .gitignore eingetragen', { pattern }))
+    const items: MenuItem[] = [{ heading: tr('Zu .gitignore hinzufügen') }, { label: tr('Diese Datei (/{path})', { path }), action: () => ign(`/${path}`) }]
+    if (ext) items.push({ label: tr('Alle *{ext}-Dateien', { ext }), action: () => ign(`*${ext}`) })
+    if (dir) items.push({ label: tr('Ordner {dir}', { dir }), action: () => ign(`/${dir}`) })
     if (lfs?.installed && ext)
-      items.push({ sep: true }, { label: `*${ext} mit Git LFS verfolgen`, action: () => run('LFS…', () => unwrap(api.lfsTrack(`*${ext}`)), `*${ext} wird mit LFS verfolgt`) })
+      items.push({ sep: true }, { label: tr('*{ext} mit Git LFS verfolgen', { ext }), action: () => run(tr('LFS…'), () => unwrap(api.lfsTrack(`*${ext}`)), tr('*{ext} wird mit LFS verfolgt', { ext })) })
     return items
   }
 
@@ -1147,11 +1148,11 @@
 
   const bisect = $derived(status?.bisect ?? null)
   const bisectStart = (bad: string, good?: string) =>
-    run('Bisect…', () => unwrap(api.bisectStart(bad, good)), good ? 'Bisect gestartet – teste den ausgecheckten Commit' : 'Bisect gestartet – markiere jetzt einen guten Commit')
-  const MARK = { good: 'gut', bad: 'schlecht', skip: 'übersprungen' } as const
+    run(tr('Bisect…'), () => unwrap(api.bisectStart(bad, good)), good ? tr('Bisect gestartet – teste den ausgecheckten Commit') : tr('Bisect gestartet – markiere jetzt einen guten Commit'))
+  const MARK = $derived({ good: tr('gut'), bad: tr('schlecht'), skip: tr('übersprungen') } as const)
   const bisectMark = (what: 'good' | 'bad' | 'skip', hash?: string) =>
-    run('Bisect…', () => unwrap(api.bisectMark(what, hash)), `${hash ? hash.slice(0, 7) : 'Commit'} als ${MARK[what]} markiert`)
-  const bisectReset = () => run('Bisect…', () => unwrap(api.bisectReset()), 'Bisect beendet')
+    run(tr('Bisect…'), () => unwrap(api.bisectMark(what, hash)), tr('{p0} als {p1} markiert', { p0: hash ? hash.slice(0, 7) : tr('Commit'), p1: MARK[what] }))
+  const bisectReset = () => run(tr('Bisect…'), () => unwrap(api.bisectReset()), tr('Bisect beendet'))
   const bisectCount = $derived(bisect ? bisect.candidates.filter((c) => !bisect.skipped.includes(c)).length : 0)
 
   // ---- code search (pickaxe) -------------------------------------------------------------
@@ -1207,7 +1208,7 @@
       if ('needKey' in r) {
         keyOk(r)
         if (r.findings?.length) {
-          reviewResult = { summary: 'Ohne API-Schlüssel nur die lokale Prüfung auf Secrets.', findings: r.findings, scope: { kind: 'staged' }, truncated: false }
+          reviewResult = { summary: tr('Ohne API-Schlüssel nur die lokale Prüfung auf Secrets.'), findings: r.findings, scope: { kind: 'staged' }, truncated: false }
           setTab('changes')
         }
         return
@@ -1216,7 +1217,7 @@
       activeFinding = null
       if (!showRight) toggleRight()
       setTab('changes')
-      if (r.findings.length === 0) toast('KI-Review: nichts gefunden', true)
+      if (r.findings.length === 0) toast(tr('KI-Review: nichts gefunden'), true)
     } catch (e) {
       toast((e as Error).message)
     } finally {
@@ -1240,10 +1241,10 @@
   }
 
   async function explainNow(spec: ExplainSpec, title: string) {
-    busy = 'Claude erklärt…'
+    busy = tr('Claude erklärt…')
     try {
       const r = await unwrap(api.aiExplain(spec))
-      if (keyOk(r) && 'text' in r) textOut = { title, text: r.text, hint: 'Von Claude geschrieben, aus Commit, Diff und Pull Request – vor dem Verwenden prüfen.' }
+      if (keyOk(r) && 'text' in r) textOut = { title, text: r.text, hint: tr('Von Claude geschrieben, aus Commit, Diff und Pull Request – vor dem Verwenden prüfen.') }
     } catch (e) {
       toast((e as Error).message)
     } finally {
@@ -1252,16 +1253,16 @@
   }
 
   const explainLine = (l: BlameLine, rev: string | null, path: string) =>
-    explainNow({ kind: 'line', path, line: l.line, hash: l.hash, ...(rev ? { rev } : {}) }, `Was ist hier passiert? ${path.split('/').pop()}:${l.line}`)
+    explainNow({ kind: 'line', path, line: l.line, hash: l.hash, ...(rev ? { rev } : {}) }, tr('Was ist hier passiert? {p0}:{line}', { p0: path.split('/').pop(), line: l.line }))
 
   function blameLineMenu(l: BlameLine, rev: string | null, path: string, e: MouseEvent) {
     const zero = /^0+$/.test(l.hash)
     openMenu(e, [
-      { heading: zero ? 'Noch nicht committet' : `${l.hash.slice(0, 7)} · ${l.author}` },
-      { label: '✨ Was ist hier passiert?', disabled: zero, action: () => explainLine(l, rev, path) },
-      { label: 'Commit im Verlauf zeigen', disabled: zero, action: () => selectAndShow(l.hash) },
-      { label: 'SHA kopieren', disabled: zero, action: () => copy(l.hash, 'SHA') },
-      { label: 'Zeile kopieren', action: () => copy(l.text, 'Zeile') },
+      { heading: zero ? tr('Noch nicht committet') : `${l.hash.slice(0, 7)} · ${l.author}` },
+      { label: tr('✨ Was ist hier passiert?'), disabled: zero, action: () => explainLine(l, rev, path) },
+      { label: tr('Commit im Verlauf zeigen'), disabled: zero, action: () => selectAndShow(l.hash) },
+      { label: tr('SHA kopieren'), disabled: zero, action: () => copy(l.hash, 'SHA') },
+      { label: tr('Zeile kopieren'), action: () => copy(l.text, tr('Zeile')) },
     ])
   }
 
@@ -1290,10 +1291,10 @@
   }
 
   async function submitPr(pr: NewPullRequest): Promise<boolean> {
-    busy = 'Pull Request…'
+    busy = tr('Pull Request…')
     try {
       const created = await unwrap(api.createPullRequest(pr))
-      toast(`Pull Request #${created.number} erstellt`, true, { actions: [{ label: 'Auf GitHub öffnen', run: () => openUrl(created.url) }] })
+      toast(tr('Pull Request #{number} erstellt', { number: created.number }), true, { actions: [{ label: tr('Auf GitHub öffnen'), run: () => openUrl(created.url) }] })
       loadGithub()
       return true
     } catch (e) {
@@ -1308,79 +1309,79 @@
   // ---- command palette --------------------------------------------------------------
 
   const commands = $derived.by((): Command[] => {
-    const A = 'Aktion'
+    const A = tr('Aktion')
     const list: Command[] = [
-      { group: A, label: 'Repository öffnen…', run: () => openRepo(() => unwrap(api.openDialog())) },
-      { group: A, label: 'Repository klonen…', run: clone },
-      { group: A, label: 'Neuer Tab (Startseite)', run: newTab },
+      { group: A, label: tr('Repository öffnen…'), run: () => openRepo(() => unwrap(api.openDialog())) },
+      { group: A, label: tr('Repository klonen…'), run: clone },
+      { group: A, label: tr('Neuer Tab (Startseite)'), run: newTab },
     ]
     if (repo) {
       list.push(
-        { group: A, label: showLeft ? 'Linkes Panel ausblenden' : 'Linkes Panel einblenden', hint: isMac ? '⌘B' : 'Strg+B', run: toggleLeft },
-        { group: A, label: showRight ? 'Rechtes Panel ausblenden' : 'Rechtes Panel einblenden', hint: isMac ? '⌥⌘B' : 'Strg+Alt+B', run: toggleRight },
-        { group: A, label: 'Fetch', hint: 'alle Remotes', run: fetchNow },
-        { group: A, label: 'Pull', hint: PULL_LABEL[prefs.pullMode], run: () => pullNow() },
-        { group: A, label: 'Pull mit Rebase', run: () => pullNow('rebase') },
-        { group: A, label: 'Pull mit Merge', run: () => pullNow('merge') },
-        { group: A, label: 'Push', run: pushNow },
-        { group: A, label: 'Force-Push (mit Lease)…', run: forcePush },
-        { group: A, label: 'Alle Tags pushen', run: () => pushTags(null) },
-        { group: A, label: 'Im Editor öffnen', hint: repo.name, run: () => openEditor() },
-        { group: A, label: 'Terminal öffnen', hint: repo.name, run: openTerminal },
-        { group: A, label: `Im ${FOLDER_APP} zeigen`, hint: repo.name, run: () => showFolder() },
-        { group: A, label: 'KI-Review der gestagten Änderungen', run: () => reviewNow('staged') },
-        { group: A, label: 'KI-Review der ungepushten Commits', hint: 'vor dem Push', run: () => reviewNow('unpushed') },
-        { group: A, label: searchMode === 'text' ? 'Code-Suche: wann kam ein Text rein oder raus?' : 'Normale Suche', hint: 'git log -S', run: () => (searchMode = searchMode === 'text' ? 'string' : 'text') },
-        { group: A, label: 'Neuer Branch…', run: newBranch },
-        { group: A, label: 'Änderungen stashen…', run: stash },
-        { group: A, label: 'Einstellungen…', hint: isMac ? '⌘,' : 'Strg+,', run: () => (settings = 'general') },
-        { group: A, label: 'Zeitmaschine (Reflog)', hint: 'verlorene Commits und gelöschte Branches', run: () => (reflogOpen = true) },
-        { group: A, label: 'Rückgängig', hint: status?.undo ?? 'nichts', run: () => status?.undo && undo() },
-        { group: A, label: 'Änderungen in Commits aufteilen (KI)', run: aiSplit },
-        { group: A, label: 'Änderungen anzeigen', run: () => setTab('changes') },
-        { group: A, label: 'Neuer Worktree…', run: () => addWorktree() },
-        { group: A, label: autoFetch ? 'Automatischen Fetch ausschalten' : 'Automatischen Fetch einschalten', run: toggleAutoFetch },
-        { group: A, label: `Tab schließen: ${repo.name}`, run: () => closeTab(repo!.path) },
+        { group: A, label: showLeft ? tr('Linkes Panel ausblenden') : tr('Linkes Panel einblenden'), hint: isMac ? '⌘B' : tr('Strg+B'), run: toggleLeft },
+        { group: A, label: showRight ? tr('Rechtes Panel ausblenden') : tr('Rechtes Panel einblenden'), hint: isMac ? '⌥⌘B' : tr('Strg+Alt+B'), run: toggleRight },
+        { group: A, label: tr('Fetch'), hint: tr('alle Remotes'), run: fetchNow },
+        { group: A, label: tr('Pull'), hint: PULL_LABEL[prefs.pullMode], run: () => pullNow() },
+        { group: A, label: tr('Pull mit Rebase'), run: () => pullNow('rebase') },
+        { group: A, label: tr('Pull mit Merge'), run: () => pullNow('merge') },
+        { group: A, label: tr('Push'), run: pushNow },
+        { group: A, label: tr('Force-Push (mit Lease)…'), run: forcePush },
+        { group: A, label: tr('Alle Tags pushen'), run: () => pushTags(null) },
+        { group: A, label: tr('Im Editor öffnen'), hint: repo.name, run: () => openEditor() },
+        { group: A, label: tr('Terminal öffnen'), hint: repo.name, run: openTerminal },
+        { group: A, label: tr('Im {FOLDER_APP} zeigen', { FOLDER_APP }), hint: repo.name, run: () => showFolder() },
+        { group: A, label: tr('KI-Review der gestagten Änderungen'), run: () => reviewNow('staged') },
+        { group: A, label: tr('KI-Review der ungepushten Commits'), hint: tr('vor dem Push'), run: () => reviewNow('unpushed') },
+        { group: A, label: searchMode === 'text' ? tr('Code-Suche: wann kam ein Text rein oder raus?') : tr('Normale Suche'), hint: tr('git log -S'), run: () => (searchMode = searchMode === 'text' ? 'string' : 'text') },
+        { group: A, label: tr('Neuer Branch…'), run: newBranch },
+        { group: A, label: tr('Änderungen stashen…'), run: stash },
+        { group: A, label: tr('Einstellungen…'), hint: isMac ? '⌘,' : tr('Strg+,'), run: () => (settings = 'general') },
+        { group: A, label: tr('Zeitmaschine (Reflog)'), hint: tr('verlorene Commits und gelöschte Branches'), run: () => (reflogOpen = true) },
+        { group: A, label: tr('Rückgängig'), hint: status?.undo ?? 'nichts', run: () => status?.undo && undo() },
+        { group: A, label: tr('Änderungen in Commits aufteilen (KI)'), run: aiSplit },
+        { group: A, label: tr('Änderungen anzeigen'), run: () => setTab('changes') },
+        { group: A, label: tr('Neuer Worktree…'), run: () => addWorktree() },
+        { group: A, label: autoFetch ? tr('Automatischen Fetch ausschalten') : tr('Automatischen Fetch einschalten'), run: toggleAutoFetch },
+        { group: A, label: tr('Tab schließen: {name}', { name: repo.name }), run: () => closeTab(repo!.path) },
       )
-      if (submodules.length) list.push({ group: A, label: 'Submodule aktualisieren', run: updateSubmodules })
-      if (lfs?.installed && lfs.patterns.length) list.push({ group: A, label: 'LFS-Dateien laden', hint: 'git lfs pull', run: lfsPull })
+      if (submodules.length) list.push({ group: A, label: tr('Submodule aktualisieren'), run: updateSubmodules })
+      if (lfs?.installed && lfs.patterns.length) list.push({ group: A, label: tr('LFS-Dateien laden'), hint: tr('git lfs pull'), run: lfsPull })
       if (bisect) {
         list.push(
-          { group: 'Bisect', label: 'Aktuellen Commit als gut markieren', run: () => bisectMark('good') },
-          { group: 'Bisect', label: 'Aktuellen Commit als schlecht markieren', run: () => bisectMark('bad') },
-          { group: 'Bisect', label: 'Aktuellen Commit überspringen', run: () => bisectMark('skip') },
-          { group: 'Bisect', label: 'Bisect beenden', run: bisectReset },
+          { group: tr('Bisect'), label: tr('Aktuellen Commit als gut markieren'), run: () => bisectMark('good') },
+          { group: tr('Bisect'), label: tr('Aktuellen Commit als schlecht markieren'), run: () => bisectMark('bad') },
+          { group: tr('Bisect'), label: tr('Aktuellen Commit überspringen'), run: () => bisectMark('skip') },
+          { group: tr('Bisect'), label: tr('Bisect beenden'), run: bisectReset },
         )
-      } else list.push({ group: A, label: 'Bisect starten: HEAD ist schlecht', hint: 'Fehlersuche', run: () => bisectStart('HEAD') })
-      if (current && commits.length) list.push({ group: A, label: `Branch „${current}“ zusammenfassen (KI)`, run: () => aiSummarize({ kind: 'branch', branch: current! }, `Zusammenfassung: ${current}`) })
+      } else list.push({ group: A, label: tr('Bisect starten: HEAD ist schlecht'), hint: tr('Fehlersuche'), run: () => bisectStart('HEAD') })
+      if (current && commits.length) list.push({ group: A, label: tr('Branch „{current}“ zusammenfassen (KI)', { current }), run: () => aiSummarize({ kind: 'branch', branch: current! }, `Zusammenfassung: ${current}`) })
       if (gh) {
-        list.push({ group: A, label: 'Repository auf GitHub öffnen', run: () => openUrl(gh!.url) })
-        if (gh.current) list.push({ group: A, label: `Pull Request #${gh.current.number} öffnen`, run: () => openUrl(gh!.current!.url) })
-        if (canCreatePr) list.push({ group: A, label: 'Pull Request erstellen…', run: () => (prOpen = true) })
-        list.push({ group: A, label: 'GitHub-Token festlegen…', run: () => (settings = 'github') })
+        list.push({ group: A, label: tr('Repository auf GitHub öffnen'), run: () => openUrl(gh!.url) })
+        if (gh.current) list.push({ group: A, label: tr('Pull Request #{number} öffnen', { number: gh.current.number }), run: () => openUrl(gh!.current!.url) })
+        if (canCreatePr) list.push({ group: A, label: tr('Pull Request erstellen…'), run: () => (prOpen = true) })
+        list.push({ group: A, label: tr('GitHub-Token festlegen…'), run: () => (settings = 'github') })
       }
     }
     list.push(
-      { group: A, label: 'Erscheinungsbild: System', run: () => setTheme('system') },
-      { group: A, label: 'Erscheinungsbild: Hell', run: () => setTheme('light') },
-      { group: A, label: 'Erscheinungsbild: Dunkel', run: () => setTheme('dark') },
-      { group: A, label: 'Anthropic-API-Schlüssel festlegen…', run: () => askAiKey(false) },
+      { group: A, label: tr('Erscheinungsbild: System'), run: () => setTheme('system') },
+      { group: A, label: tr('Erscheinungsbild: Hell'), run: () => setTheme('light') },
+      { group: A, label: tr('Erscheinungsbild: Dunkel'), run: () => setTheme('dark') },
+      { group: A, label: tr('Anthropic-API-Schlüssel festlegen…'), run: () => askAiKey(false) },
     )
-    for (const t of tabsInfo.tabs) if (t.path !== repo?.path) list.push({ group: 'Tab', label: t.name, hint: t.path, run: () => switchTab(t.path) })
-    for (const p of recent) if (!tabsInfo.tabs.some((t) => t.path === p)) list.push({ group: 'Zuletzt', label: p.split(/[\\/]/).pop() ?? p, hint: p, run: () => openRepo(() => unwrap(api.open(p))) })
-    for (const b of refs.branches) if (!b.current) list.push({ group: b.remote ? 'Remote' : 'Branch', label: b.name, hint: 'auschecken', run: () => checkout(b) })
-    for (const t of refs.tags) list.push({ group: 'Tag', label: t, hint: 'springen', run: () => jump(t) })
-    for (const c of commits.slice(0, 2000)) list.push({ group: 'Commit', label: c.subject, hint: `${c.hash.slice(0, 7)} · ${c.author}`, run: () => selectAndShow(c.hash) })
-    if (status) for (const f of [...status.unstaged, ...status.staged]) list.push({ group: 'Datei', label: f.path, hint: 'Historie', run: () => openFileView(f.path, 'history') })
+    for (const t of tabsInfo.tabs) if (t.path !== repo?.path) list.push({ group: tr('Tab'), label: t.name, hint: t.path, run: () => switchTab(t.path) })
+    for (const p of recent) if (!tabsInfo.tabs.some((t) => t.path === p)) list.push({ group: tr('Zuletzt'), label: p.split(/[\\/]/).pop() ?? p, hint: p, run: () => openRepo(() => unwrap(api.open(p))) })
+    for (const b of refs.branches) if (!b.current) list.push({ group: b.remote ? tr('Remote') : tr('Branch'), label: b.name, hint: 'auschecken', run: () => checkout(b) })
+    for (const t of refs.tags) list.push({ group: tr('Tag'), label: t, hint: 'springen', run: () => jump(t) })
+    for (const c of commits.slice(0, 2000)) list.push({ group: tr('Commit'), label: c.subject, hint: `${c.hash.slice(0, 7)} · ${c.author}`, run: () => selectAndShow(c.hash) })
+    if (status) for (const f of [...status.unstaged, ...status.staged]) list.push({ group: tr('Datei'), label: f.path, hint: tr('Historie'), run: () => openFileView(f.path, 'history') })
     return list
   })
 
-  const updateSubmodules = () => run('Submodule…', () => unwrap(api.updateSubmodules()), 'Submodule aktualisiert')
-  const lfsPull = () => run('LFS…', () => unwrap(api.lfsPull()), 'LFS-Dateien geladen')
+  const updateSubmodules = () => run(tr('Submodule…'), () => unwrap(api.updateSubmodules()), tr('Submodule aktualisiert'))
+  const lfsPull = () => run(tr('LFS…'), () => unwrap(api.lfsPull()), tr('LFS-Dateien geladen'))
 
   // ---- context menus -----------------------------------------------------------
 
-  const copy = (text: string, what: string) => run('Kopiere…', () => unwrap(api.copy(text)), `${what} kopiert`)
+  const copy = (text: string, what: string) => run(tr('Kopiere…'), () => unwrap(api.copy(text)), `${what} kopiert`)
   const rewriting = $derived(!!status?.operation)
 
   function openMenu(e: MouseEvent, items: MenuItem[]) {
@@ -1392,25 +1393,25 @@
     const target = current ?? 'HEAD'
     if (mode === 'hard') {
       const ok = await api.confirm(
-        `„${target}“ hart auf ${c.hash.slice(0, 7)} zurücksetzen?`,
-        'Alle nicht committeten Änderungen gehen verloren. Commits danach lassen sich mit „Rückgängig“ zurückholen.',
-        'Zurücksetzen'
+        tr('„{target}“ hart auf {p0} zurücksetzen?', { target, p0: c.hash.slice(0, 7) }),
+        tr('Alle nicht committeten Änderungen gehen verloren. Commits danach lassen sich mit „Rückgängig“ zurückholen.'),
+        tr('Zurücksetzen')
       )
       if (!ok) return
     }
-    run('Reset…', () => unwrap(api.reset(c.hash, mode)), `${target} auf ${c.hash.slice(0, 7)} zurückgesetzt`)
+    run(tr('Reset…'), () => unwrap(api.reset(c.hash, mode)), tr('{target} auf {p0} zurückgesetzt', { target, p0: c.hash.slice(0, 7) }))
   }
 
   function commitMenu(c: Commit, e: MouseEvent) {
     if (multi.length > 1 && multi.includes(c.hash)) {
       openMenu(e, [
-        { heading: `${multi.length} Commits` },
-        { label: `Alle in „${current ?? 'HEAD'}“ cherry-picken`, disabled: rewriting || !multiRange, action: pickMany },
-        { label: 'Alle revertieren…', disabled: rewriting || !multiRange, action: revertMany },
-        { label: 'Zusammenfassen…', disabled: rewriting || !canSquash, action: squashMany },
+        { heading: tr('{n} Commits', { n: multi.length }) },
+        { label: tr('Alle in „{p0}“ cherry-picken', { p0: current ?? 'HEAD' }), disabled: rewriting || !multiRange, action: pickMany },
+        { label: tr('Alle revertieren…'), disabled: rewriting || !multiRange, action: revertMany },
+        { label: tr('Zusammenfassen…'), disabled: rewriting || !canSquash, action: squashMany },
         { sep: true },
-        { label: 'SHAs kopieren', action: () => copy((multiRange?.sorted ?? multi).join('\n'), 'SHAs') },
-        { label: 'Auswahl aufheben', action: () => (multi = []) },
+        { label: tr('SHAs kopieren'), action: () => copy((multiRange?.sorted ?? multi).join('\n'), 'SHAs') },
+        { label: tr('Auswahl aufheben'), action: () => (multi = []) },
       ])
       return
     }
@@ -1419,64 +1420,64 @@
     const target = current ?? 'HEAD'
     const branchesHere = refs.branches.filter((b) => !b.remote && !b.current && b.commit && c.hash.startsWith(b.commit))
     const items: MenuItem[] = [
-      ...branchesHere.map((b) => ({ label: `Branch „${b.name}“ auschecken`, action: () => checkout(b) })),
-      { label: 'Diesen Commit auschecken (detached)', action: () => run('Checkout…', () => unwrap(api.checkoutCommit(c.hash)), `${short} ausgecheckt`) },
+      ...branchesHere.map((b) => ({ label: tr('Branch „{name}“ auschecken', { name: b.name }), action: () => checkout(b) })),
+      { label: tr('Diesen Commit auschecken (detached)'), action: () => run(tr('Checkout…'), () => unwrap(api.checkoutCommit(c.hash)), tr('{short} ausgecheckt', { short })) },
       {
-        label: 'Branch hier erstellen…',
+        label: tr('Branch hier erstellen…'),
         action: () =>
           (prompt = {
-            title: `Neuer Branch bei ${short}`,
-            placeholder: 'z. B. fix/problem',
-            okLabel: 'Erstellen',
-            checkbox: 'Direkt auschecken',
-            onSubmit: (name, co) => run('Branch…', () => unwrap(api.createBranch(name, co, c.hash)), `Branch ${name} erstellt`),
+            title: tr('Neuer Branch bei {short}', { short }),
+            placeholder: tr('z. B. fix/problem'),
+            okLabel: tr('Erstellen'),
+            checkbox: tr('Direkt auschecken'),
+            onSubmit: (name, co) => run(tr('Branch…'), () => unwrap(api.createBranch(name, co, c.hash)), tr('Branch {name} erstellt', { name })),
           }),
       },
       {
-        label: 'Tag hier erstellen…',
+        label: tr('Tag hier erstellen…'),
         action: () =>
           (prompt = {
-            title: `Tag bei ${short}`,
+            title: tr('Tag bei {short}', { short }),
             placeholder: 'z. B. v1.2.0',
-            okLabel: 'Tag erstellen',
-            ...(hasRemote ? { checkbox: 'Direkt pushen', checkboxDefault: false } : {}),
+            okLabel: tr('Tag erstellen'),
+            ...(hasRemote ? { checkbox: tr('Direkt pushen'), checkboxDefault: false } : {}),
             onSubmit: (name, push) =>
               name &&
-              run('Tag…', async () => {
+              run(tr('Tag…'), async () => {
                 await unwrap(api.createTag(name, c.hash, ''))
                 if (hasRemote && push) await unwrap(api.pushTags(name))
-              }, hasRemote && push ? `Tag ${name} erstellt und gepusht` : `Tag ${name} erstellt`),
+              }, hasRemote && push ? tr('Tag {name} erstellt und gepusht', { name }) : tr('Tag {name} erstellt', { name })),
           }),
       },
       { sep: true },
-      { label: `Cherry-Pick in „${target}“`, disabled: rewriting, action: () => run('Cherry-Pick…', () => unwrap(api.cherryPick(c.hash)), `${short} übernommen`) },
-      { label: 'Commit revertieren', disabled: rewriting, action: () => run('Revert…', () => unwrap(api.revert(c.hash)), `${short} revertiert`) },
-      { label: `Interaktiv rebasen ab hier…`, disabled: rewriting || !current, action: () => startRebase(c) },
+      { label: tr('Cherry-Pick in „{target}“', { target }), disabled: rewriting, action: () => run(tr('Cherry-Pick…'), () => unwrap(api.cherryPick(c.hash)), tr('{short} übernommen', { short })) },
+      { label: tr('Commit revertieren'), disabled: rewriting, action: () => run(tr('Revert…'), () => unwrap(api.revert(c.hash)), `${short} revertiert`) },
+      { label: tr('Interaktiv rebasen ab hier…'), disabled: rewriting || !current, action: () => startRebase(c) },
       { sep: true },
-      { heading: `„${target}“ hierher zurücksetzen` },
-      { label: 'Soft – Änderungen bleiben gestaged', disabled: rewriting, action: () => resetTo(c, 'soft') },
-      { label: 'Mixed – Änderungen bleiben im Arbeitsverzeichnis', disabled: rewriting, action: () => resetTo(c, 'mixed') },
-      { label: 'Hard – Änderungen verwerfen…', danger: true, disabled: rewriting, action: () => resetTo(c, 'hard') },
+      { heading: tr('„{target}“ hierher zurücksetzen', { target }) },
+      { label: tr('Soft – Änderungen bleiben gestaged'), disabled: rewriting, action: () => resetTo(c, 'soft') },
+      { label: tr('Mixed – Änderungen bleiben im Arbeitsverzeichnis'), disabled: rewriting, action: () => resetTo(c, 'mixed') },
+      { label: tr('Hard – Änderungen verwerfen…'), danger: true, disabled: rewriting, action: () => resetTo(c, 'hard') },
       { sep: true },
-      { label: 'SHA kopieren', action: () => copy(c.hash, 'SHA') },
-      { label: 'Nachricht kopieren', action: () => copy(c.subject, 'Nachricht') },
+      { label: tr('SHA kopieren'), action: () => copy(c.hash, 'SHA') },
+      { label: tr('Nachricht kopieren'), action: () => copy(c.subject, tr('Nachricht')) },
       { sep: true },
-      { label: '✨ Was ist hier passiert?', action: () => explainNow({ kind: 'commit', hash: c.hash }, `Was ist in ${short} passiert?`) },
-      { label: '✨ Änderungen seit hier zusammenfassen', action: () => aiSummarize({ kind: 'since', from: c.hash }, `Zusammenfassung seit ${short}`) },
+      { label: tr('✨ Was ist hier passiert?'), action: () => explainNow({ kind: 'commit', hash: c.hash }, tr('Was ist in {short} passiert?', { short })) },
+      { label: tr('✨ Änderungen seit hier zusammenfassen'), action: () => aiSummarize({ kind: 'since', from: c.hash }, tr('Zusammenfassung seit {short}', { short })) },
       { sep: true },
       ...(bisect
         ? [
-            { heading: 'Bisect' },
-            { label: 'Als gut markieren (Fehler noch nicht da)', action: () => bisectMark('good', c.hash) },
-            { label: 'Als schlecht markieren (Fehler da)', action: () => bisectMark('bad', c.hash) },
-            { label: 'Überspringen (nicht testbar)', action: () => bisectMark('skip', c.hash) },
+            { heading: tr('Bisect') },
+            { label: tr('Als gut markieren (Fehler noch nicht da)'), action: () => bisectMark('good', c.hash) },
+            { label: tr('Als schlecht markieren (Fehler da)'), action: () => bisectMark('bad', c.hash) },
+            { label: tr('Überspringen (nicht testbar)'), action: () => bisectMark('skip', c.hash) },
           ]
         : [
-            { heading: 'Fehlersuche (Bisect)' },
-            { label: 'Hier ist der Fehler – Bisect starten', disabled: rewriting, action: () => bisectStart(c.hash) },
-            { label: 'Hier war noch alles gut – Bisect bis HEAD starten', disabled: rewriting || !!c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')), action: () => bisectStart('HEAD', c.hash) },
+            { heading: tr('Fehlersuche (Bisect)') },
+            { label: tr('Hier ist der Fehler – Bisect starten'), disabled: rewriting, action: () => bisectStart(c.hash) },
+            { label: tr('Hier war noch alles gut – Bisect bis HEAD starten'), disabled: rewriting || !!c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')), action: () => bisectStart('HEAD', c.hash) },
           ]),
-      ...(gh ? [{ label: 'Auf GitHub öffnen', action: () => openUrl(`${gh!.url}/commit/${c.hash}`) }] : []),
+      ...(gh ? [{ label: tr('Auf GitHub öffnen'), action: () => openUrl(`${gh!.url}/commit/${c.hash}`) }] : []),
     ]
     openMenu(e, items)
   }
@@ -1484,81 +1485,81 @@
   function branchMenu(b: BranchInfo, e: MouseEvent) {
     const items: MenuItem[] = []
     if (!b.current) {
-      items.push({ label: b.remote ? 'Als lokalen Branch auschecken' : 'Auschecken', action: () => checkout(b) })
+      items.push({ label: b.remote ? tr('Als lokalen Branch auschecken') : tr('Auschecken'), action: () => checkout(b) })
       if (current) {
         items.push(
-          { label: `„${b.name}“ in „${current}“ mergen`, disabled: rewriting, action: () => run('Merge…', () => unwrap(api.merge(b.name)), `${b.name} gemergt`) },
-          { label: `„${current}“ auf „${b.name}“ rebasen`, disabled: rewriting, action: () => run('Rebase…', () => unwrap(api.rebase(b.name)), `${current} auf ${b.name} rebased`) }
+          { label: tr('„{name}“ in „{current}“ mergen', { name: b.name, current }), disabled: rewriting, action: () => run(tr('Merge…'), () => unwrap(api.merge(b.name)), `${b.name} gemergt`) },
+          { label: tr('„{current}“ auf „{name}“ rebasen', { current, name: b.name }), disabled: rewriting, action: () => run(tr('Rebase…'), () => unwrap(api.rebase(b.name)), tr('{current} auf {name} rebased', { current, name: b.name })) }
         )
       }
       items.push({ sep: true })
     }
     items.push({
-      label: 'Neuer Branch von hier…',
+      label: tr('Neuer Branch von hier…'),
       action: () =>
         (prompt = {
-          title: `Neuer Branch von ${b.name}`,
-          placeholder: 'z. B. feature/neues-feature',
-          okLabel: 'Erstellen',
-          checkbox: 'Direkt auschecken',
-          onSubmit: (name, co) => run('Branch…', () => unwrap(api.createBranch(name, co, b.name)), `Branch ${name} erstellt`),
+          title: tr('Neuer Branch von {name}', { name: b.name }),
+          placeholder: tr('z. B. feature/neues-feature'),
+          okLabel: tr('Erstellen'),
+          checkbox: tr('Direkt auschecken'),
+          onSubmit: (name, co) => run(tr('Branch…'), () => unwrap(api.createBranch(name, co, b.name)), tr('Branch {name} erstellt', { name })),
         }),
     })
     if (!b.remote) {
       items.push(
         {
-          label: 'Umbenennen…',
+          label: tr('Umbenennen…'),
           action: () =>
             (prompt = {
-              title: `Branch „${b.name}“ umbenennen`,
-              placeholder: 'Neuer Name',
-              okLabel: 'Umbenennen',
+              title: tr('Branch „{name}“ umbenennen', { name: b.name }),
+              placeholder: tr('Neuer Name'),
+              okLabel: tr('Umbenennen'),
               initial: b.name,
-              onSubmit: (name) => name !== b.name && run('Umbenennen…', () => unwrap(api.renameBranch(b.name, name)), `Umbenannt in ${name}`),
+              onSubmit: (name) => name !== b.name && run(tr('Umbenennen…'), () => unwrap(api.renameBranch(b.name, name)), tr('Umbenannt in {name}', { name })),
             }),
         },
-        { label: 'Löschen…', danger: true, disabled: b.current, action: () => deleteBranch(b) }
+        { label: tr('Löschen…'), danger: true, disabled: b.current, action: () => deleteBranch(b) }
       )
-      if (!b.current) items.push({ label: 'Als Worktree auschecken…', action: () => addWorktree(b.name) })
+      if (!b.current) items.push({ label: tr('Als Worktree auschecken…'), action: () => addWorktree(b.name) })
     } else {
       items.push({
-        label: 'Auf dem Remote löschen…',
+        label: tr('Auf dem Remote löschen…'),
         danger: true,
         action: async () => {
-          const ok = await api.confirm(`„${b.name}“ auf dem Remote löschen?`, 'Der Branch verschwindet für alle. Lokale Branches bleiben erhalten.', 'Löschen')
-          if (ok) run('Lösche…', () => unwrap(api.deleteRemoteBranch(b.name)), `${b.name} gelöscht`)
+          const ok = await api.confirm(tr('„{name}“ auf dem Remote löschen?', { name: b.name }), tr('Der Branch verschwindet für alle. Lokale Branches bleiben erhalten.'), tr('Löschen'))
+          if (ok) run(tr('Lösche…'), () => unwrap(api.deleteRemoteBranch(b.name)), tr('{name} gelöscht', { name: b.name }))
         },
       })
     }
-    items.push({ sep: true }, { label: '✨ Branch zusammenfassen', action: () => aiSummarize({ kind: 'branch', branch: b.name }, `Zusammenfassung: ${b.name}`) })
+    items.push({ sep: true }, { label: tr('✨ Branch zusammenfassen'), action: () => aiSummarize({ kind: 'branch', branch: b.name }, `Zusammenfassung: ${b.name}`) })
     const pr = gh?.pulls.find((p) => p.branch === (b.remote ? b.name.replace(/^[^/]+\//, '') : b.name))
-    if (pr) items.push({ label: `Pull Request #${pr.number} öffnen`, action: () => openUrl(pr.url) })
-    items.push({ label: 'Name kopieren', action: () => copy(b.name, 'Name') })
+    if (pr) items.push({ label: tr('Pull Request #{number} öffnen', { number: pr.number }), action: () => openUrl(pr.url) })
+    items.push({ label: tr('Name kopieren'), action: () => copy(b.name, tr('Name')) })
     openMenu(e, items)
   }
 
   function tagMenu(t: string, e: MouseEvent) {
     openMenu(e, [
-      { label: 'Zum Commit springen', action: () => jump(t) },
-      { label: 'Name kopieren', action: () => copy(t, 'Name') },
+      { label: tr('Zum Commit springen'), action: () => jump(t) },
+      { label: tr('Name kopieren'), action: () => copy(t, tr('Name')) },
       { sep: true },
-      { label: 'Tag pushen', disabled: !hasRemote, action: () => pushTags(t) },
+      { label: tr('Tag pushen'), disabled: !hasRemote, action: () => pushTags(t) },
       { sep: true },
       {
-        label: 'Tag löschen (lokal)…',
+        label: tr('Tag löschen (lokal)…'),
         danger: true,
         action: async () => {
-          const ok = await api.confirm(`Tag „${t}“ löschen?`, 'Nur lokal – ein bereits gepushter Tag bleibt auf dem Remote.', 'Löschen')
-          if (ok) run('Lösche…', () => unwrap(api.deleteTag(t)), `Tag ${t} gelöscht`)
+          const ok = await api.confirm(tr('Tag „{t}“ löschen?', { t }), tr('Nur lokal – ein bereits gepushter Tag bleibt auf dem Remote.'), tr('Löschen'))
+          if (ok) run(tr('Lösche…'), () => unwrap(api.deleteTag(t)), tr('Tag {t} gelöscht', { t }))
         },
       },
       {
-        label: 'Tag auf dem Remote löschen…',
+        label: tr('Tag auf dem Remote löschen…'),
         danger: true,
         disabled: !hasRemote,
         action: async () => {
-          const ok = await api.confirm(`Tag „${t}“ auf dem Remote löschen?`, 'Der Tag verschwindet für alle; der lokale Tag bleibt.', 'Löschen')
-          if (ok) run('Lösche…', () => unwrap(api.deleteRemoteTag(t)), `Tag ${t} auf dem Remote gelöscht`)
+          const ok = await api.confirm(tr('Tag „{t}“ auf dem Remote löschen?', { t }), tr('Der Tag verschwindet für alle; der lokale Tag bleibt.'), tr('Löschen'))
+          if (ok) run(tr('Lösche…'), () => unwrap(api.deleteRemoteTag(t)), tr('Tag {t} auf dem Remote gelöscht', { t }))
         },
       },
     ])
@@ -1574,9 +1575,9 @@
         items: [
           { heading: `${short} → ${target}` },
           {
-            label: `Commit ${short} in „${target}“ übernehmen (Cherry-pick)`,
+            label: tr('Commit {short} in „{target}“ übernehmen (Cherry-pick)', { short, target }),
             disabled: rewriting,
-            action: () => run('Cherry-Pick…', () => unwrap(api.cherryPickTo(src.hash, target)), `${short} in ${target} übernommen`),
+            action: () => run(tr('Cherry-Pick…'), () => unwrap(api.cherryPickTo(src.hash, target)), tr('{short} in {target} übernommen', { short, target })),
           },
         ],
       }
@@ -1585,24 +1586,24 @@
     const items: MenuItem[] = [
       { heading: `${src.name} → ${target}` },
       {
-        label: `„${src.name}“ in „${target}“ mergen`,
+        label: tr('„{name}“ in „{target}“ mergen', { name: src.name, target }),
         disabled: rewriting,
-        action: () => run('Merge…', () => unwrap(api.mergeInto(src.name, target)), `${src.name} in ${target} gemergt`),
+        action: () => run(tr('Merge…'), () => unwrap(api.mergeInto(src.name, target)), tr('{name} in {target} gemergt', { name: src.name, target })),
       },
     ]
     if (!src.remote) {
       items.push({
-        label: `„${src.name}“ auf „${target}“ rebasen`,
+        label: tr('„{name}“ auf „{target}“ rebasen', { name: src.name, target }),
         disabled: rewriting,
-        action: () => run('Rebase…', () => unwrap(api.rebaseOnto(src.name, target)), `${src.name} auf ${target} rebased`),
+        action: () => run(tr('Rebase…'), () => unwrap(api.rebaseOnto(src.name, target)), tr('{name} auf {target} rebased', { name: src.name, target })),
       })
     }
     menu = { x: e.clientX, y: e.clientY, items }
   }
 
   async function dropStash(i: number) {
-    const ok = await api.confirm(`Stash ${i} verwerfen?`, 'Das kann nicht rückgängig gemacht werden.', 'Verwerfen')
-    if (ok) run('Stash…', () => unwrap(api.stashDrop(i)))
+    const ok = await api.confirm(tr('Stash {i} verwerfen?', { i }), tr('Das kann nicht rückgängig gemacht werden.'), tr('Verwerfen'))
+    if (ok) run(tr('Stash…'), () => unwrap(api.stashDrop(i)))
   }
 </script>
 
@@ -1614,10 +1615,10 @@
       <div class="rtab" class:on={t.path === repo?.path} title={t.path} onclick={() => switchTab(t.path)}
         onauxclick={(e) => e.button === 1 && closeTab(t.path)} oncontextmenu={(e) => tabMenu(t, e)}>
         <span class="rtab-name">{t.name}</span>
-        <button class="rtab-x" title="Tab schließen" onclick={(e) => { e.stopPropagation(); closeTab(t.path) }}>×</button>
+        <button class="rtab-x" title={tr('Tab schließen')} onclick={(e) => { e.stopPropagation(); closeTab(t.path) }}>×</button>
       </div>
     {/each}
-    <button class="rtab-add" class:on={!repo} title="Weiteres Repository öffnen" onclick={newTab}>＋</button>
+    <button class="rtab-add" class:on={!repo} title={tr('Weiteres Repository öffnen')} onclick={newTab}>＋</button>
   </div>
 {/snippet}
 
@@ -1626,7 +1627,7 @@
     <div class="progress" title={progress.stage || progress.label}>
       <span class="progress-label">{progress.label}{#if progress.stage} · {progress.stage}{/if}{#if progress.percent !== null} {progress.percent} %{/if}</span>
       <span class="progress-bar"><span class:indet={progress.percent === null} style:width="{progress.percent ?? 30}%"></span></span>
-      <button class="iconbtn" title="Abbrechen" onclick={() => api.cancelRemote()}>✕</button>
+      <button class="iconbtn" title={tr('Abbrechen')} onclick={() => api.cancelRemote()}>✕</button>
     </div>
   {/if}
 {/snippet}
@@ -1641,16 +1642,16 @@
     <div class="welcome">
       <div class="card">
         <h1>Git<span>werk</span></h1>
-        <p class="dim">Öffne ein lokales Repository oder klone eines.</p>
+        <p class="dim">{tr('Öffne ein lokales Repository oder klone eines.')}</p>
         <div class="row">
-          <button class="btn primary" onclick={() => openRepo(() => unwrap(api.openDialog()))}>Repository öffnen…</button>
-          <button class="btn" onclick={clone}>Klonen…</button>
+          <button class="btn primary" onclick={() => openRepo(() => unwrap(api.openDialog()))}>{tr('Repository öffnen…')}</button>
+          <button class="btn" onclick={clone}>{tr('Klonen…')}</button>
           {#if busy}<span class="spin"></span>{/if}
         </div>
-        <p class="dim kbd-hint">{isMac ? '⌘' : 'Strg+'}K öffnet die Befehlspalette</p>
+        <p class="dim kbd-hint">{tr('{p0}K öffnet die Befehlspalette', { p0: isMac ? '⌘' : tr('Strg+') })}</p>
         {#if recent.length > 0}
           <div class="recent">
-            <div class="sec" style="padding: 8px 10px 4px">Zuletzt geöffnet</div>
+            <div class="sec" style="padding: 8px 10px 4px">{tr('Zuletzt geöffnet')}</div>
             {#each recent as p (p)}
               <button onclick={() => openRepo(() => unwrap(api.open(p)))}>
                 {p.split(/[\\/]/).pop()}
@@ -1664,89 +1665,89 @@
   {:else}
     <div class="titlebar" class:mac={isMac}>
       {@render tabStrip()}
-      <div class="chip" title={status?.tracking ? `verfolgt ${status.tracking}` : 'kein Upstream'}>
+      <div class="chip" title={status?.tracking ? `verfolgt ${status.tracking}` : tr('kein Upstream')}>
         <span class="dot" style:background={status?.detached ? 'var(--yellow)' : undefined}></span>
-        ⎇ {status?.detached ? 'detached HEAD' : (status?.branch ?? '…')}
+        ⎇ {status?.detached ? tr('detached HEAD') : (status?.branch ?? '…')}
       </div>
       {#if gh?.current}
-        <button class="chip gh-chip" onclick={() => openUrl(gh!.current!.url)} title="{gh.current.title}\nAuf GitHub öffnen">⇄ #{gh.current.number}</button>
+        <button class="chip gh-chip" onclick={() => openUrl(gh!.current!.url)} title={tr('{title}\nAuf GitHub öffnen', { title: gh.current.title })}>⇄ #{gh.current.number}</button>
       {:else if canCreatePr}
-        <button class="chip gh-chip" onclick={() => (prOpen = true)} title="Pull Request für diesen Branch auf GitHub erstellen">⇄ PR erstellen</button>
+        <button class="chip gh-chip" onclick={() => (prOpen = true)} title={tr('Pull Request für diesen Branch auf GitHub erstellen')}>{tr('⇄ PR erstellen')}</button>
       {/if}
       {#if gh?.checks && gh.checks.state !== 'none'}
         <button class="ci-dot ci-{gh.checks.state}" onclick={() => openUrl(gh!.checks!.url)}
-          title="CI für HEAD: {gh.checks.state === 'success' ? 'alle erfolgreich' : gh.checks.state === 'failure' ? `${gh.checks.failed} fehlgeschlagen` : `${gh.checks.pending} laufen noch`} ({gh.checks.total} Checks)">
+          title={tr('CI für HEAD: {p0} ({total} Checks)', { p0: gh.checks.state === 'success' ? tr('alle erfolgreich') : gh.checks.state === 'failure' ? `${gh.checks.failed} fehlgeschlagen` : tr('{pending} laufen noch', { pending: gh.checks.pending }), total: gh.checks.total })}>
           {gh.checks.state === 'success' ? '✓' : gh.checks.state === 'failure' ? '✕' : '●'}
         </button>
       {/if}
-      {#if gh?.error}<span class="gh-err" title={gh.error}>GitHub ⚠</span>{/if}
+      {#if gh?.error}<span class="gh-err" title={gh.error}>{tr('GitHub ⚠')}</span>{/if}
       {#if busy}<span class="spin" title={busy}></span>{/if}
       <div class="spacer"></div>
       {@render progressPill()}
       <span class="panel-toggles">
-        <button class="btn icon-only" class:on={showLeft} onclick={toggleLeft} title="Linkes Panel {showLeft ? 'ausblenden' : 'einblenden'} ({isMac ? '⌘' : 'Strg+'}B)" aria-label="Linkes Panel">
+        <button class="btn icon-only" class:on={showLeft} onclick={toggleLeft} title={tr('Linkes Panel {p0} ({p1}B)', { p0: showLeft ? 'ausblenden' : 'einblenden', p1: isMac ? '⌘' : tr('Strg+') })} aria-label={tr('Linkes Panel')}>
           <svg width="16" height="14" viewBox="0 0 16 14"><rect x="0.75" y="0.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><rect x="2.5" y="2.5" width="4" height="9" rx="1" fill="currentColor" opacity={showLeft ? 1 : 0.25} /></svg>
         </button>
-        <button class="btn icon-only" class:on={showRight} onclick={toggleRight} title="Rechtes Panel {showRight ? 'ausblenden' : 'einblenden'} ({isMac ? '⌥⌘' : 'Strg+Alt+'}B)" aria-label="Rechtes Panel">
+        <button class="btn icon-only" class:on={showRight} onclick={toggleRight} title={tr('Rechtes Panel {p0} ({p1}B)', { p0: showRight ? 'ausblenden' : 'einblenden', p1: isMac ? '⌥⌘' : tr('Strg+Alt+') })} aria-label={tr('Rechtes Panel')}>
           <svg width="16" height="14" viewBox="0 0 16 14"><rect x="0.75" y="0.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><rect x="9.5" y="2.5" width="4" height="9" rx="1" fill="currentColor" opacity={showRight ? 1 : 0.25} /></svg>
         </button>
       </span>
-      <button class="btn icon-only" onclick={() => (palette = true)} title="Befehlspalette ({isMac ? '⌘' : 'Strg+'}K)">⌘K</button>
-      <button class="btn" disabled={!!busy || !status?.undo} onclick={undo} title={status?.undo ? `Rückgängig: ${status.undo} (${isMac ? '⌘' : 'Strg+'}Z)` : 'Nichts zum Rückgängigmachen'}>
-        ↶ Rückgängig
+      <button class="btn icon-only" onclick={() => (palette = true)} title={tr('Befehlspalette ({p0}K)', { p0: isMac ? '⌘' : tr('Strg+') })}>⌘K</button>
+      <button class="btn" disabled={!!busy || !status?.undo} onclick={undo} title={status?.undo ? tr('Rückgängig: {undo} ({p0}Z)', { undo: status.undo, p0: isMac ? '⌘' : tr('Strg+') }) : tr('Nichts zum Rückgängigmachen')}>
+        {tr('↶ Rückgängig')}
       </button>
-      <button class="btn" disabled={!!busy || !hasRemote} onclick={fetchNow}>↓ Fetch</button>
+      <button class="btn" disabled={!!busy || !hasRemote} onclick={fetchNow}>{tr('↓ Fetch')}</button>
       <button class="btn" disabled={!!busy || !status?.tracking} onclick={() => pullNow()} oncontextmenu={(e) => !busy && status?.tracking && pullMenu2(e)}
-        title="{PULL_LABEL[prefs.pullMode]} – Rechtsklick für Rebase oder Merge">
-        ⇣ Pull {#if status?.behind}<b>{status.behind}</b>{/if}
+        title={tr('{p0} – Rechtsklick für Rebase oder Merge', { p0: PULL_LABEL[prefs.pullMode] })}>
+        {tr('⇣ Pull')} {#if status?.behind}<b>{status.behind}</b>{/if}
       </button>
-      <button class="btn" disabled={!!busy || !hasRemote} onclick={pushNow} oncontextmenu={(e) => !busy && hasRemote && pushMenu(e)} title="Push – Rechtsklick für Force-Push, Tags und KI-Review">
-        ⇡ Push {#if status?.ahead}<b>{status.ahead}</b>{/if}
+      <button class="btn" disabled={!!busy || !hasRemote} onclick={pushNow} oncontextmenu={(e) => !busy && hasRemote && pushMenu(e)} title={tr('Push – Rechtsklick für Force-Push, Tags und KI-Review')}>
+        {tr('⇡ Push')} {#if status?.ahead}<b>{status.ahead}</b>{/if}
       </button>
-      <button class="btn" disabled={!!busy} onclick={newBranch}>⑂ Branch</button>
-      <button class="btn" disabled={!!busy || changeCount === 0} onclick={stash}>⊟ Stash</button>
+      <button class="btn" disabled={!!busy} onclick={newBranch}>{tr('⑂ Branch')}</button>
+      <button class="btn" disabled={!!busy || changeCount === 0} onclick={stash}>{tr('⊟ Stash')}</button>
     </div>
 
     {#if status?.operation}
       <div class="opbar">
         <span class="op-ico">⚠</span>
-        <b>{OP_LABEL[status.operation]} läuft</b>
+        <b>{tr('{p0} läuft', { p0: OP_LABEL[status.operation] })}</b>
         {#if status.conflicted.length > 0}
-          <span>{status.conflicted.length === 1 ? '1 Datei mit Konflikten' : `${status.conflicted.length} Dateien mit Konflikten`} – in „Änderungen“ lösen</span>
+          <span>{tr('{p0} – in „Änderungen“ lösen', { p0: status.conflicted.length === 1 ? tr('1 Datei mit Konflikten') : tr('{n} Dateien mit Konflikten', { n: status.conflicted.length }) })}</span>
         {:else}
-          <span>Alle Konflikte gelöst</span>
+          <span>{tr('Alle Konflikte gelöst')}</span>
         {/if}
         <div class="spacer"></div>
-        <button class="btn" disabled={!!busy} onclick={abortOp}>Abbrechen</button>
-        <button class="btn primary" disabled={!!busy || status.conflicted.length > 0} onclick={continueOp}>Fortsetzen</button>
+        <button class="btn" disabled={!!busy} onclick={abortOp}>{tr('Abbrechen')}</button>
+        <button class="btn primary" disabled={!!busy || status.conflicted.length > 0} onclick={continueOp}>{tr('Fortsetzen')}</button>
       </div>
     {/if}
 
     {#if bisect}
       <div class="opbar bisectbar">
         <span class="op-ico">⌖</span>
-        <b>Bisect</b>
+        <b>{tr('Bisect')}</b>
         {#if bisect.found}
           {@const fc = commits.find((c) => c.hash === bisect.found)}
-          <span>Erster schlechter Commit: <button class="link mono" onclick={() => selectAndShow(bisect.found!)}>{bisect.found.slice(0, 7)}</button> {fc?.subject ?? ''}</span>
+          <span>{tr('Erster schlechter Commit:')} <button class="link mono" onclick={() => selectAndShow(bisect.found!)}>{bisect.found.slice(0, 7)}</button> {fc?.subject ?? ''}</span>
           <div class="spacer"></div>
-          <button class="btn small" onclick={() => explainNow({ kind: 'commit', hash: bisect.found! }, `Was ist in ${bisect.found!.slice(0, 7)} passiert?`)}>✨ Erklären</button>
-          <button class="btn small primary" disabled={!!busy} onclick={bisectReset}>Bisect beenden</button>
+          <button class="btn small" onclick={() => explainNow({ kind: 'commit', hash: bisect.found! }, tr('Was ist in {p0} passiert?', { p0: bisect.found!.slice(0, 7) }))}>{tr('✨ Erklären')}</button>
+          <button class="btn small primary" disabled={!!busy} onclick={bisectReset}>{tr('Bisect beenden')}</button>
         {:else if !bisect.good.length}
-          <span>Markiere einen Commit, bei dem der Fehler noch nicht auftrat (Rechtsklick → „Als gut markieren“).</span>
+          <span>{tr('Markiere einen Commit, bei dem der Fehler noch nicht auftrat (Rechtsklick → „Als gut markieren“).')}</span>
           <div class="spacer"></div>
-          <button class="btn small" disabled={!!busy} onclick={bisectReset}>Abbrechen</button>
+          <button class="btn small" disabled={!!busy} onclick={bisectReset}>{tr('Abbrechen')}</button>
         {:else}
           <span>
-            Teste den ausgecheckten Commit
+            {tr('Teste den ausgecheckten Commit')}
             {#if bisect.current}<button class="link mono" onclick={() => selectAndShow(bisect.current!)}>{bisect.current.slice(0, 7)}</button>{/if}
-            – noch {bisectCount} {bisectCount === 1 ? 'Kandidat' : 'Kandidaten'}, etwa {bisect.steps} {bisect.steps === 1 ? 'Schritt' : 'Schritte'}
+            {tr('– noch {bisectCount} {p0}, etwa {steps} {p1}', { bisectCount, p0: bisectCount === 1 ? tr('Kandidat') : tr('Kandidaten'), steps: bisect.steps, p1: bisect.steps === 1 ? tr('Schritt') : tr('Schritte') })}
           </span>
           <div class="spacer"></div>
-          <button class="btn small good" disabled={!!busy} onclick={() => bisectMark('good')}>✓ Gut</button>
-          <button class="btn small bad" disabled={!!busy} onclick={() => bisectMark('bad')}>✕ Schlecht</button>
-          <button class="btn small" disabled={!!busy} onclick={() => bisectMark('skip')}>Überspringen</button>
-          <button class="btn small" disabled={!!busy} onclick={bisectReset}>Beenden</button>
+          <button class="btn small good" disabled={!!busy} onclick={() => bisectMark('good')}>{tr('✓ Gut')}</button>
+          <button class="btn small bad" disabled={!!busy} onclick={() => bisectMark('bad')}>{tr('✕ Schlecht')}</button>
+          <button class="btn small" disabled={!!busy} onclick={() => bisectMark('skip')}>{tr('Überspringen')}</button>
+          <button class="btn small" disabled={!!busy} onclick={bisectReset}>{tr('Beenden')}</button>
         {/if}
       </div>
     {/if}
@@ -1764,7 +1765,7 @@
         onMerge={merge}
         onDeleteBranch={deleteBranch}
         onJump={jump}
-        onStashApply={(i, pop) => run('Stash…', () => unwrap(api.stashApply(i, pop)), pop ? 'Stash angewendet und entfernt' : 'Stash angewendet')}
+        onStashApply={(i, pop) => run(tr('Stash…'), () => unwrap(api.stashApply(i, pop)), pop ? tr('Stash angewendet und entfernt') : tr('Stash angewendet'))}
         onStashDrop={dropStash}
         onBranchMenu={branchMenu}
         onTagMenu={tagMenu}
@@ -1785,16 +1786,16 @@
 
       <section class="hist">
         <div class="toolbar">
-          <input class="search" placeholder={searchMode === 'text' ? '⌕ Commits, Autoren, Refs oder SHA suchen…' : searchMode === 'string' ? '⌕ Text im Code: wann kam er rein oder raus?' : '⌕ Regulärer Ausdruck: geänderte Zeilen'} bind:value={filter} />
-          {#if pickaxeBusy}<span class="spin search-spin"></span>{:else if searchMode !== 'text' && pickaxeHits}<span class="dim search-count">{pickaxeHits.length} {pickaxeHits.length === 1 ? 'Treffer' : 'Treffer'}</span>{/if}
-          <select class="btn" bind:value={searchMode} title="Suchart" aria-label="Suchart">
-            <option value="text">Nachricht</option>
-            <option value="string">Code (-S)</option>
-            <option value="regex">Code-Regex (-G)</option>
+          <input class="search" placeholder={searchMode === 'text' ? tr('⌕ Commits, Autoren, Refs oder SHA suchen…') : searchMode === 'string' ? tr('⌕ Text im Code: wann kam er rein oder raus?') : tr('⌕ Regulärer Ausdruck: geänderte Zeilen')} bind:value={filter} />
+          {#if pickaxeBusy}<span class="spin search-spin"></span>{:else if searchMode !== 'text' && pickaxeHits}<span class="dim search-count">{pickaxeHits.length} {pickaxeHits.length === 1 ? tr('Treffer') : tr('Treffer')}</span>{/if}
+          <select class="btn" bind:value={searchMode} title={tr('Suchart')} aria-label={tr('Suchart')}>
+            <option value="text">{tr('Nachricht')}</option>
+            <option value="string">{tr('Code (-S)')}</option>
+            <option value="regex">{tr('Code-Regex (-G)')}</option>
           </select>
           <select class="btn" value={allBranches ? 'all' : 'head'} onchange={(e) => (allBranches = e.currentTarget.value === 'all')}>
-            <option value="all">Alle Branches</option>
-            <option value="head">Nur aktueller Branch</option>
+            <option value="all">{tr('Alle Branches')}</option>
+            <option value="head">{tr('Nur aktueller Branch')}</option>
           </select>
         </div>
         <History
@@ -1818,7 +1819,7 @@
             <ConflictView
               path={conflict}
               load={() => unwrap(api.readFile(conflict!))}
-              onSave={(content) => run('Speichere…', () => unwrap(api.saveResolved(conflict!, content)), 'Konflikt gelöst')}
+              onSave={(content) => run(tr('Speichere…'), () => unwrap(api.saveResolved(conflict!, content)), tr('Konflikt gelöst'))}
               onTake={(side) => resolve(conflict!, side)}
               onClose={() => (conflict = null)}
               onSuggest={() => aiConflict(conflict!)}
@@ -1875,9 +1876,9 @@
       <section class="detail">
         <div class="tabs">
           <button class:on={tab === 'changes'} onclick={() => setTab('changes')}>
-            Änderungen{#if changeCount > 0}<span class="badge">{changeCount}</span>{/if}
+            {tr('Änderungen')}{#if changeCount > 0}<span class="badge">{changeCount}</span>{/if}
           </button>
-          <button class:on={tab === 'commit'} onclick={() => setTab('commit')}>Commit-Details</button>
+          <button class:on={tab === 'commit'} onclick={() => setTab('commit')}>{tr('Commit-Details')}</button>
         </div>
         {#if tab === 'changes' && status}
           {#if reviewResult}
@@ -1895,8 +1896,8 @@
             {status}
             selected={file?.key ?? null}
             onSelect={selectWorking}
-            onStage={(p) => run('Stage…', () => unwrap(api.stage(p)))}
-            onUnstage={(p) => run('Unstage…', () => unwrap(api.unstage(p)))}
+            onStage={(p) => run(tr('Stage…'), () => unwrap(api.stage(p)))}
+            onUnstage={(p) => run(tr('Unstage…'), () => unwrap(api.unstage(p)))}
             onDiscard={discard}
             {conflict}
             onOpenConflict={openConflict}
@@ -1910,7 +1911,7 @@
             stagedCount={status.staged.length}
             busy={!!busy}
             getLastMessage={() => unwrap(api.lastMessage())}
-            onCommit={(msg, amend) => run('Commit…', () => unwrap(api.commit(msg, amend)), amend ? 'Commit geändert' : 'Commit erstellt')}
+            onCommit={(msg, amend) => run(tr('Commit…'), () => unwrap(api.commit(msg, amend)), amend ? tr('Commit geändert') : tr('Commit erstellt'))}
             onGenerate={generateMessage}
             onAiKey={() => askAiKey(false)}
             onReview={() => reviewNow('staged')}
@@ -1928,7 +1929,7 @@
               {canSquash}
               disabled={rewriting || !multiRange || !!busy}
               onFile={selectRangeFile}
-              onFileMenu={(f, e) => fileMenu(f.path, e, [{ label: 'Änderung anzeigen', action: () => selectRangeFile(f) }, { sep: true }])}
+              onFileMenu={(f, e) => fileMenu(f.path, e, [{ label: tr('Änderung anzeigen'), action: () => selectRangeFile(f) }, { sep: true }])}
               onPick={pickMany}
               onRevert={revertMany}
               onSquash={squashMany}
@@ -1941,12 +1942,12 @@
               d={details}
               selected={file?.key ?? null}
               onSelect={selectCommitFile}
-              onFileMenu={(f, e) => fileMenu(f.path, e, [{ label: 'Änderung anzeigen', action: () => selectCommitFile(f) }, { sep: true }])}
+              onFileMenu={(f, e) => fileMenu(f.path, e, [{ label: tr('Änderung anzeigen'), action: () => selectCommitFile(f) }, { sep: true }])}
               checks={selChecks}
               onChecks={openUrl}
             />
           {:else}
-            <div class="empty">Commit im Verlauf auswählen</div>
+            <div class="empty">{tr('Commit im Verlauf auswählen')}</div>
           {/if}
         {/if}
       </section>
@@ -1955,13 +1956,13 @@
 
     <div class="status">
       <span>⎇ {status?.branch ?? '—'}</span>
-      {#if status?.tracking}<span>↑{status.ahead} ↓{status.behind} gegenüber {status.tracking}</span>{/if}
-      {#if status}<span>{status.staged.length} staged · {status.unstaged.length} geändert</span>{/if}
+      {#if status?.tracking}<span>{tr('↑{ahead} ↓{behind} gegenüber {tracking}', { ahead: status.ahead, behind: status.behind, tracking: status.tracking })}</span>{/if}
+      {#if status}<span>{tr('{n} staged · {n2} geändert', { n: status.staged.length, n2: status.unstaged.length })}</span>{/if}
       <div class="spacer"></div>
-      <button class="theme-btn" onclick={toggleAutoFetch} title="Automatischer Fetch {every(prefs.fetchMinutes)} – klicken zum Umschalten">{autoFetch ? '⟳ Auto-Fetch' : '⟳ aus'}</button>
-      <button class="theme-btn" onclick={cycleTheme} title="Erscheinungsbild wechseln (System → Hell → Dunkel)">◐ {THEME_LABEL[theme.mode]}</button>
-      <button class="theme-btn" onclick={() => (settings = 'general')} title="Einstellungen ({isMac ? '⌘,' : 'Strg+,'})">⚙ Einstellungen</button>
-      <span>{commits.length >= LOG_LIMIT ? `${LOG_LIMIT}+ Commits` : `${commits.length} Commits`}</span>
+      <button class="theme-btn" onclick={toggleAutoFetch} title={tr('Automatischer Fetch {p0} – klicken zum Umschalten', { p0: every(prefs.fetchMinutes) })}>{autoFetch ? tr('⟳ Auto-Fetch') : tr('⟳ aus')}</button>
+      <button class="theme-btn" onclick={cycleTheme} title={tr('Erscheinungsbild wechseln (System → Hell → Dunkel)')}>◐ {THEME_LABEL[theme.mode]}</button>
+      <button class="theme-btn" onclick={() => (settings = 'general')} title={tr('Einstellungen ({p0})', { p0: isMac ? '⌘,' : tr('Strg+,') })}>{tr('⚙ Einstellungen')}</button>
+      <span>{commits.length >= LOG_LIMIT ? tr('{LOG_LIMIT}+ Commits', { LOG_LIMIT }) : tr('{n} Commits', { n: commits.length })}</span>
       <span title={repo.path}>{repo.path}</span>
     </div>
   {/if}
@@ -1972,17 +1973,17 @@
   {#if drag.commit && (drag.x || drag.y)}
     <div class="drag-hint" class:ok={!!drag.over} style:left="{drag.x + 18}px" style:top="{drag.y + 16}px">
       {#if drag.over}
-        <div><b>{drag.commit.hash.slice(0, 7)}</b> → <b>{drag.over}</b></div><span>Loslassen: Cherry-pick</span>
+        <div><b>{drag.commit.hash.slice(0, 7)}</b> → <b>{drag.over}</b></div><span>{tr('Loslassen: Cherry-pick')}</span>
       {:else}
-        <b>{drag.commit.hash.slice(0, 7)}</b><span>Auf einen lokalen Branch ziehen zum Cherry-picken</span>
+        <b>{drag.commit.hash.slice(0, 7)}</b><span>{tr('Auf einen lokalen Branch ziehen zum Cherry-picken')}</span>
       {/if}
     </div>
   {:else if drag.branch && (drag.x || drag.y)}
     <div class="drag-hint" class:ok={!!drag.over} style:left="{drag.x + 18}px" style:top="{drag.y + 16}px">
       {#if drag.over}
-        <div><b>{drag.branch.name}</b> → <b>{drag.over}</b></div><span>Loslassen: mergen{drag.branch.remote ? '' : ' oder rebasen'}</span>
+        <div><b>{drag.branch.name}</b> → <b>{drag.over}</b></div><span>{tr('Loslassen: mergen{p0}', { p0: drag.branch.remote ? '' : tr(' oder rebasen') })}</span>
       {:else}
-        <b>{drag.branch.name}</b><span>Auf einen lokalen Branch ziehen</span>
+        <b>{drag.branch.name}</b><span>{tr('Auf einen lokalen Branch ziehen')}</span>
       {/if}
     </div>
   {/if}
@@ -2018,12 +2019,12 @@
     />
   {/if}
   {#if textOut}
-    <TextModal title={textOut.title} text={textOut.text} hint={textOut.hint} onCopy={(t) => copy(t, 'Text')} onClose={() => (textOut = null)} />
+    <TextModal title={textOut.title} text={textOut.text} hint={textOut.hint} onCopy={(t) => copy(t, tr('Text'))} onClose={() => (textOut = null)} />
   {/if}
   <div class="toasts">
     {#each toasts as t (t.id)}
       <div class="toast" class:ok={t.ok}>
-        <button class="toast-x" title="Schließen" onclick={() => closeToast(t.id)}>×</button>
+        <button class="toast-x" title={tr('Schließen')} onclick={() => closeToast(t.id)}>×</button>
         <div class="toast-text">{t.text}</div>
         {#if t.actions?.length}
           <div class="toast-acts">
@@ -2033,7 +2034,7 @@
           </div>
         {/if}
         {#if t.detail}
-          <details><summary>Meldung von Git</summary><pre>{t.detail}</pre></details>
+          <details><summary>{tr('Meldung von Git')}</summary><pre>{t.detail}</pre></details>
         {/if}
       </div>
     {/each}

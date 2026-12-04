@@ -2,6 +2,7 @@ import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import { simpleGit, type SimpleGit, type SimpleGitOptions } from 'simple-git'
+import { tr } from '../shared/i18n.ts'
 import type {
   BisectInfo,
   BlameLine,
@@ -317,7 +318,7 @@ export class Repo {
   /** The remote a new branch is pushed to: origin, else the first one. */
   async defaultRemote(): Promise<string> {
     const remotes = (await this.g.raw(['remote'])).split('\n').filter(Boolean)
-    if (remotes.length === 0) throw new Error('Kein Remote konfiguriert.')
+    if (remotes.length === 0) throw new Error(tr('Kein Remote konfiguriert.'))
     return remotes.includes('origin') ? 'origin' : remotes[0]
   }
 
@@ -350,7 +351,7 @@ export class Repo {
   async deleteRemoteBranch(name: string, o: RemoteOpts = {}): Promise<void> {
     const remotes = (await this.g.raw(['remote'])).split('\n').filter(Boolean)
     const remote = remotes.filter((r) => name.startsWith(r + '/')).sort((a, b) => b.length - a.length)[0]
-    if (!remote) throw new Error(`Kein Remote für „${name}“ gefunden.`)
+    if (!remote) throw new Error(tr('Kein Remote für „{name}“ gefunden.', { name }))
     await remoteGit(this.info.path, o).raw(['push', remote, '--delete', name.slice(remote.length + 1)])
   }
 
@@ -523,13 +524,13 @@ export class Repo {
 
   async abortOperation(): Promise<void> {
     const op = await this.operation()
-    if (!op) throw new Error('Es läuft kein Merge, Rebase oder Cherry-Pick.')
+    if (!op) throw new Error(tr('Es läuft kein Merge, Rebase oder Cherry-Pick.'))
     await this.g.raw([op, '--abort'])
   }
 
   async continueOperation(): Promise<void> {
     const op = await this.operation()
-    if (!op) throw new Error('Es läuft kein Merge, Rebase oder Cherry-Pick.')
+    if (!op) throw new Error(tr('Es läuft kein Merge, Rebase oder Cherry-Pick.'))
     // The commit message is taken as git prepared it; no editor opens.
     const g = simpleGit({ baseDir: this.info.path, trimmed: false, unsafe: { allowUnsafeEditor: true } })
     await g.raw(['-c', 'core.editor=true', op, '--continue'])
@@ -559,7 +560,7 @@ export class Repo {
 
   private safePath(path: string): string {
     const full = resolve(this.info.path, path)
-    if (!full.startsWith(this.info.path + sep)) throw new Error(`Ungültiger Pfad: ${path}`)
+    if (!full.startsWith(this.info.path + sep)) throw new Error(tr('Ungültiger Pfad: {path}', { path }))
     return full
   }
 
@@ -640,29 +641,29 @@ export class Repo {
   /** Commits from `from` (inclusive) up to HEAD, oldest first. */
   async rebasePlan(from: string): Promise<Commit[]> {
     const { branch } = await this.snap()
-    if (!branch) throw new Error('Interaktiver Rebase braucht einen ausgecheckten Branch.')
+    if (!branch) throw new Error(tr('Interaktiver Rebase braucht einen ausgecheckten Branch.'))
     try {
       await this.g.raw(['merge-base', '--is-ancestor', from, 'HEAD'])
     } catch {
-      throw new Error(`Der Commit liegt nicht im aktuellen Branch „${branch}“.`)
+      throw new Error(tr('Der Commit liegt nicht im aktuellen Branch „{branch}“.', { branch }))
     }
     const parent = await this.parentOf(from)
     const range = parent ? [`${parent}..HEAD`] : ['HEAD']
     if ((await this.g.raw(['rev-list', '--merges', ...range])).trim())
-      throw new Error('Im Bereich liegen Merge-Commits – die kann der interaktive Rebase hier nicht umsortieren.')
+      throw new Error(tr('Im Bereich liegen Merge-Commits – die kann der interaktive Rebase hier nicht umsortieren.'))
     return parseLog(await this.g.raw(['log', '--reverse', `--format=${LOG_FORMAT}`, ...range]))
   }
 
   /** Rewrites the commits from `from` to HEAD as `steps` says (order, pick/reword/squash/fixup/drop). */
   async interactiveRebase(from: string, steps: RebaseStep[]): Promise<void> {
-    if (await this.operation()) throw new Error('Erst den laufenden Merge/Rebase abschließen oder abbrechen.')
+    if (await this.operation()) throw new Error(tr('Erst den laufenden Merge/Rebase abschließen oder abbrechen.'))
     const plan = await this.rebasePlan(from)
     const want = new Set(plan.map((c) => c.hash))
     if (steps.length !== want.size || !steps.every((s) => want.delete(s.hash)))
-      throw new Error('Die Commit-Liste passt nicht mehr zum Branch – bitte neu öffnen.')
+      throw new Error(tr('Die Commit-Liste passt nicht mehr zum Branch – bitte neu öffnen.'))
     const kept = steps.filter((s) => s.action !== 'drop')
     if (kept[0] && (kept[0].action === 'squash' || kept[0].action === 'fixup'))
-      throw new Error('Der erste Commit kann nicht mit einem vorherigen zusammengefasst werden.')
+      throw new Error(tr('Der erste Commit kann nicht mit einem vorherigen zusammengefasst werden.'))
 
     // The todo and reword messages live in .git so a rebase that stops on conflicts can go on later.
     const dir = join(this.gitDir, 'gitwerk-rebase')
@@ -670,10 +671,10 @@ export class Repo {
     await mkdir(dir, { recursive: true })
     const todo: string[] = []
     for (const [i, s] of steps.entries()) {
-      if (!['pick', 'reword', 'squash', 'fixup', 'drop'].includes(s.action)) throw new Error(`Ungültige Aktion: ${s.action}`)
+      if (!['pick', 'reword', 'squash', 'fixup', 'drop'].includes(s.action)) throw new Error(tr('Ungültige Aktion: {action}', { action: s.action }))
       if (s.action === 'reword') {
         const msg = String(s.message ?? '').trim()
-        if (!msg) throw new Error('Leere Commit-Nachricht beim Umbenennen.')
+        if (!msg) throw new Error(tr('Leere Commit-Nachricht beim Umbenennen.'))
         const file = join(dir, `msg-${i}.txt`)
         await writeFile(file, msg + '\n')
         todo.push(`pick ${s.hash}`, `exec git commit --amend --allow-empty -q -F ${shq(file)}`)
@@ -729,7 +730,7 @@ export class Repo {
   }
 
   async removeWorktree(path: string): Promise<void> {
-    if (!(await this.worktrees()).some((w) => w.path === path && !w.current)) throw new Error(`Kein anderer Worktree: ${path}`)
+    if (!(await this.worktrees()).some((w) => w.path === path && !w.current)) throw new Error(tr('Kein anderer Worktree: {path}', { path }))
     await this.g.raw(['worktree', 'remove', path])
   }
 
@@ -784,7 +785,7 @@ export class Repo {
 
   /** All uncommitted changes as one diff against HEAD (no rename detection) plus the untracked files. */
   async workingChanges(): Promise<{ diff: string; untracked: string[] }> {
-    if (!(await this.hasHead())) throw new Error('Das Repository hat noch keinen Commit.')
+    if (!(await this.hasHead())) throw new Error(tr('Das Repository hat noch keinen Commit.'))
     const [diff, untracked] = await Promise.all([
       this.g.raw(['diff', 'HEAD', '--no-renames', '--no-color', '--no-ext-diff']),
       this.g.raw(['ls-files', '--others', '--exclude-standard', '-z']),
@@ -803,7 +804,7 @@ export class Repo {
   /** Appends a pattern to the .gitignore at the top of the repository (once). */
   async ignore(pattern: string): Promise<void> {
     const p = pattern.trim()
-    if (!p || /[\n\r]/.test(p)) throw new Error('Ungültiges Muster.')
+    if (!p || /[\n\r]/.test(p)) throw new Error(tr('Ungültiges Muster.'))
     const file = join(this.info.path, '.gitignore')
     const old = await readFile(file, 'utf8').catch(() => '')
     if (old.split(/\r?\n/).some((l) => l.trim() === p)) return
@@ -842,14 +843,14 @@ export class Repo {
 
   /** Starts a bisect: `bad` has the problem, `good` (optional) does not. */
   async bisectStart(bad: string, good?: string): Promise<void> {
-    if (await this.operation()) throw new Error('Erst den laufenden Merge/Rebase abschließen oder abbrechen.')
-    if (await this.bisect()) throw new Error('Es läuft bereits ein Bisect.')
+    if (await this.operation()) throw new Error(tr('Erst den laufenden Merge/Rebase abschließen oder abbrechen.'))
+    if (await this.bisect()) throw new Error(tr('Es läuft bereits ein Bisect.'))
     await this.g.raw(good ? ['bisect', 'start', bad, good] : ['bisect', 'start', bad])
   }
 
   /** Marks a commit (default: the checked-out one); git then checks out the next one to test. */
   async bisectMark(what: 'good' | 'bad' | 'skip', hash?: string): Promise<void> {
-    if (!(await this.bisect())) throw new Error('Es läuft kein Bisect.')
+    if (!(await this.bisect())) throw new Error(tr('Es läuft kein Bisect.'))
     await this.g.raw(hash ? ['bisect', what, hash] : ['bisect', what])
   }
 
@@ -874,21 +875,18 @@ export class Repo {
   /** Both versions of an image file as base64 (null where the file does not exist). */
   async imagePair(src: DiffSource): Promise<ImagePair> {
     const MAX = 25_000_000
+    const tooLarge = new Error(tr('Das Bild ist zu groß für die Vorschau.'))
     const blob = async (spec: string): Promise<Buffer | null> => {
-      try {
-        const size = Number((await this.g.raw(['cat-file', '-s', spec])).trim())
-        if (size > MAX) throw new Error('Das Bild ist zu groß für die Vorschau.')
-        return await this.g.showBuffer([spec])
-      } catch (e) {
-        if (String(e).includes('zu groß')) throw e
-        return null
-      }
+      const size = await this.g.raw(['cat-file', '-s', spec]).then((x) => Number(x.trim()), () => null)
+      if (size === null) return null // not in this version
+      if (size > MAX) throw tooLarge
+      return this.g.showBuffer([spec]).catch(() => null)
     }
     const work = async (path: string): Promise<Buffer | null> => {
       const full = this.safePath(path)
       const st = await stat(full).catch(() => null)
       if (!st || !st.isFile()) return null
-      if (st.size > MAX) throw new Error('Das Bild ist zu groß für die Vorschau.')
+      if (st.size > MAX) throw tooLarge
       return readFile(full)
     }
     let before: Buffer | null = null
@@ -939,13 +937,13 @@ export class Repo {
 
   /** Cherry-picks several commits in the given order (oldest first). */
   async cherryPickMany(hashes: string[]): Promise<void> {
-    for (const h of hashes) if (await this.isMerge(h)) throw new Error('Merge-Commits lassen sich nicht zusammen mit anderen übernehmen.')
+    for (const h of hashes) if (await this.isMerge(h)) throw new Error(tr('Merge-Commits lassen sich nicht zusammen mit anderen übernehmen.'))
     await this.g.raw(['cherry-pick', '--allow-empty', ...hashes])
   }
 
   /** Reverts several commits, newest first. */
   async revertMany(hashes: string[]): Promise<void> {
-    for (const h of hashes) if (await this.isMerge(h)) throw new Error('Merge-Commits lassen sich nicht zusammen mit anderen revertieren.')
+    for (const h of hashes) if (await this.isMerge(h)) throw new Error(tr('Merge-Commits lassen sich nicht zusammen mit anderen revertieren.'))
     await this.g.raw(['revert', '--no-edit', ...hashes])
   }
 
@@ -1110,8 +1108,8 @@ export async function globalIdentity(): Promise<{ name: string; email: string }>
 export async function setGlobalIdentity(name: string, email: string): Promise<void> {
   const n = name.trim()
   const e = email.trim()
-  if (!n || /[\n<>]/.test(n)) throw new Error('Bitte einen Namen ohne Zeilenumbrüche und spitze Klammern eingeben.')
-  if (!/^[^\s@<>]+@[^\s@<>]+$/.test(e)) throw new Error('Bitte eine gültige E-Mail-Adresse eingeben.')
+  if (!n || /[\n<>]/.test(n)) throw new Error(tr('Bitte einen Namen ohne Zeilenumbrüche und spitze Klammern eingeben.'))
+  if (!/^[^\s@<>]+@[^\s@<>]+$/.test(e)) throw new Error(tr('Bitte eine gültige E-Mail-Adresse eingeben.'))
   const g = simpleGit()
   await g.raw(['config', ...identityScope(), 'user.name', n])
   await g.raw(['config', ...identityScope(), 'user.email', e])
@@ -1131,10 +1129,10 @@ export async function setSigningConfig(c: SigningConfig): Promise<void> {
   const g = simpleGit()
   const set = (key: string, value: string) =>
     value ? g.raw(['config', ...identityScope(), key, value]) : g.raw(['config', ...identityScope(), '--unset', key]).catch(() => '')
-  if (!['openpgp', 'ssh', 'x509'].includes(c.format)) throw new Error('Ungültiges Format.')
+  if (!['openpgp', 'ssh', 'x509'].includes(c.format)) throw new Error(tr('Ungültiges Format.'))
   const key = String(c.key ?? '').trim()
-  if (/[\n\r]/.test(key)) throw new Error('Ungültiger Schlüssel.')
-  if (c.commits && !key && c.format === 'ssh') throw new Error('Für SSH-Signaturen bitte den Pfad zum öffentlichen Schlüssel angeben.')
+  if (/[\n\r]/.test(key)) throw new Error(tr('Ungültiger Schlüssel.'))
+  if (c.commits && !key && c.format === 'ssh') throw new Error(tr('Für SSH-Signaturen bitte den Pfad zum öffentlichen Schlüssel angeben.'))
   await set('gpg.format', c.format === 'openpgp' ? '' : c.format)
   await set('user.signingkey', key)
   await set('commit.gpgsign', c.commits ? 'true' : '')

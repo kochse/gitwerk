@@ -1,8 +1,20 @@
+import { tr } from './i18n.svelte'
 export type ThemeMode = 'system' | 'light' | 'dark'
 
 const KEY = 'gitwerk.theme'
 const MODES: ThemeMode[] = ['system', 'light', 'dark']
-export const THEME_LABEL: Record<ThemeMode, string> = { system: 'System', light: 'Hell', dark: 'Dunkel' }
+/** getters, so the labels follow the UI language */
+export const THEME_LABEL: Record<ThemeMode, string> = {
+  get system() {
+    return tr('System')
+  },
+  get light() {
+    return tr('Hell')
+  },
+  get dark() {
+    return tr('Dunkel')
+  },
+}
 
 function load(): ThemeMode {
   const v = localStorage.getItem(KEY) as ThemeMode | null

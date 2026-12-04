@@ -1,5 +1,6 @@
 import type { Commit, Result } from '../../shared/types'
 import type { ErrorCode } from '../../shared/errors'
+import { tr } from './i18n.svelte'
 
 /** An error from the main process, with the way out it allows (see shared/errors). */
 export class GitError extends Error {
@@ -20,15 +21,15 @@ export async function unwrap<T>(p: Promise<Result<T>>): Promise<T> {
 
 export function relTime(ms: number): string {
   const s = Math.round((Date.now() - ms) / 1000)
-  if (s < 60) return 'gerade eben'
+  if (s < 60) return tr('gerade eben')
   const m = Math.round(s / 60)
-  if (m < 60) return `vor ${m} Min`
+  if (m < 60) return tr('vor {m} Min', { m })
   const h = Math.round(m / 60)
-  if (h < 24) return `vor ${h} Std`
+  if (h < 24) return tr('vor {h} Std', { h })
   const d = Math.round(h / 24)
   if (d === 1) return 'gestern'
-  if (d < 7) return `vor ${d} Tagen`
-  if (d < 30) return `vor ${Math.round(d / 7)} Wo`
+  if (d < 7) return tr('vor {d} Tagen', { d })
+  if (d < 30) return tr('vor {p0} Wo', { p0: Math.round(d / 7) })
   return new Date(ms).toLocaleDateString('de-DE')
 }
 

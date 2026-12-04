@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../i18n.svelte'
   import { untrack } from 'svelte'
   import type { BisectInfo, Commit } from '../../../shared/types'
   import { layoutGraph, LANE_COLORS, type Segment } from '../graph'
@@ -29,24 +30,24 @@
   }
   let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop, multi, flat = false, bisect = null, signatures = {}, onVisible }: Props = $props()
 
-  const SIG: Record<string, { icon: string; cls: string; title: string }> = {
-    G: { icon: '✓', cls: 'good', title: 'Gültige Signatur' },
-    U: { icon: '✓', cls: 'unknown', title: 'Gültige Signatur, Schlüssel nicht als vertrauenswürdig markiert' },
-    X: { icon: '✓', cls: 'unknown', title: 'Gültige Signatur, aber abgelaufen' },
-    Y: { icon: '✓', cls: 'unknown', title: 'Gültige Signatur, Schlüssel abgelaufen' },
-    R: { icon: '✕', cls: 'bad', title: 'Signatur mit widerrufenem Schlüssel' },
-    B: { icon: '✕', cls: 'bad', title: 'Ungültige Signatur' },
-    E: { icon: '?', cls: 'unknown', title: 'Signiert, aber nicht prüfbar (Schlüssel fehlt)' },
-  }
+  const SIG: Record<string, { icon: string; cls: string; title: string }> = $derived({
+    G: { icon: '✓', cls: 'good', title: tr('Gültige Signatur') },
+    U: { icon: '✓', cls: 'unknown', title: tr('Gültige Signatur, Schlüssel nicht als vertrauenswürdig markiert') },
+    X: { icon: '✓', cls: 'unknown', title: tr('Gültige Signatur, aber abgelaufen') },
+    Y: { icon: '✓', cls: 'unknown', title: tr('Gültige Signatur, Schlüssel abgelaufen') },
+    R: { icon: '✕', cls: 'bad', title: tr('Signatur mit widerrufenem Schlüssel') },
+    B: { icon: '✕', cls: 'bad', title: tr('Ungültige Signatur') },
+    E: { icon: '?', cls: 'unknown', title: tr('Signiert, aber nicht prüfbar (Schlüssel fehlt)') },
+  })
   const cand = $derived(bisect && bisect.good.length && bisect.bad ? new Set(bisect.candidates) : null)
   const goodSet = $derived(new Set(bisect?.good ?? []))
   const skipSet = $derived(new Set(bisect?.skipped ?? []))
   function bisectMark(hash: string): { cls: string; text: string } | null {
     if (!bisect) return null
-    if (bisect.found === hash) return { cls: 'found', text: 'erster schlechter' }
-    if (bisect.bad === hash) return { cls: 'bad', text: 'schlecht' }
-    if (goodSet.has(hash)) return { cls: 'good', text: 'gut' }
-    if (skipSet.has(hash)) return { cls: 'skip', text: 'übersprungen' }
+    if (bisect.found === hash) return { cls: 'found', text: tr('erster schlechter') }
+    if (bisect.bad === hash) return { cls: 'bad', text: tr('schlecht') }
+    if (goodSet.has(hash)) return { cls: 'good', text: tr('gut') }
+    if (skipSet.has(hash)) return { cls: 'skip', text: tr('übersprungen') }
     return null
   }
 
@@ -107,7 +108,7 @@
 
   function refLabel(r: string): { cls: string; text: string; branch?: DragBranch } {
     if (r.startsWith('HEAD -> ')) return { cls: 'head current', text: r.slice(8), branch: { name: r.slice(8), remote: false } }
-    if (r === 'HEAD') return { cls: 'HEAD', text: 'HEAD' }
+    if (r === 'HEAD') return { cls: 'HEAD', text: tr('HEAD') }
     if (r.startsWith('tag: ')) return { cls: 'tag', text: r.slice(5) }
     if (localBranches.has(r)) return { cls: 'head', text: r, branch: { name: r, remote: false } }
     if (remoteBranches.has(r)) return { cls: 'remote', text: r, branch: { name: r, remote: true } }
@@ -121,15 +122,15 @@
 </script>
 
 <div class="thead" style:--gw="{gw}px">
-  <div style="padding-left: 10px">{showGraph ? 'Graph' : ''}</div>
-  <div>Nachricht</div>
-  <div>Autor</div>
-  <div>Datum</div>
-  <div>SHA</div>
+  <div style="padding-left: 10px">{showGraph ? tr('Graph') : ''}</div>
+  <div>{tr('Nachricht')}</div>
+  <div>{tr('Autor')}</div>
+  <div>{tr('Datum')}</div>
+  <div>{tr('SHA')}</div>
 </div>
 <div class="scroller" bind:this={scroller} bind:clientHeight={height} onscroll={() => (scrollTop = scroller.scrollTop)}>
   {#if rows.length === 0}
-    <div class="empty">{q ? 'Keine Treffer' : 'Noch keine Commits'}</div>
+    <div class="empty">{q ? tr('Keine Treffer') : tr('Noch keine Commits')}</div>
   {/if}
   <div style="height: {rows.length * ROW}px; position: relative">
     {#each visible as { c, g, index } (c.hash)}
@@ -170,7 +171,7 @@
                 class:dragging={drag.branch?.name === b.name}
                 role="listitem"
                 draggable="true"
-                title="Auf einen anderen Branch ziehen zum Mergen oder Rebasen"
+                title={tr('Auf einen anderen Branch ziehen zum Mergen oder Rebasen')}
                 ondragstart={(e) => startDrag(e, b)}
                 ondragend={endDrag}
                 ondragover={(e) => !b.remote && dragOver(e, b.name)}
