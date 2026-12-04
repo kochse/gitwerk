@@ -39,6 +39,7 @@
     onOpenRepo: (path: string) => void
     onAddWorktree: () => void
     onWorktreeMenu: (w: Worktree, e: MouseEvent) => void
+    onWorktrees?: () => void
     onUpdateSubmodules: () => void
     onPull: (pr: PullRequest) => void
     onPullMenu: (pr: PullRequest, e: MouseEvent) => void
@@ -154,7 +155,7 @@
   {/each}
 
   {#if p.worktrees.length > 1}
-    <div class="sec">{tr('Worktrees')} <button title={tr('Neuer Worktree')} onclick={p.onAddWorktree}>＋</button></div>
+    <div class="sec">{tr('Worktrees')} <span><button title={tr('Worktree-Übersicht')} onclick={p.onWorktrees}>☰</button> <button title={tr('Neuer Worktree')} onclick={p.onAddWorktree}>＋</button></span></div>
     {#each p.worktrees as w (w.path)}
       <div class="item" class:current={w.current} title="{w.path}{w.locked ? tr(' (gesperrt)') : ''}{w.current ? '' : '\n' + tr('Doppelklick: als Tab öffnen')}"
         ondblclick={() => !w.current && p.onOpenRepo(w.path)} oncontextmenu={(e) => p.onWorktreeMenu(w, e)}>

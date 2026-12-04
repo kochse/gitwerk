@@ -39,6 +39,8 @@ import type {
   StashInfo,
   StatusInfo,
   Submodule,
+  BranchTips,
+  NewCommit,
   Worktree
 } from '../shared/types'
 
@@ -893,6 +895,47 @@ export class Repo {
       from ? this.g.raw(['diff', '--no-color', '--no-ext-diff', from, to]) : Promise.resolve(''),
     ])
     return { log, stat, diff }
+  }
+
+  // ---- what's new since the last look ----------------------------------------------
+
+  /** Full commit ids of all local and remote branches. */
+  async branchTips(): Promise<BranchTips> {
+    const out = await this.g.raw(['for-each-ref', '--format=%(refname)%1f%(objectname)', 'refs/heads', 'refs/remotes'])
+    const tips: BranchTips = { local: {}, remote: {} }
+    for (const l of out.split('\n')) {
+      const [ref, sha] = l.split(US)
+      if (!ref || !sha) continue
+      if (ref.startsWith('refs/heads/')) tips.local[ref.slice(11)] = sha
+      else if (ref.startsWith('refs/remotes/') && !ref.endsWith('/HEAD')) tips.remote[ref.slice(13)] = sha
+    }
+    return tips
+  }
+
+  /** Commits reachable from `tip` but from none of `exclude` (newest first, no merges). */
+  async newCommits(tip: string, exclude: string[], limit = 200): Promise<Omit<NewCommit, 'branch'>[]> {
+    const run = (ex: string[]) => this.g.raw(['log', `--format=${LOG_FORMAT}`, '--no-merges', `-n${limit}`, tip, '--not', ...ex, '--'])
+    let out: string
+    try {
+      out = await run(exclude)
+    } catch {
+      // an old tip may be gone (garbage collected): leave out the ones git no longer has
+      const known = await this.existingCommits(exclude)
+      out = await run(known).catch(() => '')
+    }
+    return parseLog(out).map(({ hash, author, email, date, subject }) => ({ hash, author, email, date, subject }))
+  }
+
+  private async existingCommits(shas: string[]): Promise<string[]> {
+    const ok = await Promise.all(shas.map((s) => this.g.raw(['cat-file', '-e', `${s}^{commit}`]).then(() => true, () => false)))
+    return shas.filter((_, i) => ok[i])
+  }
+
+  /** Messages (with authors) of the commits reachable from `include` but not from `exclude`, for a summary. */
+  async newLogText(include: string[], exclude: string[]): Promise<string> {
+    if (!include.length) return ''
+    const known = await this.existingCommits(exclude)
+    return this.g.raw(['log', '--no-merges', '-n300', '--format=- %h %s (%an)%n%w(0,2,2)%b', ...include, '--not', ...known, '--']).catch(() => '')
   }
 
   // ---- splitting the working tree into commits ----------------------------------

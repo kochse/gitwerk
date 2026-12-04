@@ -1073,3 +1073,7 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
   background: var(--bg); border: 1px solid var(--line); font-size: 11px; line-height: 1.4;
   white-space: pre-wrap; user-select: text;
 }
+
+/* commits that are new since the last look (see WhatsNewBar) */
+.crow.fresh:not(.sel) { background: color-mix(in srgb, var(--acc-bg) 40%, transparent); box-shadow: inset 2px 0 var(--acc), inset 0 -1px var(--row-line) }
+.crow.fresh:not(.sel):hover { background: color-mix(in srgb, var(--acc-bg) 65%, transparent) }
