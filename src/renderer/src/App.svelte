@@ -336,8 +336,13 @@
   }
   async function seenNow() {
     newsGen++
-    news = null
-    await unwrap(api.markSeen()).catch((e) => showError(e))
+    try {
+      // hide the bar only once it is saved, so quitting right away cannot bring it back
+      await unwrap(api.markSeen())
+      news = null
+    } catch (e) {
+      showError(e)
+    }
   }
   $effect(() => {
     if (!repo?.path) return
