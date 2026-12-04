@@ -1,0 +1,375 @@
+// Tests for the git layer against throwaway repositories: npm test
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, test } from 'node:test'
+import { Repo } from './git.ts'
+import { buildHunkPatch, itemIds, parsePatch } from '../shared/patch.ts'
+import { buildPatch } from '../renderer/src/diff.ts'
+import { explainError } from '../shared/errors.ts'
+
+const dirs: string[] = []
+after(() => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))))
+
+/** Runs git with a fixed identity and no user/system config. */
+function sh(dir: string, ...args: string[]): string {
+  return execFileSync('git', args, {
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH,
+      HOME: dir,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
+  })
+}
+
+/** A fresh repository on branch main with the given commits (file → content per commit). */
+async function makeRepo(commits: { msg: string; files: Record<string, string> }[] = []): Promise<{ dir: string; repo: Repo }> {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'gitwerk-test-')))
+  dirs.push(dir)
+  sh(dir, 'init', '-q', '-b', 'main')
+  sh(dir, 'config', 'user.name', 'Test')
+  sh(dir, 'config', 'user.email', 'test@example.com')
+  sh(dir, 'config', 'commit.gpgsign', 'false')
+  for (const c of commits) {
+    for (const [f, text] of Object.entries(c.files)) await writeFile(join(dir, f), text)
+    sh(dir, 'add', '-A')
+    sh(dir, 'commit', '-q', '-m', c.msg)
+  }
+  return { dir, repo: await Repo.open(dir) }
+}
+
+const subjects = (dir: string) => sh(dir, 'log', '--format=%s').trim().split('\n')
+const lines = (n: number, prefix = 'line') => Array.from({ length: n }, (_, i) => `${prefix} ${i + 1}`).join('\n') + '\n'
+
+describe('status, staging, commits', () => {
+  test('status lists staged, unstaged and untracked files', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n', 'b.txt': 'b\n' } }])
+    await writeFile(join(dir, 'a.txt'), 'a2\n')
+    await writeFile(join(dir, 'b.txt'), 'b2\n')
+    await writeFile(join(dir, 'new.txt'), 'n\n')
+    await repo.stage(['b.txt'])
+    const s = await repo.status()
+    assert.equal(s.branch, 'main')
+    assert.deepEqual(s.staged.map((f) => f.path), ['b.txt'])
+    assert.deepEqual(s.unstaged.map((f) => [f.path, f.code]).sort(), [['a.txt', 'M'], ['new.txt', '?']])
+    await repo.unstage(['b.txt'])
+    assert.equal((await repo.status()).staged.length, 0)
+  })
+
+  test('applyPatch stages a single hunk', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'f.txt': lines(30) } }])
+    const text = lines(30).replace('line 2\n', 'line 2 changed\n').replace('line 28\n', 'line 28 changed\n')
+    await writeFile(join(dir, 'f.txt'), text)
+    const diff = await repo.diff({ kind: 'working', path: 'f.txt', staged: false, untracked: false })
+    const files = parsePatch(diff)
+    assert.equal(files[0].hunks.length, 2)
+    await repo.applyPatch(buildHunkPatch(files, new Map([[0, new Set([1])]])), 'stage')
+    const cached = sh(dir, 'diff', '--cached')
+    assert.match(cached, /line 28 changed/)
+    assert.doesNotMatch(cached, /line 2 changed/)
+  })
+
+  test('log, refs and commit details', async () => {
+    const { dir, repo } = await makeRepo([
+      { msg: 'one', files: { 'a.txt': '1\n' } },
+      { msg: 'two', files: { 'a.txt': '2\n', 'b.txt': 'b\n' } },
+    ])
+    sh(dir, 'tag', 'v1')
+    const log = await repo.log(true, 100)
+    assert.deepEqual(log.map((c) => c.subject), ['two', 'one'])
+    assert.ok(log[0].refs.includes('tag: v1'))
+    const refs = await repo.refs()
+    assert.deepEqual(refs.tags, ['v1'])
+    const d = await repo.commitDetails(log[0].hash)
+    assert.deepEqual(d.files.map((f) => [f.code, f.path]), [['M', 'a.txt'], ['A', 'b.txt']])
+  })
+})
+
+describe('file history and blame', () => {
+  test('fileLog follows renames', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'add', files: { 'old.txt': lines(5) } }])
+    sh(dir, 'mv', 'old.txt', 'new.txt')
+    sh(dir, 'commit', '-q', '-m', 'rename')
+    await writeFile(join(dir, 'new.txt'), lines(5) + 'more\n')
+    sh(dir, 'commit', '-q', '-am', 'extend')
+    assert.deepEqual((await repo.fileLog('new.txt')).map((c) => c.subject), ['extend', 'rename', 'add'])
+  })
+
+  test('blame names the commit of each line', async () => {
+    const { dir, repo } = await makeRepo([
+      { msg: 'first', files: { 'f.txt': 'a\nb\n' } },
+      { msg: 'second', files: { 'f.txt': 'a\nB\nc\n' } },
+    ])
+    const b = await repo.blame('f.txt')
+    assert.deepEqual(b.map((l) => [l.line, l.text, l.summary]), [[1, 'a', 'first'], [2, 'B', 'second'], [3, 'c', 'second']])
+    assert.equal(b[0].author, 'Test')
+    assert.ok(b[0].date > 0)
+    // at an older revision
+    const old = await repo.blame('f.txt', sh(dir, 'rev-parse', 'HEAD~1').trim())
+    assert.deepEqual(old.map((l) => l.text), ['a', 'b'])
+  })
+})
+
+describe('interactive rebase', () => {
+  async function setup() {
+    const { dir, repo } = await makeRepo([
+      { msg: 'base', files: { 'base.txt': 'x\n' } },
+      { msg: 'A', files: { 'a.txt': 'a\n' } },
+      { msg: 'B', files: { 'b.txt': 'b\n' } },
+      { msg: 'C', files: { 'c.txt': 'c\n' } },
+    ])
+    const hashes = sh(dir, 'log', '--reverse', '--format=%H').trim().split('\n')
+    return { dir, repo, hashes }
+  }
+
+  test('rebasePlan lists the commits from the chosen one to HEAD', async () => {
+    const { repo, hashes } = await setup()
+    assert.deepEqual((await repo.rebasePlan(hashes[1])).map((c) => c.subject), ['A', 'B', 'C'])
+  })
+
+  test('reorders, drops, squashes and rewords', async () => {
+    const { dir, repo, hashes } = await setup()
+    const [, a, b, c] = hashes
+    await repo.interactiveRebase(a, [
+      { hash: c, action: 'pick' },
+      { hash: a, action: 'reword', message: "A it's renamed" },
+      { hash: b, action: 'drop' },
+    ])
+    assert.deepEqual(subjects(dir), ["A it's renamed", 'C', 'base'])
+    assert.equal(sh(dir, 'ls-files').trim().split('\n').sort().join(','), 'a.txt,base.txt,c.txt')
+    assert.equal(await repo.operation(), null)
+
+    const now = sh(dir, 'log', '--reverse', '--format=%H').trim().split('\n')
+    await repo.interactiveRebase(now[1], [
+      { hash: now[1], action: 'pick' },
+      { hash: now[2], action: 'fixup' },
+    ])
+    assert.deepEqual(subjects(dir), ['C', 'base'])
+  })
+
+  test('keeps uncommitted changes (autostash)', async () => {
+    const { dir, repo, hashes } = await setup()
+    await writeFile(join(dir, 'a.txt'), 'local change\n')
+    await repo.interactiveRebase(hashes[1], [
+      { hash: hashes[2], action: 'pick' },
+      { hash: hashes[1], action: 'pick' },
+      { hash: hashes[3], action: 'pick' },
+    ])
+    assert.deepEqual(subjects(dir), ['C', 'A', 'B', 'base'])
+    assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'local change\n')
+  })
+
+  test('rejects a step list that does not match the branch', async () => {
+    const { repo, hashes } = await setup()
+    await assert.rejects(repo.interactiveRebase(hashes[1], [{ hash: hashes[1], action: 'pick' }]), /passt nicht/)
+    await assert.rejects(
+      repo.interactiveRebase(hashes[1], [
+        { hash: hashes[1], action: 'squash' },
+        { hash: hashes[2], action: 'pick' },
+        { hash: hashes[3], action: 'pick' },
+      ]),
+      /erste Commit/
+    )
+  })
+
+  test('works from the root commit', async () => {
+    const { dir, repo, hashes } = await setup()
+    await repo.interactiveRebase(hashes[0], [
+      { hash: hashes[0], action: 'pick' },
+      { hash: hashes[1], action: 'squash' },
+      { hash: hashes[2], action: 'pick' },
+      { hash: hashes[3], action: 'pick' },
+    ])
+    assert.deepEqual(subjects(dir).slice(1), ['B', 'base'])
+    assert.equal(sh(dir, 'rev-list', '--count', 'HEAD').trim(), '3')
+  })
+
+  test('stops on conflicts and can be continued', async () => {
+    const { dir, repo } = await makeRepo([
+      { msg: 'base', files: { 'f.txt': 'base\n' } },
+      { msg: 'one', files: { 'f.txt': 'one\n' } },
+      { msg: 'two', files: { 'f.txt': 'two\n' } },
+    ])
+    const h = sh(dir, 'log', '--reverse', '--format=%H').trim().split('\n')
+    // swapping two commits that edit the same line conflicts
+    await assert.rejects(repo.interactiveRebase(h[1], [{ hash: h[2], action: 'pick' }, { hash: h[1], action: 'pick' }]))
+    assert.equal(await repo.operation(), 'rebase')
+    assert.deepEqual((await repo.status()).conflicted, ['f.txt'])
+    await repo.resolveConflict('f.txt', 'theirs')
+    await repo.continueOperation().catch(async () => {
+      // the next pick conflicts as well
+      await repo.resolveConflict('f.txt', 'theirs')
+      await repo.continueOperation()
+    })
+    assert.equal(await repo.operation(), null)
+    assert.equal((await readFile(join(dir, 'f.txt'), 'utf8')).trim(), 'one')
+  })
+})
+
+describe('conflicts', () => {
+  test('merge conflict is detected and resolved with saveResolved', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'base', files: { 'f.txt': 'base\n' } }])
+    sh(dir, 'checkout', '-q', '-b', 'other')
+    await writeFile(join(dir, 'f.txt'), 'other\n')
+    sh(dir, 'commit', '-q', '-am', 'other')
+    sh(dir, 'checkout', '-q', 'main')
+    await writeFile(join(dir, 'f.txt'), 'main\n')
+    sh(dir, 'commit', '-q', '-am', 'main')
+    // git reports the conflict on stdout, so this may resolve; the state is what counts
+    await repo.merge('other').catch(() => {})
+    assert.equal(await repo.operation(), 'merge')
+    assert.match(await repo.sideSummary('theirs'), /other/)
+    await repo.saveResolved('f.txt', 'both\n')
+    await repo.continueOperation()
+    assert.equal(await repo.operation(), null)
+    assert.equal(subjects(dir).length, 4)
+  })
+
+  test('safePath rejects paths outside the repository', async () => {
+    const { repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    await assert.rejects(repo.readWorkFile('../outside.txt'), /Ungültiger Pfad/)
+  })
+})
+
+describe('worktrees and submodules', () => {
+  test('add, list and remove a worktree', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    const wt = join(dir + '-wt')
+    dirs.push(wt)
+    await repo.addWorktree(wt, 'feature', true)
+    const list = await repo.worktrees()
+    assert.equal(list.length, 2)
+    assert.ok(list.find((w) => w.current && w.branch === 'main'))
+    assert.ok(list.find((w) => !w.current && w.branch === 'feature'))
+    await assert.rejects(repo.removeWorktree(dir), /Kein anderer Worktree/)
+    await repo.removeWorktree(list.find((w) => !w.current)!.path)
+    assert.equal((await repo.worktrees()).length, 1)
+  })
+
+  test('submodules are listed', async () => {
+    const { dir: sub } = await makeRepo([{ msg: 'sub', files: { 's.txt': 's\n' } }])
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    sh(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'lib')
+    const list = await repo.submodules()
+    assert.deepEqual(list.map((s) => [s.path, s.state]), [['lib', ' ']])
+  })
+})
+
+describe('splitting changes', () => {
+  test('workingChanges and item ids cover tracked hunks and untracked files', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'f.txt': lines(30), 'gone.txt': 'x\n' } }])
+    await writeFile(join(dir, 'f.txt'), lines(30).replace('line 1\n', 'first\n').replace('line 29\n', 'last\n'))
+    sh(dir, 'rm', '-q', 'gone.txt')
+    await writeFile(join(dir, 'new.txt'), 'new\n')
+    const { diff, untracked } = await repo.workingChanges()
+    assert.deepEqual(untracked, ['new.txt'])
+    const files = parsePatch(diff)
+    assert.deepEqual(itemIds(files).map((i) => i.id), ['F1H1', 'F1H2', 'F2'])
+    assert.equal(files[1].kind, 'gelöscht')
+  })
+
+  test('range text and default branch', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'base', files: { 'a.txt': 'a\n' } }])
+    sh(dir, 'checkout', '-q', '-b', 'feature')
+    await writeFile(join(dir, 'b.txt'), 'b\n')
+    sh(dir, 'add', '-A')
+    sh(dir, 'commit', '-q', '-m', 'add b')
+    assert.equal(await repo.defaultBranch(), 'main')
+    const base = await repo.mergeBase('main', 'feature')
+    const t = await repo.rangeText(base, 'feature')
+    assert.match(t.log, /add b/)
+    assert.match(t.stat, /b\.txt/)
+    assert.match(t.diff, /\+b/)
+  })
+})
+
+describe('new features: untracked lines, cherry-pick by drag, reflog', () => {
+  test('stages chosen lines of an untracked file', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    await writeFile(join(dir, 'new.txt'), 'one\ntwo\nthree\nfour\n')
+    const diff = await repo.diff({ kind: 'working', path: 'new.txt', staged: false, untracked: true })
+    const raw = diff.split('\n')
+    const pick = new Set([raw.indexOf('+one'), raw.indexOf('+three')])
+    const patch = buildPatch(diff, pick, false)
+    assert.ok(patch)
+    await repo.applyPatch(patch, 'stage')
+    assert.equal(sh(dir, 'show', ':new.txt'), 'one\nthree\n')
+    assert.equal(await readFile(join(dir, 'new.txt'), 'utf8'), 'one\ntwo\nthree\nfour\n')
+    // the rest is now a normal unstaged change
+    assert.match(sh(dir, 'diff', '--', 'new.txt'), /^\+two$/m)
+  })
+
+  test('a failed new-file patch leaves the file untracked', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    await writeFile(join(dir, 'n.txt'), 'x\n')
+    const bad = 'diff --git a/n.txt b/n.txt\nnew file\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1,1 @@\n garbage\n'
+    await assert.rejects(repo.applyPatch(bad, 'stage'))
+    assert.equal(sh(dir, 'status', '--porcelain'), '?? n.txt\n')
+  })
+
+  test('cherryPickTo applies a commit on another branch', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    sh(dir, 'checkout', '-q', '-b', 'feature')
+    await writeFile(join(dir, 'f.txt'), 'f\n')
+    sh(dir, 'add', '-A')
+    sh(dir, 'commit', '-q', '-m', 'feature work')
+    const hash = sh(dir, 'rev-parse', 'HEAD').trim()
+    await repo.cherryPickTo(hash, 'main')
+    assert.equal(sh(dir, 'branch', '--show-current').trim(), 'main')
+    assert.deepEqual(subjects(dir), ['feature work', 'init'])
+  })
+
+  test('reflog finds lost commits and deleted branches', async () => {
+    const { dir, repo } = await makeRepo([
+      { msg: 'init', files: { 'a.txt': 'a\n' } },
+      { msg: 'second', files: { 'a.txt': 'b\n' } },
+    ])
+    const lost = sh(dir, 'rev-parse', 'HEAD').trim()
+    sh(dir, 'reset', '-q', '--hard', 'HEAD~1')
+    sh(dir, 'checkout', '-q', '-b', 'temp')
+    await writeFile(join(dir, 't.txt'), 't\n')
+    sh(dir, 'add', '-A')
+    sh(dir, 'commit', '-q', '-m', 'temp work')
+    const tempTip = sh(dir, 'rev-parse', 'HEAD').trim()
+    sh(dir, 'checkout', '-q', 'main')
+    sh(dir, 'branch', '-q', '-D', 'temp')
+
+    const info = await repo.reflog()
+    assert.equal(info.entries[0].action, 'checkout')
+    assert.equal(info.entries[0].selector, 'HEAD@{0}')
+    assert.ok(info.entries[0].date > 0)
+    const second = info.entries.find((e) => e.hash === lost)
+    assert.ok(second?.lost, 'reset commit is unreachable')
+    assert.ok(info.entries.filter((e) => e.lost).every((e) => e.hash === lost || e.hash === tempTip))
+    assert.deepEqual(info.deleted.map((b) => [b.name, b.hash]), [['temp', tempTip]])
+  })
+
+  test('reflog of an empty repository is empty', async () => {
+    const { repo } = await makeRepo()
+    assert.deepEqual(await repo.reflog(), { entries: [], deleted: [] })
+  })
+})
+
+describe('German error messages from real git output', () => {
+  test('checkout over local changes is recognised', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    sh(dir, 'checkout', '-q', '-b', 'other')
+    await writeFile(join(dir, 'a.txt'), 'other\n')
+    sh(dir, 'commit', '-q', '-am', 'other')
+    sh(dir, 'checkout', '-q', 'main')
+    await writeFile(join(dir, 'a.txt'), 'local\n')
+    const err = await repo.checkout('other', false).then(() => null, (e: Error) => e)
+    assert.ok(err)
+    const e = explainError(err.message)
+    assert.equal(e.code, 'local-changes')
+    assert.match(e.message, /Betroffen: a\.txt/)
+  })
+})

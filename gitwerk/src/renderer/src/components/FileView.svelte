@@ -1,0 +1,108 @@
+<script lang="ts">
+  import { untrack } from 'svelte'
+  import type { BlameLine, Commit } from '../../../shared/types'
+  import { relTime } from '../util'
+
+  interface Props {
+    path: string
+    initialMode: 'history' | 'blame'
+    loadLog: () => Promise<Commit[]>
+    loadBlame: (rev?: string) => Promise<BlameLine[]>
+    /** show what a commit changed in this file */
+    onDiff: (hash: string) => void
+    /** select a commit in the history */
+    onCommit: (hash: string) => void
+    onClose: () => void
+  }
+  let { path, initialMode, loadLog, loadBlame, onDiff, onCommit, onClose }: Props = $props()
+
+  let mode = $state<'history' | 'blame'>(untrack(() => initialMode))
+  let rev = $state<string | null>(null) // blame at this commit, null = working tree
+  let log = $state.raw<Commit[] | null>(null)
+  let blame = $state.raw<BlameLine[] | null>(null)
+  let error = $state<string | null>(null)
+
+  $effect(() => {
+    path
+    log = null
+    error = null
+    loadLog()
+      .then((l) => (log = l))
+      .catch((e) => (error = (e as Error).message))
+  })
+
+  $effect(() => {
+    if (mode !== 'blame') return
+    const at = rev
+    let live = true
+    blame = null
+    error = null
+    loadBlame(at ?? undefined)
+      .then((b) => live && (blame = b))
+      .catch((e) => live && (error = (e as Error).message))
+    return () => (live = false)
+  })
+
+  // one colour shade per commit so blocks are easy to tell apart
+  const shade = $derived.by(() => {
+    const m = new Map<string, number>()
+    for (const l of blame ?? []) if (!m.has(l.hash)) m.set(l.hash, m.size % 2)
+    return m
+  })
+  const zero = '0'.repeat(40)
+</script>
+
+<div class="diff fileview">
+  <div class="dh">
+    <span class="dh-title mono">{path}</span>
+    <span class="seg">
+      <button class:on={mode === 'history'} onclick={() => (mode = 'history')}>Historie{#if log} ({log.length}){/if}</button>
+      <button class:on={mode === 'blame'} onclick={() => (mode = 'blame')}>Blame</button>
+    </span>
+    {#if mode === 'blame' && rev}
+      <span class="dim">Stand {rev.slice(0, 7)}</span>
+      <button class="btn small" onclick={() => (rev = null)}>Aktueller Stand</button>
+    {/if}
+    {#if (mode === 'history' && !log) || (mode === 'blame' && !blame)}{#if !error}<span class="spin"></span>{/if}{/if}
+    <span class="spacer"></span>
+    <button class="btn small" onclick={onClose} title="Zurück zum Verlauf (Esc)">✕ Schließen</button>
+  </div>
+
+  {#if error}
+    <div class="empty">{error}</div>
+  {:else if mode === 'history' && log}
+    {#if log.length === 0}<div class="empty">Keine Commits für diese Datei</div>{/if}
+    {#each log as c (c.hash)}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div class="fh-row" onclick={() => onDiff(c.hash)} title="Klicken: Änderung an der Datei in diesem Commit anzeigen">
+        <span class="mono dim">{c.hash.slice(0, 7)}</span>
+        <span class="fh-subject">{c.subject}</span>
+        <span class="dim">{c.author}</span>
+        <span class="dim fh-date" title={new Date(c.date).toLocaleString('de-DE')}>{relTime(c.date)}</span>
+        <span class="acts">
+          <button class="iconbtn" title="Blame bei diesem Stand" onclick={(e) => { e.stopPropagation(); rev = c.hash; mode = 'blame' }}>Blame</button>
+          <button class="iconbtn" title="Im Verlauf zeigen" onclick={(e) => { e.stopPropagation(); onCommit(c.hash) }}>⌖</button>
+        </span>
+      </div>
+    {/each}
+  {:else if mode === 'blame' && blame}
+    <div class="mono blame">
+      {#each blame as l, i (l.line)}
+        {@const first = i === 0 || blame[i - 1].hash !== l.hash}
+        <div class="bl-row" class:alt={shade.get(l.hash) === 1} class:first>
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <span class="bl-info" title={l.hash === zero ? 'Noch nicht committet' : `${l.summary}\n${l.author}, ${new Date(l.date).toLocaleString('de-DE')}`}
+            onclick={() => l.hash !== zero && onCommit(l.hash)}>
+            {#if first}
+              {#if l.hash === zero}<span class="dim">nicht committet</span>{:else}<span class="bl-sha">{l.hash.slice(0, 7)}</span> <span class="bl-author">{l.author}</span> <span class="dim">{relTime(l.date)}</span>{/if}
+            {/if}
+          </span>
+          <span class="ln">{l.line}</span>
+          <span class="tx">{l.text}</span>
+        </div>
+      {/each}
+    </div>
+  {/if}
+</div>
