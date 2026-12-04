@@ -137,7 +137,7 @@
   let diffIgnoreWs = $state(false)
   let diffContext = $state(3)
   let settings = $state<SettingsSection | null>(null)
-  let textOut = $state.raw<{ title: string; text: string; hint?: string } | null>(null)
+  let textOut = $state.raw<{ title: string; text: string; hint?: string; action?: { label: string; run: (text: string) => void } } | null>(null)
   let worktrees = $state.raw<Worktree[]>([])
   let worktreesOpen = $state(false)
   /** what changed since the repository was last marked as seen */
@@ -166,6 +166,9 @@
   let prOpen = $state(false)
   /** last Claude Code /ship run of the shown repository */
   let ship = $state.raw<ShipState | null>(null)
+  /** reloads the conflict editor: after restoring markers, and when Claude Code starts or finishes resolving */
+  let conflictLoad = $state(0)
+  const resolveRun = $derived(ship?.command === 'resolve' ? `${ship.startedAt}-${ship.running}` : '')
   let shipOpen = $state(false)
   /** the command the panel offers to start; null shows the last run */
   let shipIntent = $state<ShipCommand | null>(null)
@@ -367,15 +370,20 @@
     shipOpen = true
   }
   async function startShip(command: ShipCommand = 'ship') {
-    if (!current) return
+    if (!current && command !== 'resolve') return
     const cmd = shipLabel(command)
+    const n = status?.conflicted.length ?? 0
     const ok = await api.confirm(
-      command === 'fixci' ? tr('CI für „{branch}“ reparieren?', { branch: current }) : tr('{cmd} für „{branch}“ starten?', { cmd, branch: current }),
+      command === 'resolve'
+        ? n === 1 ? tr('1 Datei mit Claude Code lösen?') : tr('{n} Dateien mit Claude Code lösen?', { n })
+        : command === 'fixci' ? tr('CI für „{branch}“ reparieren?', { branch: current }) : tr('{cmd} für „{branch}“ starten?', { cmd, branch: current }),
       command === 'ship'
         ? tr('Claude Code committet und pusht alle Änderungen, öffnet einen Pull Request und betreut ihn, bis er gemerged oder geschlossen ist. Das kann lange dauern und läuft im Hintergrund weiter.')
         : command === 'steward'
           ? tr('Claude Code betreut den Pull Request dieses Branches, bis er gemerged oder geschlossen ist: CI-Fehler, Konflikte und Review-Kommentare. Das kann lange dauern und läuft im Hintergrund weiter.')
-          : tr('Claude Code behebt den fehlgeschlagenen CI-Check, committet die Korrektur und pusht sie.'),
+          : command === 'resolve'
+            ? tr('Claude Code löst die Konflikte in allen Dateien. Es committet nichts, setzt nichts fort und pusht nicht – du prüfst danach jede Datei und markierst sie als gelöst.')
+            : tr('Claude Code behebt den fehlgeschlagenen CI-Check, committet die Korrektur und pusht sie.'),
       tr('Starten'),
     )
     if (!ok) return
@@ -1182,7 +1190,27 @@
     if (ok) run(tr('Breche ab…'), () => unwrap(api.abortOperation()), tr('{op} abgebrochen', { op: OP_LABEL[op] }))
   }
 
-  const continueOp = () => run(tr('Fortsetzen…'), () => unwrap(api.continueOperation()), tr('Fortgesetzt'))
+  /** A merge, cherry-pick or revert asks for the commit message first (prefilled with how each conflict was resolved). */
+  async function continueOp() {
+    const op = status?.operation
+    const message = op && op !== 'rebase' ? await unwrap(api.mergeMessage()).catch(() => null) : null
+    if (message === null) {
+      run(tr('Fortsetzen…'), () => unwrap(api.continueOperation()), tr('Fortgesetzt'))
+      return
+    }
+    textOut = {
+      title: tr('{op} abschließen', { op: OP_LABEL[op!] }),
+      text: message,
+      hint: tr('Commit-Nachricht – von git vorbereitet, ergänzt um die gelösten Konflikte.'),
+      action: {
+        label: tr('Committen & fortsetzen'),
+        run: (text) => {
+          textOut = null
+          run(tr('Fortsetzen…'), () => unwrap(api.continueOperation(text)), tr('Fortgesetzt'))
+        },
+      },
+    }
+  }
 
   // ---- AI commit messages -------------------------------------------------------
 
@@ -2301,6 +2329,9 @@
         busy={!!busy}
         onOpen={openConflict}
         onApplyTrivial={() => applyTrivial()}
+        resolving={ship?.running && ship.command === 'resolve' ? (ship.status ?? tr('Claude Code löst die Konflikte…')) : null}
+        onResolveAll={() => startShip('resolve')}
+        onShowRun={() => openShip(null)}
         onAbort={abortOp}
         onContinue={continueOp}
       />
@@ -2410,11 +2441,12 @@
         />
         {#if conflict}
           <div class="diff-overlay">
+            {#key `${conflictLoad}-${resolveRun}`}
             <ConflictView
               path={conflict}
               load={() => unwrap(api.readFile(conflict!))}
               loadStages={() => unwrap(api.conflictStages(conflict!))}
-              onSave={(content) => run(tr('Speichere…'), () => unwrap(api.saveResolved(conflict!, content)), tr('Konflikt gelöst'))}
+              onSave={(content, note) => run(tr('Speichere…'), () => unwrap(api.saveResolved(conflict!, content, note)), tr('Konflikt gelöst'))}
               onTake={(side) => resolve(conflict!, side)}
               onClose={() => (conflict = null)}
               loadContext={() => unwrap(api.conflictContext(conflict!))}
@@ -2422,6 +2454,11 @@
               onOpenUrl={openUrl}
               onNextFile={() => nextConflict(conflict)}
               onRegenerate={() => regenerateLock(conflict!)}
+              resolvedBy={ship?.command === 'resolve' ? 'Claude Code' : tr('einem anderen Programm')}
+              onRestore={async () => {
+                const p = conflict!
+                if (await run(tr('Stelle wieder her…'), () => unwrap(api.restoreConflict(p)), tr('Konfliktmarker wiederhergestellt'))) conflictLoad++
+              }}
               onSuggest={() => aiConflict(conflict!)}
               onSuggestBlock={async (ours, theirs, base) => {
                 try {
@@ -2437,6 +2474,7 @@
                 }
               }}
             />
+            {/key}
           </div>
         {:else if prReview !== null}
           <div class="diff-overlay">
@@ -2795,7 +2833,7 @@
     />
   {/if}
   {#if textOut}
-    <TextModal title={textOut.title} text={textOut.text} hint={textOut.hint} onCopy={(t) => copy(t, tr('Text'))} onClose={() => (textOut = null)} />
+    <TextModal title={textOut.title} text={textOut.text} hint={textOut.hint} action={textOut.action} onCopy={(t) => copy(t, tr('Text'))} onClose={() => (textOut = null)} />
   {/if}
   {#if shortcuts}
     <ShortcutsModal {isMac} onClose={() => (shortcuts = false)} />

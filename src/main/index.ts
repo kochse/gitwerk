@@ -505,8 +505,13 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   shipStart: async (command?: unknown) => {
     const r = needRepo()
     const s = await r.status()
-    if (!s.branch || s.detached) throw new Error(tr('Erst einen Branch auschecken.'))
     const c = SHIP_COMMANDS.find((x) => x === command) ?? 'ship'
+    if (c === 'resolve') {
+      // during a rebase HEAD is detached: that is fine, nothing is committed or pushed
+      if (!s.conflicted.length) throw new Error(tr('Es gibt keine Konflikte zu lösen.'))
+      return shipStart(r.info.path, s.detached ? null : s.branch, c)
+    }
+    if (!s.branch || s.detached) throw new Error(tr('Erst einen Branch auschecken.'))
     return shipStart(r.info.path, s.branch, c)
   },
   shipResume: async (message?: unknown) => shipResume(needRepo().info.path, typeof message === 'string' ? message : undefined),
@@ -685,10 +690,10 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     }),
 
   abortOperation: async () => (await needRepo().abortOperation(), null),
-  continueOperation: async () => {
+  continueOperation: async (message?: unknown) => {
     const r = needRepo()
     try {
-      await r.continueOperation()
+      await r.continueOperation(typeof message === 'string' ? message : undefined)
     } catch (e) {
       throw await conflictError(r, e)
     }
@@ -713,7 +718,10 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     await autoSnapshot(r, tr('Lockfile neu erzeugen'))
     return r.regenerateLockfile(arg(path, tr('Pfad')))
   },
-  saveResolved: async (path: string, content: string) => (await needRepo().saveResolved(arg(path, tr('Pfad')), String(content)), null),
+  saveResolved: async (path: string, content: string, note?: unknown) =>
+    (await needRepo().saveResolved(arg(path, tr('Pfad')), String(content), typeof note === 'string' ? note.slice(0, 200) : undefined), null),
+  mergeMessage: () => needRepo().mergeMessage(),
+  restoreConflict: async (path: string) => (await needRepo().restoreConflict(arg(path, tr('Pfad'))), null),
 
   undo: () => undo(),
   snapshots: () => snapshotStore(needRepo()).list(),

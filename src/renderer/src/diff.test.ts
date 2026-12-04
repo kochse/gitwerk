@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { detectMovedLines, extractDiffSymbols, pairLines, parseDiff, sideBySide, wordDiff } from './diff.ts'
+import { detectMovedLines, extractDiffSymbols, pairLines, parseDiff, sideBySide, wordDiff, blockWordSpans } from './diff.ts'
 import { highlightLine } from './syntax.ts'
 
 test('wordDiff marks only the changed words', () => {
@@ -74,3 +74,11 @@ test('highlightLine preserves exact line text and classifies tokens', () => {
   assert.ok(toks.some((t) => t.kind === 'com' && t.text === '// note'))
 })
 
+
+test('conflict blocks: changed words are marked on paired lines, equal lines stay plain', () => {
+  const [l, r] = blockWordSpans(['const a = 1', 'same', 'foo(bar, baz)'], ['const a = 2', 'same', 'foo(bar, qux)', 'extra'])
+  assert.deepEqual(l[0], [{ text: 'const a = ', changed: false }, { text: '1', changed: true }])
+  assert.deepEqual(r[2], [{ text: 'foo(bar, ', changed: false }, { text: 'qux', changed: true }, { text: ')', changed: false }])
+  assert.deepEqual(l[1], [{ text: 'same', changed: false }])
+  assert.deepEqual(r[3], [{ text: 'extra', changed: false }], 'a line without partner')
+})

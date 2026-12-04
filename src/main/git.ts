@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process'
 import { simpleGit, type SimpleGit, type SimpleGitOptions } from 'simple-git'
 import { tr } from '../shared/i18n.ts'
 import { cleanTemplate, DEFAULT_TYPES, parseTypes } from '../shared/convention.ts'
-import { blockRanges, lockfileTool, parseConflicts, prNumberIn, resolveTrivial, trivialResolution } from '../shared/conflict.ts'
+import { blockRanges, lockfileTool, messageWithNotes, parseConflicts, prNumberIn, resolveTrivial, trivialResolution } from '../shared/conflict.ts'
 import type {
   RepoSummary,
   BisectInfo,
@@ -653,14 +653,70 @@ export class Repo {
     const op = await this.operation()
     if (!op) throw new Error(tr('Es läuft kein Merge, Rebase oder Cherry-Pick.'))
     await this.g.raw([op, '--abort'])
+    await this.clearMergeNotes()
   }
 
-  async continueOperation(): Promise<void> {
+  /**
+   * Continues the operation. `message` replaces the commit message git prepared
+   * (merge, cherry-pick, revert); without it the prepared one is used. No editor opens.
+   */
+  async continueOperation(message?: string): Promise<void> {
     const op = await this.operation()
     if (!op) throw new Error(tr('Es läuft kein Merge, Rebase oder Cherry-Pick.'))
-    // The commit message is taken as git prepared it; no editor opens.
+    if (message?.trim() && op !== 'rebase') await writeFile(join(this.gitDir, 'MERGE_MSG'), message.replace(/\s*$/, '\n'))
     const g = simpleGit({ baseDir: this.info.path, trimmed: false, unsafe: { allowUnsafeEditor: true } })
     await g.raw(['-c', 'core.editor=true', op, '--continue'])
+    await this.clearMergeNotes()
+  }
+
+  // How each conflicted file was resolved, for the merge commit message. Kept in the git
+  // directory together with the commit they belong to, so notes of an operation finished
+  // outside Gitwerk are not carried over.
+  private get notesFile() {
+    return join(this.gitDir, 'gitwerk-merge-notes.json')
+  }
+  private async readMergeNotes(): Promise<Record<string, string>> {
+    const head = await this.theirsHash()
+    const raw = await readFile(this.notesFile, 'utf8').catch(() => '')
+    try {
+      const j = JSON.parse(raw) as { head?: unknown; notes?: unknown }
+      if (head && j.head === head && j.notes && typeof j.notes === 'object') return j.notes as Record<string, string>
+    } catch {
+      /* none or broken */
+    }
+    return {}
+  }
+  async addMergeNote(path: string, note: string | null): Promise<void> {
+    const head = await this.theirsHash()
+    if (!head) return
+    const notes = await this.readMergeNotes()
+    if (note === null) delete notes[path]
+    else notes[path] = note
+    await writeFile(this.notesFile, JSON.stringify({ head, notes }))
+  }
+  private async clearMergeNotes(): Promise<void> {
+    await rm(this.notesFile, { force: true })
+  }
+  private async theirsHash(): Promise<string | null> {
+    const ref = await this.theirsRef()
+    return ref ? (await this.g.raw(['rev-parse', ref])).trim() || null : null
+  }
+
+  /**
+   * The commit message for finishing a merge, cherry-pick or revert: what git prepared,
+   * plus how each conflict was resolved. Null during a rebase (each commit keeps its message).
+   */
+  async mergeMessage(): Promise<string | null> {
+    const op = await this.operation()
+    if (!op || op === 'rebase') return null
+    const prepared = await readFile(join(this.gitDir, 'MERGE_MSG'), 'utf8').catch(() => '')
+    return messageWithNotes(prepared, await this.readMergeNotes(), tr('Konflikte gelöst:'))
+  }
+
+  /** Puts the conflict markers back into a file (discards its resolution). */
+  async restoreConflict(path: string): Promise<void> {
+    await this.g.raw(['checkout', '-m', '--', path])
+    await this.addMergeNote(path, null)
   }
 
   /** One line about each side of a conflict: ours = HEAD, theirs = the commit being merged/picked/replayed. */
@@ -683,6 +739,7 @@ export class Repo {
       if (!/does not have/.test(String(e))) throw e
       await this.g.raw(['rm', '-q', '--', path])
     }
+    await this.addMergeNote(path, side === 'ours' ? tr('ganz unsere Version') : tr('ganz deren Version'))
   }
 
   private safePath(path: string): string {
@@ -696,9 +753,10 @@ export class Repo {
   }
 
   /** Writes the resolved content and marks the file as resolved. */
-  async saveResolved(path: string, content: string): Promise<void> {
+  async saveResolved(path: string, content: string, note?: string): Promise<void> {
     await writeFile(this.safePath(path), content)
     await this.g.raw(['add', '--', path])
+    await this.addMergeNote(path, note?.trim() || tr('von Hand'))
   }
 
   // ---- input for AI commit messages ------------------------------------------
@@ -1637,6 +1695,7 @@ export class Repo {
       await writeFile(this.safePath(path), r.text)
       if (r.left === 0) {
         await this.g.raw(['add', '--', path])
+        await this.addMergeNote(path, tr('trivial'))
         files++
       }
     }
@@ -1663,6 +1722,7 @@ export class Repo {
       })
     })
     await this.g.raw(['add', '--', path])
+    await this.addMergeNote(path, tr('neu erzeugt ({cmd})', { cmd: tool.cmd.join(' ') }))
     return tool.cmd.join(' ')
   }
 

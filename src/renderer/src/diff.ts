@@ -314,3 +314,46 @@ export function extractDiffSymbols(lines: DiffLine[]): DiffSymbol[] {
   return out
 }
 
+
+/**
+ * Word-level highlighting for the two sides of a conflict block: lines equal on both
+ * sides stay plain; lines that differ between two equal lines are paired in order and
+ * their changed words are marked. Unpaired lines are left plain (the whole line differs).
+ */
+export function blockWordSpans(a: string[], b: string[]): [Span[][], Span[][]] {
+  const plain = (l: string): Span[] => [{ text: l, changed: false }]
+  const left = a.map(plain)
+  const right = b.map(plain)
+  if (a.length * b.length > 250_000) return [left, right]
+  const n = a.length
+  const m = b.length
+  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1))
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
+  let i = 0
+  let j = 0
+  const pairGap = (i0: number, i1: number, j0: number, j1: number) => {
+    for (let k = 0; i0 + k < i1 && j0 + k < j1; k++) {
+      const x = a[i0 + k]
+      const y = b[j0 + k]
+      if (x.length > 1000 || y.length > 1000) continue
+      const [l, r] = wordDiff(x, y)
+      left[i0 + k] = l
+      right[j0 + k] = r
+    }
+  }
+  let gi = 0
+  let gj = 0
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      pairGap(gi, i, gj, j)
+      i++
+      j++
+      gi = i
+      gj = j
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) i++
+    else j++
+  }
+  pairGap(gi, n, gj, m)
+  return [left, right]
+}

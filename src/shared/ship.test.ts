@@ -9,6 +9,7 @@ import {
   MAX_ENTRIES,
   MAX_SAVED_ENTRIES,
   newShip,
+  RESOLVE_PROMPT,
   RESUME_PROMPT,
   resumeShip,
   savedShip,
@@ -89,6 +90,9 @@ test('each command gets its claude arguments; a resume continues the session', (
   assert.match(fix[1], /commit/)
   assert.match(fix[1], /push/)
   assert.deepEqual(fix.slice(2), stream)
+  assert.deepEqual(shipArgs('resolve', null), ['-p', RESOLVE_PROMPT, ...stream])
+  assert.match(RESOLVE_PROMPT, /Do NOT run `git add`/)
+  assert.match(RESOLVE_PROMPT, /do not push/)
   assert.deepEqual(shipArgs('steward', 'x', { sessionId: 's-1' }), ['-p', RESUME_PROMPT, '--resume', 's-1', ...stream])
   assert.deepEqual(shipArgs('ship', 'x', { sessionId: 's-1', message: '  Bitte auch die Doku  ' }), ['-p', 'Bitte auch die Doku', '--resume', 's-1', ...stream])
 })
@@ -150,6 +154,7 @@ test('a saved run is trimmed; one that was running when Gitwerk quit loads as st
   assert.equal(loadedShip({ nope: 1 }, '/r'), null)
   assert.equal(loadedShip(null, '/r'), null)
   assert.equal(loadedShip({ ...saved, command: 'rm', sessionId: 'a b' }, '/r')!.command, 'ship')
+  assert.equal(loadedShip({ ...saved, command: 'resolve' }, '/r')!.command, 'resolve')
   assert.equal(loadedShip({ ...saved, sessionId: 'a b' }, '/r')!.sessionId, null)
 })
 

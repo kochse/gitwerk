@@ -8,8 +8,10 @@
     hint?: string
     onCopy: (text: string) => void
     onClose: () => void
+    /** a main action instead of "Kopieren" (copy stays as a secondary button) */
+    action?: { label: string; run: (text: string) => void }
   }
-  let { title, text, hint, onCopy, onClose }: Props = $props()
+  let { title, text, hint, onCopy, onClose, action }: Props = $props()
   let value = $state(untrack(() => text))
 </script>
 
@@ -25,7 +27,12 @@
     <div class="row">
       <div class="spacer"></div>
       <button class="btn" onclick={onClose}>{tr('Schließen')}</button>
-      <button class="btn primary" onclick={() => onCopy(value)}>{tr('Kopieren')}</button>
+      {#if action}
+        <button class="btn" onclick={() => onCopy(value)}>{tr('Kopieren')}</button>
+        <button class="btn primary" disabled={!value.trim()} onclick={() => action.run(value)}>{action.label}</button>
+      {:else}
+        <button class="btn primary" onclick={() => onCopy(value)}>{tr('Kopieren')}</button>
+      {/if}
     </div>
   </div>
 </div>

@@ -314,7 +314,7 @@ export interface ShipEntry {
 }
 
 /** What a Claude Code run does: /ship, /steward or fix the failed CI check. */
-export type ShipCommand = 'ship' | 'steward' | 'fixci'
+export type ShipCommand = 'ship' | 'steward' | 'fixci' | 'resolve'
 
 /** A Claude Code /ship (or /steward, CI fix) run for one repository, as the main process sees it. */
 export interface ShipState {
@@ -638,7 +638,8 @@ export interface GitApi {
   cherryPickTo(hash: string, target: string): Promise<Result<null>>
   reflog(): Promise<Result<ReflogInfo>>
   abortOperation(): Promise<Result<null>>
-  continueOperation(): Promise<Result<null>>
+  /** `message` replaces the prepared commit message (merge, cherry-pick, revert) */
+  continueOperation(message?: string): Promise<Result<null>>
   resolveConflict(path: string, side: 'ours' | 'theirs'): Promise<Result<null>>
   readFile(path: string): Promise<Result<string>>
   conflictStages(path: string): Promise<Result<ConflictStages>>
@@ -648,7 +649,12 @@ export interface GitApi {
   applyTrivial(paths?: string[]): Promise<Result<{ blocks: number; files: number }>>
   /** rewrites a conflicted lockfile with its package manager; returns the command that ran */
   regenerateLockfile(path: string): Promise<Result<string>>
-  saveResolved(path: string, content: string): Promise<Result<null>>
+  /** `note` says how the file was resolved, for the merge commit message */
+  saveResolved(path: string, content: string, note?: string): Promise<Result<null>>
+  /** prepared commit message plus how each conflict was resolved; null during a rebase */
+  mergeMessage(): Promise<Result<string | null>>
+  /** puts the conflict markers back into a file */
+  restoreConflict(path: string): Promise<Result<null>>
   applyPatch(patch: string, mode: PatchMode): Promise<Result<null>>
   undo(): Promise<Result<string>>
   snapshots(): Promise<Result<SnapshotEntry[]>>

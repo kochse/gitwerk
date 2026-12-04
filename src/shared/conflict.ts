@@ -193,3 +193,20 @@ export function prNumberIn(subject: string): number | null {
   const m = /\(#(\d+)\)\s*$/.exec(subject) ?? /^Merge pull request #(\d+)/.exec(subject)
   return m ? Number(m[1]) : null
 }
+
+// ---- merge commit message ----------------------------------------------------------------
+
+/**
+ * The commit message git prepared (MERGE_MSG) without its comment lines, followed by a
+ * section on how each conflicted file was resolved. Without notes the message is unchanged.
+ */
+export function messageWithNotes(prepared: string, notes: Record<string, string>, heading: string): string {
+  const body = prepared
+    .split('\n')
+    .filter((l) => !l.startsWith('#'))
+    .join('\n')
+    .replace(/\s+$/, '')
+  const files = Object.keys(notes).sort()
+  if (!files.length) return body + '\n'
+  return `${body}\n\n${heading}\n${files.map((f) => `- ${f}${notes[f] ? `: ${notes[f]}` : ''}`).join('\n')}\n`
+}

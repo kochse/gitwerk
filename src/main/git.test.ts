@@ -1089,6 +1089,35 @@ describe('merge cockpit', () => {
     assert.equal(await readFile(join(dir, 'c.ts'), 'utf8'), "import { m } from 'm'\nimport { f } from 'f'\n")
     assert.match(await readFile(join(dir, 'a.ts'), 'utf8'), /<<<<<<< HEAD/)
   })
+
+  test('the merge message lists how each file was resolved and is used for the commit', async () => {
+    const { dir, repo } = await conflicted()
+    await repo.saveResolved('a.ts', "import { a } from 'a'\nconst x = 23\nend\n", '1× von Hand')
+    const msg = (await repo.mergeMessage())!
+    assert.match(msg, /^Merge branch 'feat'/)
+    assert.doesNotMatch(msg, /^#/m, 'git comments are dropped')
+    assert.match(msg, /\n\nKonflikte gelöst:\n- a\.ts: 1× von Hand\n$/)
+
+    await repo.continueOperation(msg.replace("Merge branch 'feat'", 'Feature übernommen'))
+    assert.equal(await repo.operation(), null)
+    assert.equal(sh(dir, 'log', '-1', '--format=%s'), 'Feature übernommen\n')
+    assert.match(sh(dir, 'log', '-1', '--format=%b'), /- a\.ts: 1× von Hand/)
+  })
+
+  test('notes of an earlier merge are not carried over; restoreConflict puts the markers back', async () => {
+    const { dir, repo } = await conflicted()
+    await writeFile(join(dir, '.git', 'gitwerk-merge-notes.json'), JSON.stringify({ head: 'deadbeef', notes: { 'old.ts': 'x' } }))
+    assert.doesNotMatch((await repo.mergeMessage())!, /old\.ts/)
+
+    await writeFile(join(dir, 'a.ts'), 'resolved by someone\n')
+    await repo.restoreConflict('a.ts')
+    assert.match(await readFile(join(dir, 'a.ts'), 'utf8'), /<<<<<<< ours[\s\S]*>>>>>>> theirs/)
+    await repo.resolveConflict('a.ts', 'theirs')
+    assert.match((await repo.mergeMessage())!, /- a\.ts: ganz deren Version/)
+    await repo.abortOperation()
+    assert.equal(await repo.mergeMessage(), null)
+    await assert.rejects(readFile(join(dir, '.git', 'gitwerk-merge-notes.json')), 'abort clears the notes')
+  })
 })
 
 describe('merge cockpit: rebase', () => {

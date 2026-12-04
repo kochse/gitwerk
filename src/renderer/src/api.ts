@@ -69,6 +69,8 @@ export const api: GitApi = {
   resolveConflict: call('resolveConflict'),
   readFile: call('readFile'),
   saveResolved: call('saveResolved'),
+  mergeMessage: call('mergeMessage'),
+  restoreConflict: call('restoreConflict'),
   applyPatch: call('applyPatch'),
   undo: call('undo'),
   aiCommitMessage: call('aiCommitMessage'),

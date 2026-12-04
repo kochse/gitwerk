@@ -87,6 +87,8 @@
       <p class="ship-intro">
         {#if command === 'steward'}
           {tr('Claude Code betreut den bestehenden Pull Request von „{branch}“: es behebt CI-Fehler, löst Konflikte und arbeitet Review-Kommentare ab, bis der Pull Request gemerged oder geschlossen ist. Vorab gibt es kein Review. Gemerged wird nie automatisch.', { branch: branch ?? 'HEAD' })}
+        {:else if command === 'resolve'}
+          {tr('Claude Code löst die Konflikte in allen betroffenen Dateien. Es committet nichts, setzt den Merge oder Rebase nicht fort und pusht nicht: du prüfst danach jede Datei im Konflikt-Editor und markierst sie als gelöst.')}
         {:else if command === 'fixci'}
           {tr('Claude Code sucht den fehlgeschlagenen CI-Check von „{branch}“, liest die Logs, behebt die Ursache, committet die Korrektur und pusht sie. Gemerged und force-gepusht wird nicht.', { branch: branch ?? 'HEAD' })}
         {:else}
@@ -127,9 +129,9 @@
       {#if ship?.running}
         <button class="btn danger" onclick={onStop}>{tr('{cmd} abbrechen', { cmd: label })}</button>
       {:else if showIntro}
-        <button class="btn primary" disabled={!branch} onclick={() => onStart(command)}>{command === 'fixci' ? tr('CI-Reparatur starten') : tr('{cmd} starten', { cmd: label })}</button>
+        <button class="btn primary" disabled={!branch && command !== 'resolve'} onclick={() => onStart(command)}>{command === 'fixci' ? tr('CI-Reparatur starten') : tr('{cmd} starten', { cmd: label })}</button>
       {:else}
-        <button class="btn" disabled={!branch} onclick={() => onStart(command)}>{tr('Neu starten: {cmd}', { cmd: label })}</button>
+        <button class="btn" disabled={!branch && command !== 'resolve'} onclick={() => onStart(command)}>{tr('Neu starten: {cmd}', { cmd: label })}</button>
       {/if}
     </div>
   </div>

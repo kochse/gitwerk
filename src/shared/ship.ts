@@ -7,7 +7,7 @@ export const STREAM_ARGS = ['--output-format', 'stream-json', '--verbose', '--pe
 /** Arguments for `claude`: run the /ship skill headless and stream every step as JSON lines. */
 export const SHIP_ARGS = ['-p', '/ship', ...STREAM_ARGS]
 
-export const SHIP_COMMANDS: ShipCommand[] = ['ship', 'steward', 'fixci']
+export const SHIP_COMMANDS: ShipCommand[] = ['ship', 'steward', 'fixci', 'resolve']
 
 /** Prompt for "fix CI": repair the failed check of the current branch, commit and push. */
 export function fixCiPrompt(branch: string): string {
@@ -18,6 +18,20 @@ export function fixCiPrompt(branch: string): string {
     'Do not merge, do not force-push and do not change unrelated code. Finish with a short summary of what failed and what you changed.',
   ].join(' ')
 }
+
+/**
+ * Asks Claude Code to resolve every conflicted file of the merge/rebase/cherry-pick in
+ * progress. The result stays unstaged, so each file is reviewed in Gitwerk before it is
+ * marked as resolved; the operation itself is left to the user.
+ */
+export const RESOLVE_PROMPT = [
+  'A git merge, rebase, cherry-pick or revert is in progress in this repository and has conflicts.',
+  'List the conflicted files with `git diff --name-only --diff-filter=U` and resolve every conflict in them:',
+  'understand what each side changed (look at `git log` of both sides and the merge base if it helps) and write a version that keeps the intent of both.',
+  'Remove all conflict markers. Do NOT run `git add`, `git rm`, `git commit`, `git checkout`, `git restore` or `git stash`, do not continue or abort the operation and do not push:',
+  'the user reviews every file and marks it as resolved. Do not change files without conflicts.',
+  'Finish with a short summary: one line per file saying how you resolved it.',
+].join(' ')
 
 /** The prompt sent when a run is continued without a message. */
 export const RESUME_PROMPT = 'Continue where you left off.'
@@ -30,12 +44,13 @@ export function shipArgs(command: ShipCommand, branch: string | null, resume?: {
   if (resume) return ['-p', resume.message?.trim() || RESUME_PROMPT, '--resume', resume.sessionId, ...STREAM_ARGS]
   if (command === 'steward') return ['-p', '/steward', ...STREAM_ARGS]
   if (command === 'fixci') return ['-p', fixCiPrompt(branch ?? 'HEAD'), ...STREAM_ARGS]
+  if (command === 'resolve') return ['-p', RESOLVE_PROMPT, ...STREAM_ARGS]
   return SHIP_ARGS
 }
 
 /** Name of a command as shown in the UI. */
 export function commandLabel(c: ShipCommand | undefined): string {
-  return c === 'steward' ? '/steward' : c === 'fixci' ? tr('CI reparieren') : '/ship'
+  return c === 'steward' ? '/steward' : c === 'fixci' ? tr('CI reparieren') : c === 'resolve' ? tr('Konflikte lösen') : '/ship'
 }
 
 /** Most entries kept per run; older ones drop off the top. */

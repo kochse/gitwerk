@@ -1,5 +1,7 @@
 import { test, expect } from './fixtures'
-import { git, gitMaybe, makeRepo, toast, waitForRepo, write } from './helpers'
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { git, gitMaybe, makeRepo, tempDir, toast, waitForRepo, write } from './helpers'
 
 /**
  * main and "feat" both change three files:
@@ -67,6 +69,97 @@ test('merge cockpit: progress over all files, trivial blocks, commit context, ke
   await expect(cockpit).toContainText('Alle Konflikte gelöst')
   await expect(editor).toHaveCount(0)
   await cockpit.getByRole('button', { name: 'Fortsetzen' }).click()
+
+  // the commit message is prefilled with how each file was resolved
+  const modal = page.locator('.modal', { hasText: 'Merge abschließen' })
+  const msg = modal.locator('textarea')
+  await expect(msg).toHaveValue(/^Merge branch 'feat'\n\nKonflikte gelöst:\n- app\.txt: 1× deren\n- imports\.ts: trivial\n- notes\.txt: 1× unsere\n$/)
+  await modal.getByRole('button', { name: 'Committen & fortsetzen' }).click()
   await expect(cockpit).toHaveCount(0)
   expect(gitMaybe(repo, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')).toBeNull()
+  expect(git(repo, 'log', '-1', '--format=%b')).toContain('- app.txt: 1× deren')
+})
+
+/** A stand-in for Claude Code that resolves the conflicts by rewriting the files (nothing staged). */
+function fakeResolvingClaude(): { log: string } {
+  const bin = tempDir('bin')
+  const log = join(bin, 'calls.txt')
+  const files = {
+    'notes.txt': 'erste\nzweite (main + Feature)\ndritte\n',
+    'imports.ts': "import { a } from 'a'\nimport { m } from 'm'\nimport { f } from 'f'\nexport const x = 1\n",
+  }
+  const lines = [
+    { type: 'system', subtype: 'init', session_id: 'r-1' },
+    { type: 'system', subtype: 'task_summary', detail: 'Resolving notes.txt' },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'notes.txt: kept both. imports.ts: all imports.' }] } },
+    { type: 'result', subtype: 'success', is_error: false, result: 'Resolved 2 files.', total_cost_usd: 0.1 },
+  ]
+  const script = [
+    '#!/usr/bin/env node',
+    "const fs = require('fs')",
+    `fs.appendFileSync(${JSON.stringify(log)}, process.cwd() + ' ' + process.argv.slice(2).join(' ') + '\\n')`,
+    `for (const [f, t] of Object.entries(${JSON.stringify(files)})) fs.writeFileSync(f, t)`,
+    `for (const l of ${JSON.stringify(lines)}) console.log(JSON.stringify(l))`,
+  ].join('\n')
+  const file = join(bin, 'claude')
+  writeFileSync(file, script)
+  chmodSync(file, 0o755)
+  process.env.PATH = `${bin}:${process.env.PATH}`
+  return { log }
+}
+
+test('merge cockpit: word-level differences, editing a block, Claude Code resolves the rest for review', async ({ start }) => {
+  test.skip(process.platform === 'win32', 'fake claude is a shell script')
+  const { log } = fakeResolvingClaude()
+  const repo = mergeInProgress()
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+  const cockpit = page.getByTestId('merge-cockpit')
+  await cockpit.getByRole('button', { name: 'Konflikte lösen ⇥' }).click()
+  const editor = page.locator('.conflict')
+  await expect(editor.locator('.dh-title')).toHaveText('app.txt')
+
+  // only the words that differ are marked
+  await expect(editor.locator('.dl.ours .wd')).toHaveText(['von', 'main'])
+  await expect(editor.locator('.dl.theirs .wd')).toHaveText(['vom', 'Feature'])
+  if (process.env.WORD_SHOT) await page.screenshot({ path: process.env.WORD_SHOT })
+
+  // e opens the block for editing, prefilled with both sides; ⌘↩ applies
+  await expect(editor.locator('.cf-head.current')).toBeVisible()
+  await page.keyboard.press('e')
+  const box = editor.locator('textarea.cf-edit')
+  await expect(box).toHaveValue('ZWEI von main\nZWEI vom Feature\n')
+  await box.fill('ZWEI von beiden')
+  await box.press('ControlOrMeta+Enter')
+  await expect(editor.locator('.cf-bar.resolved')).toContainText('von Hand bearbeitet')
+  await page.keyboard.press('Enter')
+  await expect(editor.locator('.dh-title')).toHaveText('imports.ts')
+  expect(git(repo, 'show', ':app.txt')).toBe('eins\nZWEI von beiden\ndrei')
+
+  // Claude Code resolves the remaining files; they stay unmerged until reviewed
+  await cockpit.getByRole('button', { name: '✨ Alle mit Claude Code lösen' }).click()
+  const panel = page.locator('.ship-modal')
+  await expect(panel.locator('.ship-badge')).toHaveText('fertig')
+  await expect(panel).toContainText('Resolved 2 files.')
+  await panel.getByRole('button', { name: 'Schließen' }).click()
+  expect(readFileSync(log, 'utf8')).toContain('git diff --name-only --diff-filter=U')
+  await expect(cockpit.locator('.ck-file', { hasText: 'notes.txt' })).toContainText('prüfen')
+
+  // the open file shows Claude's result for review; "Verwerfen" brings the markers back
+  await expect(editor).toContainText('Von Claude Code gelöst')
+  if (process.env.RESOLVE_SHOT) await page.screenshot({ path: process.env.RESOLVE_SHOT })
+  await editor.getByRole('button', { name: 'Verwerfen' }).click()
+  await expect(toast(page, 'Konfliktmarker wiederhergestellt')).toBeVisible()
+  await expect(editor.locator('.cf-head.current')).toBeVisible()
+  await page.keyboard.press('t')
+  await page.keyboard.press('Enter')
+  await expect(editor.locator('.dh-title')).toHaveText('notes.txt')
+  await expect(editor).toContainText('Von Claude Code gelöst')
+  await editor.getByRole('button', { name: 'Übernehmen & als gelöst markieren' }).click()
+  await expect(cockpit).toContainText('Alle Konflikte gelöst')
+  expect(git(repo, 'show', ':notes.txt')).toBe('erste\nzweite (main + Feature)\ndritte')
+
+  await cockpit.getByRole('button', { name: 'Fortsetzen' }).click()
+  const msg = page.locator('.modal', { hasText: 'Merge abschließen' }).locator('textarea')
+  await expect(msg).toHaveValue(/- app\.txt: 1× von Hand\n- imports\.ts: 1× trivial\n- notes\.txt: von Claude Code gelöst\n$/)
 })

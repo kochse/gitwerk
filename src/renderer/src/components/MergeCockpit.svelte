@@ -12,10 +12,14 @@
     busy: boolean
     onOpen: (path: string) => void
     onApplyTrivial: () => void
+    /** status line while Claude Code resolves the conflicts, else null */
+    resolving?: string | null
+    onResolveAll?: () => void
+    onShowRun?: () => void
     onAbort: () => void
     onContinue: () => void
   }
-  let { operation, overview, conflicted, current, busy, onOpen, onApplyTrivial, onAbort, onContinue }: Props = $props()
+  let { operation, overview, conflicted, current, busy, onOpen, onApplyTrivial, resolving, onResolveAll, onShowRun, onAbort, onContinue }: Props = $props()
 
   const OP_LABEL = $derived({ merge: tr('Merge'), rebase: tr('Rebase'), 'cherry-pick': tr('Cherry-Pick'), revert: tr('Revert') } as const)
 
@@ -49,13 +53,18 @@
       <span class="ck-count">
         {tr('{files} · {blocks}', {
           files: conflicted.length === 1 ? tr('1 Datei') : tr('{n} Dateien', { n: conflicted.length }),
-          blocks: open === 1 ? tr('1 Block offen') : tr('{n} Blöcke offen', { n: open }),
+          blocks: open === 0 ? tr('zu prüfen') : open === 1 ? tr('1 Block offen') : tr('{n} Blöcke offen', { n: open }),
         })}
       </span>
       {#if trivial > 0}
         <button class="btn small good" disabled={busy} onclick={onApplyTrivial} title={tr('Gleiche Änderung auf beiden Seiten, nur Leerraum oder nur Imports – ohne Entscheidung lösbar')}>
           {trivial === 1 ? tr('1 Block trivial – übernehmen') : tr('{n} Blöcke trivial – alle übernehmen', { n: trivial })}
         </button>
+      {/if}
+      {#if resolving}
+        <button class="btn small ai ck-run" onclick={onShowRun} title={resolving}><span class="spin"></span> {resolving}</button>
+      {:else if onResolveAll && open > 0}
+        <button class="btn small ai" disabled={busy} onclick={onResolveAll} title={tr('Claude Code löst alle Konflikte; du prüfst danach jede Datei')}>{tr('✨ Alle mit Claude Code lösen')}</button>
       {/if}
     {:else}
       <span>{tr('Alle Konflikte gelöst')}</span>
@@ -79,7 +88,7 @@
         <button class="ck-file" class:on={f.path === current} onclick={() => onOpen(f.path)} title={f.path}>
           {name(f.path)}
           {#if f.lockfile}<span class="ck-tag">{tr('Lockfile')}</span>{/if}
-          <span class="ck-n">{f.blocks}</span>
+          {#if f.blocks}<span class="ck-n">{f.blocks}</span>{:else}<span class="ck-review" title={tr('Keine Konfliktmarker mehr – prüfen und als gelöst markieren')}>{tr('prüfen')}</span>{/if}
           {#if f.trivial}<span class="ck-triv" title={tr('davon trivial')}>≡{f.trivial}</span>{/if}
         </button>
       {/each}
@@ -105,6 +114,8 @@
   .ck-file { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--warn-line); background: var(--panel); color: var(--text); font-size: 12px }
   .ck-file.on { border-color: var(--acc); color: var(--acc) }
   .ck-n { font-variant-numeric: tabular-nums; color: var(--warn-fg); font-weight: 600 }
+  .ck-review { color: var(--acc); font-size: 11px; font-weight: 600 }
+  .ck-run { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   .ck-triv { color: var(--green); font-size: 11px }
   .ck-tag { font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--hover); color: var(--dim) }
 </style>

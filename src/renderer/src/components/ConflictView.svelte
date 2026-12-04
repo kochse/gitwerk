@@ -3,12 +3,15 @@
   import type { CommitRef, ConflictContext, ConflictStages } from '../../../shared/types'
   import { lockfileTool, parseConflicts, trivialResolution, type Choice, type TrivialKind } from '../conflict'
   import { relTime } from '../util'
+  import { blockWordSpans, type Span } from '../diff'
+  import { prefs } from '../prefs.svelte'
 
   interface Props {
     path: string
     load: () => Promise<string>
     loadStages?: () => Promise<ConflictStages>
-    onSave: (content: string) => Promise<boolean>
+    /** `note` says how the blocks were resolved (for the merge commit message) */
+    onSave: (content: string, note?: string) => Promise<boolean>
     onTake: (side: 'ours' | 'theirs') => void
     onClose: () => void
     /** asks Claude for the whole resolved file; null if it could not */
@@ -24,8 +27,12 @@
     onNextFile?: () => void
     /** regenerates this file with its package manager (lockfiles only) */
     onRegenerate?: () => void
+    /** the file is still unmerged but has no markers: Claude Code (or someone) resolved it */
+    resolvedBy?: string | null
+    /** puts the conflict markers back (discards the outside resolution) */
+    onRestore?: () => void
   }
-  let { path, load, loadStages, onSave, onTake, onClose, onSuggest, onSuggestBlock, loadContext, prUrl, onOpenUrl, onNextFile, onRegenerate }: Props = $props()
+  let { path, load, loadStages, onSave, onTake, onClose, onSuggest, onSuggestBlock, loadContext, prUrl, onOpenUrl, onNextFile, onRegenerate, resolvedBy, onRestore }: Props = $props()
 
   const lockTool = $derived(lockfileTool(path))
   let context = $state.raw<ConflictContext | null>(null)
@@ -49,6 +56,12 @@
 
   let blockAi = $state<Record<number, { loading: boolean; text: string | null; code: string | null }>>({})
   let customText = $state<Record<number, string>>({})
+  /** where a custom block text came from */
+  let origin = $state<Record<number, 'ai' | 'manual' | 'trivial'>>({})
+  /** blocks open for editing, with the draft text */
+  let editing = $state<Record<number, string>>({})
+  /** the whole file came from outside (Claude Code) and was taken as is */
+  let outside = $state(false)
 
   async function suggest() {
     if (!onSuggest) return
@@ -82,7 +95,7 @@
     if (suggestion === null) return
     saving = true
     try {
-      if (await onSave(suggestion)) onClose()
+      if (await onSave(suggestion, outside ? tr('von {who} gelöst', { who: resolvedBy ?? 'Claude Code' }) : tr('KI-Vorschlag für die ganze Datei'))) (onNextFile ?? onClose)()
     } finally {
       saving = false
     }
@@ -101,6 +114,9 @@
     error = null
     blockAi = {}
     customText = {}
+    origin = {}
+    editing = {}
+    outside = false
     context = null
     cur = -1
     loadContext?.().then((c) => (context = c)).catch(() => {})
@@ -111,6 +127,11 @@
         resultText = c
         choices = parseConflicts(c).map(() => null)
         cur = nextOpen(-1)
+        // still unmerged, but nobody left markers: show the result for review
+        if (resolvedBy && !/^<{7}/m.test(c)) {
+          suggestion = c
+          outside = true
+        }
       })
       .catch((e) => (error = (e as Error).message))
   })
@@ -137,6 +158,7 @@
     const t = trivials[i]
     if (!t) return
     customText = { ...customText, [i]: t.text }
+    origin = { ...origin, [i]: 'trivial' }
     choices[i] = 'custom'
   }
   function takeAllTrivial() {
@@ -149,6 +171,67 @@
     const n = nextOpen(i)
     cur = n === -1 ? nextOpen(-1) : n
   }
+  /** opens a block for editing: a resolved one with its result, an open one with both sides */
+  function edit(i: number) {
+    const p = parts[i]
+    if (!p || p.kind !== 'conflict') return
+    const c = choices[i]
+    const text = c === 'custom' ? (customText[i] ?? '') : c === 'ours' ? p.ours : c === 'theirs' ? p.theirs : p.ours + p.theirs
+    editing = { ...editing, [i]: text }
+    cur = i
+    queueMicrotask(() => {
+      const ta = root?.querySelector<HTMLTextAreaElement>(`textarea[data-edit="${i}"]`)
+      ta?.focus()
+    })
+  }
+  function cancelEdit(i: number) {
+    const { [i]: _, ...rest } = editing
+    editing = rest
+  }
+  function commitEdit(i: number) {
+    let text = editing[i]
+    if (text === undefined) return
+    if (text && !text.endsWith('\n')) text += '\n'
+    customText = { ...customText, [i]: text }
+    origin = { ...origin, [i]: 'manual' }
+    cancelEdit(i)
+    choose(i, 'custom')
+  }
+  function editKey(e: KeyboardEvent, i: number) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      cancelEdit(i)
+    } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault()
+      e.stopPropagation()
+      commitEdit(i)
+    }
+  }
+  const rows = (t: string) => Math.min(30, Math.max(3, lines(t).length + 1))
+
+  /** word-level highlighting per block: [ours lines, theirs lines] */
+  const words = $derived(parts.map((p) => (p.kind === 'conflict' && prefs.wordDiff ? blockWordSpans(lines(p.ours), lines(p.theirs)) : null)))
+
+  /** how this file was resolved, for the merge commit message */
+  function note(): string {
+    const n = { ours: 0, theirs: 0, both: 0, manual: 0, ai: 0, trivial: 0 }
+    parts.forEach((p, i) => {
+      if (p.kind !== 'conflict') return
+      const c = choices[i]
+      if (c === 'custom') n[origin[i] ?? 'ai']++
+      else if (c) n[c]++
+    })
+    const out: string[] = []
+    if (n.ours) out.push(tr('{n}× unsere', { n: n.ours }))
+    if (n.theirs) out.push(tr('{n}× deren', { n: n.theirs }))
+    if (n.both) out.push(tr('{n}× beide', { n: n.both }))
+    if (n.manual) out.push(tr('{n}× von Hand', { n: n.manual }))
+    if (n.ai) out.push(tr('{n}× KI', { n: n.ai }))
+    if (n.trivial) out.push(tr('{n}× trivial', { n: n.trivial }))
+    return out.join(', ')
+  }
+
   function move(dir: 1 | -1) {
     const n = nextOpen(cur, dir)
     if (n !== -1) cur = n
@@ -176,7 +259,8 @@
     else if (k === 't' && cur >= 0 && trivials[cur]) {
       takeTrivial(cur)
       cur = nextOpen(cur) === -1 ? nextOpen(-1) : nextOpen(cur)
-    } else if (k === 'Enter' && total > 0 && done === total && !saving) save()
+    } else if (k === 'e' && cur >= 0) edit(cur)
+    else if (k === 'Enter' && total > 0 && done === total && !saving) save()
     else return
     e.preventDefault()
   }
@@ -218,7 +302,7 @@
     saving = true
     try {
       const out = mode === 'threeway' ? resultText : buildResolved()
-      if (await onSave(out)) (onNextFile ?? onClose)()
+      if (await onSave(out, mode === 'threeway' ? tr('im 3-Wege-Editor') : note())) (onNextFile ?? onClose)()
     } finally {
       saving = false
     }
@@ -233,7 +317,7 @@
     <span class="dh-sub">{tr('Konflikt')}</span>
     {#if mode === 'blocks' && total > 0}<span class="dim">{tr('{done} von {total} gelöst', { done, total })}</span>{/if}
     {#if mode === 'blocks' && total > 0}
-      <span class="cf-keys dim" title={tr('1 unsere · 2 deren · 3 beide · t trivial übernehmen · n/p nächster/vorheriger Block · Enter speichern, wenn alles gelöst ist')}>{tr('Tasten 1·2·3 · n/p')}</span>
+      <span class="cf-keys dim" title={tr('1 unsere · 2 deren · 3 beide · e bearbeiten · t trivial übernehmen · n/p nächster/vorheriger Block · Enter speichern, wenn alles gelöst ist')}>{tr('Tasten 1·2·3·e · n/p')}</span>
     {/if}
     <span class="spacer"></span>
     {#if mode === 'blocks' && openTrivial > 0 && suggestion === null}
@@ -279,9 +363,13 @@
 
   {#if suggestion !== null}
     <div class="cf-bar ai-bar">
-      <span>{tr('✨ Vorschlag von Claude – vor dem Übernehmen prüfen und bei Bedarf bearbeiten')}</span>
+      <span>{outside ? tr('✨ Von {who} gelöst – prüfen, bei Bedarf bearbeiten und übernehmen', { who: resolvedBy ?? 'Claude Code' }) : tr('✨ Vorschlag von Claude – vor dem Übernehmen prüfen und bei Bedarf bearbeiten')}</span>
       <span class="spacer"></span>
-      <button class="btn small" onclick={() => (suggestion = null)}>{tr('Verwerfen')}</button>
+      {#if outside && onRestore}
+        <button class="btn small" onclick={onRestore} title={tr('Die Konfliktmarker wiederherstellen und selbst lösen')}>{tr('Verwerfen')}</button>
+      {:else}
+        <button class="btn small" onclick={() => (suggestion = null)}>{tr('Verwerfen')}</button>
+      {/if}
       <button class="btn small primary" disabled={saving} onclick={takeSuggestion}>{tr('Übernehmen & als gelöst markieren')}</button>
     </div>
     <textarea class="suggest-edit mono" bind:value={suggestion} spellcheck="false"></textarea>
@@ -314,9 +402,20 @@
   {#each parts as p, i (i)}
     {#if p.kind === 'text'}
       {#each lines(p.text) as l, k (k)}<div class="dl"><span class="tx">{l}</span></div>{/each}
+    {:else if editing[i] !== undefined}
+      <div class="cf-bar cf-head current" data-block={i}>
+        <span>{tr('✎ Block bearbeiten')}</span>
+        <span class="dim cf-keys">{tr('⌘↩ übernehmen · Esc abbrechen')}</span>
+        <span class="spacer"></span>
+        <button class="btn small" onclick={() => cancelEdit(i)}>{tr('Abbrechen')}</button>
+        <button class="btn small primary" onclick={() => commitEdit(i)}>{tr('Übernehmen')}</button>
+      </div>
+      <textarea class="cf-edit mono" data-edit={i} rows={rows(editing[i])} spellcheck="false" bind:value={editing[i]} onkeydown={(e) => editKey(e, i)}></textarea>
     {:else if choices[i]}
       <div class="cf-bar resolved" data-block={i}>
-        <span>✓ {choices[i] === 'ours' ? tr('unsere ({oursLabel})', { oursLabel: p.oursLabel }) : choices[i] === 'theirs' ? tr('deren ({theirsLabel})', { theirsLabel: p.theirsLabel }) : choices[i] === 'custom' ? (trivials[i] && customText[i] === trivials[i]!.text ? tr('trivial: {kind}', { kind: TRIVIAL_LABEL[trivials[i]!.kind] }) : tr('KI-Vorschlag')) : tr('beide')}</span>
+        <span>✓ {choices[i] === 'ours' ? tr('unsere ({oursLabel})', { oursLabel: p.oursLabel }) : choices[i] === 'theirs' ? tr('deren ({theirsLabel})', { theirsLabel: p.theirsLabel }) : choices[i] === 'custom' ? (origin[i] === 'trivial' && trivials[i] ? tr('trivial: {kind}', { kind: TRIVIAL_LABEL[trivials[i]!.kind] }) : origin[i] === 'manual' ? tr('von Hand bearbeitet') : tr('KI-Vorschlag')) : tr('beide')}</span>
+        <span class="spacer"></span>
+        <button class="btn small" onclick={() => edit(i)} title={tr('Ergebnis dieses Blocks bearbeiten')}>{tr('✎ Bearbeiten')}</button>
         <button class="btn small" onclick={() => ((choices[i] = null), (cur = i))}>{tr('↺ Ändern')}</button>
       </div>
       {@const t = choices[i] === 'ours' ? p.ours : choices[i] === 'theirs' ? p.theirs : choices[i] === 'custom' ? (customText[i] ?? '') : p.ours + p.theirs}
@@ -344,6 +443,7 @@
         <button class="btn small" onclick={() => choose(i, 'ours')} title="1">{tr('Unsere übernehmen')}</button>
         <button class="btn small" onclick={() => choose(i, 'theirs')} title="2">{tr('Deren übernehmen')}</button>
         <button class="btn small" onclick={() => choose(i, 'both')} title="3">{tr('Beide')}</button>
+        <button class="btn small" onclick={() => edit(i)} title={tr('Selbst zusammenführen (e)')}>{tr('✎ Bearbeiten')}</button>
       </div>
       {#if context?.blocks[blockNo[i]]?.ours.length}<div class="cf-ctxrow cf-ctxrow-ours">{@render ctxLine(context.blocks[blockNo[i]].ours)}</div>{/if}
       {#if blockAi[i]?.text || blockAi[i]?.code}
@@ -355,6 +455,7 @@
                 class="btn small primary"
                 onclick={() => {
                   customText = { ...customText, [i]: blockAi[i].code! }
+                  origin = { ...origin, [i]: 'ai' }
                   choose(i, 'custom')
                 }}
               >
@@ -364,18 +465,22 @@
           {/if}
         </div>
       {/if}
-      {#each lines(p.ours) as l, k (k)}<div class="dl ours"><span class="tx">{l}</span></div>{/each}
+      {#each lines(p.ours) as l, k (k)}<div class="dl ours"><span class="tx">{@render wd(words[i]?.[0][k], l)}</span></div>{/each}
       {#if p.base !== undefined}
         <div class="cf-mid"><span class="dim">{tr('◆ Basis (Original)')}</span></div>
         {#each lines(p.base) as l, k (k)}<div class="dl"><span class="tx dim">{l}</span></div>{/each}
       {/if}
       <div class="cf-mid"><span class="cf-theirs">{tr('▶ deren · {theirsLabel}', { theirsLabel: p.theirsLabel })}</span>{@render ctxLine(context?.blocks[blockNo[i]]?.theirs)}</div>
-      {#each lines(p.theirs) as l, k (k)}<div class="dl theirs"><span class="tx">{l}</span></div>{/each}
+      {#each lines(p.theirs) as l, k (k)}<div class="dl theirs"><span class="tx">{@render wd(words[i]?.[1][k], l)}</span></div>{/each}
     {/if}
   {/each}
   {/if}
 </div>
 
+
+{#snippet wd(spans: Span[] | undefined, line: string)}
+  {#if spans && spans.some((s) => s.changed)}{#each spans as s, n (n)}{#if s.changed}<span class="wd">{s.text}</span>{:else}{s.text}{/if}{/each}{:else}{line}{/if}
+{/snippet}
 
 {#snippet ctxLine(refs: CommitRef[] | undefined)}
   {#if refs?.length}
@@ -406,6 +511,9 @@
   .cf-subj { overflow: hidden; text-overflow: ellipsis; max-width: 360px }
   .cf-lock { color: var(--text); gap: 10px }
   .cf-lock code { font-size: 11px }
+  .dl.ours .wd { background: color-mix(in srgb, var(--ours-fg) 26%, transparent); border-radius: 3px; color: var(--text-strong) }
+  .dl.theirs .wd { background: color-mix(in srgb, var(--theirs-fg) 26%, transparent); border-radius: 3px; color: var(--text-strong) }
+  .cf-edit { display: block; width: 100%; box-sizing: border-box; resize: vertical; border: 0; border-left: 3px solid var(--acc); padding: 4px 12px; background: var(--panel); color: var(--text); font-size: inherit; line-height: inherit; outline: none }
   .link { background: none; border: 0; padding: 0; color: var(--acc); cursor: pointer; font: inherit }
   .link:hover { text-decoration: underline }
 </style>

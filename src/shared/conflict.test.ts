@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { blockRanges, lockfileTool, parseConflicts, prNumberIn, resolveTrivial, trivialResolution, type ConflictBlock } from './conflict.ts'
+import { blockRanges, lockfileTool, parseConflicts, prNumberIn, resolveTrivial, trivialResolution, type ConflictBlock, messageWithNotes } from './conflict.ts'
 
 const block = (ours: string, theirs: string): ConflictBlock => ({ kind: 'conflict', ours, theirs, oursLabel: 'HEAD', theirsLabel: 'feat' })
 
@@ -42,4 +42,13 @@ test('lockfiles and PR numbers', () => {
   assert.equal(prNumberIn('Suche schneller (#42)'), 42)
   assert.equal(prNumberIn('Merge pull request #7 from a/b'), 7)
   assert.equal(prNumberIn('Fix #3 in parser'), null)
+})
+
+test('merge message: git comments dropped, one line per resolved file', () => {
+  const prepared = "Merge branch 'feat'\n\n# Conflicts:\n#\ta.ts\n#\n# It looks like you may be committing a merge.\n"
+  assert.equal(messageWithNotes(prepared, {}, 'Konflikte gelöst:'), "Merge branch 'feat'\n")
+  assert.equal(
+    messageWithNotes(prepared, { 'b.ts': 'trivial', 'a.ts': '2× unsere, 1× von Hand' }, 'Konflikte gelöst:'),
+    "Merge branch 'feat'\n\nKonflikte gelöst:\n- a.ts: 2× unsere, 1× von Hand\n- b.ts: trivial\n",
+  )
 })
