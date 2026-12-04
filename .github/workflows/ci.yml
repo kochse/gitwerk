@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, electron]
+    branches: [main]
   pull_request:
+    branches: [main]
 
 jobs:
   check:
