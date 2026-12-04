@@ -81,6 +81,7 @@ test('commit and undo it with "Rückgängig"', async ({ start }) => {
   await expect(fileRow(page, 'app.txt', true)).toBeVisible()
   const commit = page.locator('.cb-commit')
   await expect(commit).toHaveText('Commit')
+  expect((await commit.boundingBox())!.width).toBeGreaterThanOrEqual(90) // never squeezed by the buttons next to it
   await expect(page.locator('.cb-target')).toContainText('main · 1 Datei gestaged')
   await expect(commit).toBeDisabled() // no message yet
   await page.getByPlaceholder('Zusammenfassung (erforderlich)').fill('Zahlen geändert')
