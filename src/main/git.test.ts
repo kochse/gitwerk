@@ -934,3 +934,111 @@ describe('next-level features: stacks, buckets, snapshots, 3-way conflict, diff 
   })
 })
 
+
+describe('conflict preview (merge-tree)', () => {
+  /** main and topic both change line 2 of a.txt; topic also adds b.txt in a separate commit. */
+  async function diverged() {
+    const r = await makeRepo([{ msg: 'base', files: { 'a.txt': 'one\ntwo\nthree\n', 'c.txt': 'c\n' } }])
+    sh(r.dir, 'switch', '-q', '-c', 'topic')
+    await writeFile(join(r.dir, 'b.txt'), 'b\n')
+    sh(r.dir, 'add', '.')
+    sh(r.dir, 'commit', '-qm', 'add b')
+    await writeFile(join(r.dir, 'a.txt'), 'one\nTOPIC\nthree\n')
+    sh(r.dir, 'commit', '-qam', 'topic edits a')
+    sh(r.dir, 'switch', '-q', 'main')
+    await writeFile(join(r.dir, 'a.txt'), 'one\nMAIN\nthree\n')
+    sh(r.dir, 'commit', '-qam', 'main edits a')
+    return r
+  }
+
+  test('merge lists the conflicting files and changes nothing', async () => {
+    const { dir, repo } = await diverged()
+    const head = sh(dir, 'rev-parse', 'HEAD')
+    const p = await repo.conflictPreview('merge', 'topic')
+    assert.deepEqual(p?.files, ['a.txt'])
+    assert.equal(sh(dir, 'rev-parse', 'HEAD'), head)
+    assert.equal(sh(dir, 'status', '--porcelain'), '')
+    assert.equal((await repo.operation()), null)
+  })
+
+  test('merge without overlapping changes is conflict-free', async () => {
+    const { dir, repo } = await diverged()
+    sh(dir, 'switch', '-q', '-c', 'other', 'main~1')
+    await writeFile(join(dir, 'c.txt'), 'changed\n')
+    sh(dir, 'commit', '-qam', 'other edits c')
+    sh(dir, 'switch', '-q', 'main')
+    assert.deepEqual((await repo.conflictPreview('merge', 'other'))?.files, [])
+    // explicit target: other into topic
+    assert.deepEqual((await repo.conflictPreview('merge', 'other', 'topic'))?.files, [])
+  })
+
+  test('cherry-pick checks a single commit against the target', async () => {
+    const { dir, repo } = await diverged()
+    const addB = sh(dir, 'rev-parse', 'topic~1').trim()
+    const editA = sh(dir, 'rev-parse', 'topic').trim()
+    assert.deepEqual((await repo.conflictPreview('cherry-pick', addB))?.files, [])
+    assert.deepEqual((await repo.conflictPreview('cherry-pick', editA))?.files, ['a.txt'])
+  })
+
+  test('rebase replays commit by commit and names the one that stops', async () => {
+    const { dir, repo } = await diverged()
+    sh(dir, 'switch', '-q', 'topic')
+    const p = await repo.conflictPreview('rebase', 'main')
+    assert.deepEqual(p?.files, ['a.txt'])
+    assert.equal(p?.commits, 2)
+    assert.equal(p?.stoppedAt?.subject, 'topic edits a')
+    assert.equal(p?.approximate, undefined)
+    // explicit branch to move, from another checkout
+    sh(dir, 'switch', '-q', 'main')
+    assert.deepEqual((await repo.conflictPreview('rebase', 'main', 'topic'))?.files, ['a.txt'])
+    assert.equal(sh(dir, 'status', '--porcelain'), '')
+  })
+
+  test('rebase: a conflict that a later commit undoes still stops the real rebase, a clean series passes', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'base', files: { 'a.txt': 'x\n' } }])
+    sh(dir, 'switch', '-q', '-c', 'topic')
+    for (const n of [1, 2, 3]) {
+      await writeFile(join(dir, `t${n}.txt`), `${n}\n`)
+      sh(dir, 'add', '.')
+      sh(dir, 'commit', '-qm', `t${n}`)
+    }
+    sh(dir, 'switch', '-q', 'main')
+    await writeFile(join(dir, 'm.txt'), 'm\n')
+    sh(dir, 'add', '.')
+    sh(dir, 'commit', '-qm', 'm')
+    const p = await repo.conflictPreview('rebase', 'main', 'topic')
+    assert.deepEqual(p, { files: [], commits: 3 })
+    // nothing to replay
+    assert.deepEqual(await repo.conflictPreview('rebase', 'topic', 'main~1'), { files: [], commits: 0 })
+  })
+})
+
+describe('commit convention', () => {
+  test('is stored in the local config and read back with commit.template', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    assert.equal((await repo.commitRules()).convention.kind, 'none')
+    await repo.setRepoConfig({ convention: { kind: 'conventional', types: ['feat', 'fix', 'chore'], pattern: '', help: '' } })
+    assert.equal(sh(dir, 'config', '--local', 'gitwerk.commitConvention').trim(), 'conventional')
+    assert.equal(sh(dir, 'config', '--local', 'gitwerk.commitTypes').trim(), 'feat,fix,chore')
+    let cfg = await repo.repoConfig()
+    assert.deepEqual(cfg.convention.types, ['feat', 'fix', 'chore'])
+
+    await repo.setRepoConfig({ convention: { kind: 'regex', types: [], pattern: '^[A-Z]+-\\d+ ', help: 'Ticket vorne' } })
+    cfg = await repo.repoConfig()
+    assert.equal(cfg.convention.kind, 'regex')
+    assert.equal(cfg.convention.pattern, '^[A-Z]+-\\d+ ')
+    assert.equal(cfg.convention.help, 'Ticket vorne')
+    assert.throws(() => sh(dir, 'config', '--local', 'gitwerk.commitTypes'))
+    await assert.rejects(repo.setRepoConfig({ convention: { kind: 'regex', types: [], pattern: '([', help: '' } }))
+
+    await writeFile(join(dir, '.gitmessage'), '# Kommentar\nTICKET: \n\nWarum:\n')
+    sh(dir, 'config', 'commit.template', '.gitmessage')
+    const rules = await repo.commitRules()
+    assert.equal(rules.template, 'TICKET: \n\nWarum:')
+    assert.equal((await repo.repoConfig()).templatePath, '.gitmessage')
+
+    await repo.setRepoConfig({ convention: { kind: 'none', types: [], pattern: '', help: '' } })
+    assert.throws(() => sh(dir, 'config', '--local', 'gitwerk.commitConvention'))
+    assert.throws(() => sh(dir, 'config', '--local', 'gitwerk.commitPattern'))
+  })
+})

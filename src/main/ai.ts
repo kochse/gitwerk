@@ -54,6 +54,8 @@ export interface CommitInput {
   recent: string[]
   stat: string
   diff: string
+  /** the repository's commit convention and template as instructions ('' if none) */
+  rules?: string
 }
 
 type NeedKey = { needKey: true; invalid: boolean }
@@ -117,7 +119,9 @@ export async function generateCommitMessage(input: CommitInput): Promise<AiCommi
   ]
     .filter(Boolean)
     .join('\n\n')
-  const r = await ask({ system: SYSTEM, prompt, schema: SCHEMA })
+  // the repository's own rule beats imitating the recent commits
+  const system = input.rules?.trim() ? `${SYSTEM}\n\n${input.rules.trim()}` : SYSTEM
+  const r = await ask({ system, prompt, schema: SCHEMA })
   if ('needKey' in r) return r
   const parsed = JSON.parse(r.text) as { summary: string; body: string }
   return { summary: parsed.summary.trim(), body: parsed.body.trim(), truncated: d.truncated }

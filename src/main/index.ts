@@ -11,6 +11,7 @@ import { onShipUpdate, shipRunning, shipStart, shipState, shipStop, stopAllShips
 import { CHANNEL, type GitMethod, type ThemeMode } from '../shared/rpc'
 import { buildHunkPatch, itemIds, parsePatch, type FilePatch } from '../shared/patch'
 import { explainError } from '../shared/errors'
+import { conventionPrompt } from '../shared/convention'
 import { setLocale, tr } from '../shared/i18n'
 import type {
   AppSettings,
@@ -28,6 +29,7 @@ import type {
   MergeMode,
   PatchMode,
   RebaseStep,
+  ConflictPreviewOp,
   RemoteProgress,
   RepoConfig,
   ResetMode,
@@ -694,9 +696,9 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   },
   aiCommitMessage: async (amend: boolean) => {
     const r = needRepo()
-    const [{ stat, diff }, recent, { branch }] = await Promise.all([r.commitPreview(!!amend), r.recentSubjects(15), r.snap()])
+    const [{ stat, diff }, recent, { branch }, rules] = await Promise.all([r.commitPreview(!!amend), r.recentSubjects(15), r.snap(), r.commitRules()])
     if (!diff.trim()) throw new Error(tr('Keine gestagten Änderungen – erst Dateien stagen.'))
-    return generateCommitMessage({ branch, recent, stat, diff })
+    return generateCommitMessage({ branch, recent, stat, diff, rules: conventionPrompt(rules.convention, rules.template) })
   },
   setAiKey: async (key: string) => (await setStoredKey(String(key ?? '')), null),
   copy: async (text: string) => (clipboard.writeText(String(text)), null),
@@ -948,6 +950,14 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
 
   repoConfig: () => needRepo().repoConfig(),
   setRepoConfig: async (cfg: Partial<RepoConfig>) => (await needRepo().setRepoConfig(cfg ?? {}), null),
+  commitRules: () => needRepo().commitRules(),
+  // a preview that fails (old Git, unknown ref, …) just shows nothing
+  conflictPreview: async (op: ConflictPreviewOp, source: string, target?: string) => {
+    if (!['merge', 'rebase', 'cherry-pick'].includes(op)) return null
+    return needRepo()
+      .conflictPreview(op, arg(source, tr('Branch')), target ? arg(target, tr('Branch')) : undefined)
+      .catch(() => null)
+  },
 
   exportPatchDialog: async (hash: string) => {
     const r = needRepo()

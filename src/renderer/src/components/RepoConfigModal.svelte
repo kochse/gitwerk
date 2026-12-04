@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import type { RemoteInfo, RepoConfig } from '../../../shared/types'
+  import type { ConventionKind, RemoteInfo, RepoConfig } from '../../../shared/types'
+  import { checkSummary, DEFAULT_TYPES, parseTypes } from '../../../shared/convention'
+  import { tr } from '../i18n.svelte'
 
   interface Props {
     loadConfig: () => Promise<RepoConfig>
@@ -14,12 +16,29 @@
   }
   let { loadConfig, saveConfig, loadRemotes, onAddRemote, onSetRemoteUrl, onRenameRemote, onRemoveRemote, onClose }: Props = $props()
 
-  let tab = $state<'identity' | 'remotes'>('identity')
+  let tab = $state<'identity' | 'commit' | 'remotes'>('identity')
   let userName = $state('')
   let userEmail = $state('')
   let gpgSign = $state(false)
   let signingKey = $state('')
   let gpgFormat = $state('openpgp')
+  let convKind = $state<ConventionKind>('none')
+  let convTypes = $state(DEFAULT_TYPES.join(', '))
+  let convPattern = $state('')
+  let convHelp = $state('')
+  let templatePath = $state('')
+  let convSample = $state('')
+  const patternError = $derived.by(() => {
+    if (convKind !== 'regex' || !convPattern) return ''
+    try {
+      new RegExp(convPattern)
+      return ''
+    } catch (e) {
+      return (e as Error).message
+    }
+  })
+  const currentConvention = () => ({ kind: convKind, types: parseTypes(convTypes), pattern: convPattern, help: convHelp })
+  const sampleProblems = $derived(convSample.trim() ? checkSummary(currentConvention(), convSample, tr) : [])
   let remotes = $state.raw<RemoteInfo[]>([])
   let newName = $state('')
   let newUrl = $state('')
@@ -35,6 +54,11 @@
       gpgSign = cfg.gpgSign
       signingKey = cfg.signingKey
       gpgFormat = cfg.gpgFormat || 'openpgp'
+      convKind = cfg.convention.kind
+      convTypes = cfg.convention.types.join(', ')
+      convPattern = cfg.convention.pattern
+      convHelp = cfg.convention.help
+      templatePath = cfg.templatePath
       remotes = rems
     } finally {
       loading = false
@@ -48,6 +72,21 @@
     saving = true
     try {
       if (await saveConfig({ userName, userEmail, gpgSign, signingKey, gpgFormat })) onClose()
+    } finally {
+      saving = false
+    }
+  }
+
+  async function submitConvention(e: SubmitEvent) {
+    e.preventDefault()
+    if (patternError) return
+    saving = true
+    try {
+      if (await saveConfig({ convention: currentConvention() })) {
+        // the commit box reloads its rules
+        window.dispatchEvent(new Event('gitwerk:commit-rules'))
+        onClose()
+      }
     } finally {
       saving = false
     }
@@ -98,6 +137,7 @@
       <h3>Repository-Einstellungen</h3>
       <span class="seg" style="margin-left: 8px">
         <button class:on={tab === 'identity'} onclick={() => (tab = 'identity')}>Autor & Signierung</button>
+        <button class:on={tab === 'commit'} onclick={() => (tab = 'commit')}>{tr('Commit-Vorlage')}</button>
         <button class:on={tab === 'remotes'} onclick={() => (tab = 'remotes')}>Remotes ({remotes.length})</button>
       </span>
       <div class="spacer"></div>
@@ -141,6 +181,55 @@
           <button type="submit" class="btn primary" disabled={saving}>Speichern</button>
         </div>
       </form>
+    {:else if tab === 'commit'}
+      <form class="cfg-form commit-conv" onsubmit={submitConvention}>
+        <label class="cfg-field">
+          <span>{tr('Konvention für Commit-Nachrichten')}</span>
+          <select class="input" bind:value={convKind} aria-label={tr('Konvention')}>
+            <option value="none">{tr('Keine')}</option>
+            <option value="conventional">{tr('Conventional Commits – typ(bereich)!: beschreibung')}</option>
+            <option value="regex">{tr('Eigener regulärer Ausdruck')}</option>
+          </select>
+        </label>
+        {#if convKind === 'conventional'}
+          <label class="cfg-field">
+            <span>{tr('Erlaubte Typen (durch Komma getrennt)')}</span>
+            <input class="input mono" bind:value={convTypes} placeholder={DEFAULT_TYPES.join(', ')} />
+          </label>
+        {:else if convKind === 'regex'}
+          <label class="cfg-field">
+            <span>{tr('Muster für die Zusammenfassung')}</span>
+            <input class="input mono" bind:value={convPattern} placeholder={'^[A-Z]+-\d+ .+'} aria-label={tr('Muster')} />
+          </label>
+          {#if patternError}<p class="conv-bad">{tr('Ungültiger Ausdruck: {error}', { error: patternError })}</p>{/if}
+          <label class="cfg-field">
+            <span>{tr('Hilfetext bei Verstößen')}</span>
+            <input class="input" bind:value={convHelp} placeholder={tr('z. B. Ticket-Nummer vorne, etwa „GW-123 Knopf repariert“')} aria-label={tr('Hilfetext')} />
+          </label>
+        {/if}
+        {#if convKind !== 'none'}
+          <label class="cfg-field">
+            <span>{tr('Ausprobieren')}</span>
+            <input class="input" bind:value={convSample} placeholder={tr('Beispiel-Zusammenfassung')} />
+          </label>
+          {#if convSample.trim()}
+            {#if sampleProblems.length}<p class="conv-bad">{sampleProblems.join(' · ')}</p>{:else}<p class="conv-ok">✓ {tr('Passt zur Konvention')}</p>{/if}
+          {/if}
+        {/if}
+        <p class="dim" style="font-size: 11px">
+          {#if templatePath}
+            {tr('Vorlage aus der Git-Config (commit.template): {path} – die Commit-Box übernimmt sie.', { path: templatePath })}
+          {:else}
+            {tr('Keine Vorlage in der Git-Config (commit.template) gesetzt.')}
+          {/if}
+          {tr('Die Konvention wird lokal in diesem Repository gespeichert (gitwerk.commitConvention in .git/config).')}
+        </p>
+        <div class="row">
+          <div class="spacer"></div>
+          <button type="button" class="btn" onclick={onClose}>{tr('Abbrechen')}</button>
+          <button type="submit" class="btn primary" disabled={saving || !!patternError}>{tr('Speichern')}</button>
+        </div>
+      </form>
     {:else}
       <div class="cfg-remotes">
         {#if remotes.length === 0}
@@ -178,3 +267,16 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .conv-bad {
+    color: var(--yellow);
+    font-size: 12px;
+    margin: 0;
+  }
+  .conv-ok {
+    color: var(--green);
+    font-size: 12px;
+    margin: 0;
+  }
+</style>

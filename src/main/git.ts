@@ -1,13 +1,20 @@
 import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
+import { execFile } from 'node:child_process'
 import { simpleGit, type SimpleGit, type SimpleGitOptions } from 'simple-git'
 import { tr } from '../shared/i18n.ts'
+import { cleanTemplate, DEFAULT_TYPES, parseTypes } from '../shared/convention.ts'
 import type {
   RepoSummary,
   BisectInfo,
   BlameLine,
   BranchStack,
+  CommitConvention,
+  CommitRules,
+  ConflictPreview,
+  ConflictPreviewOp,
+  ConventionKind,
   ConflictStages,
   DiffOptions,
   ImagePair,
@@ -880,6 +887,104 @@ export class Repo {
     return null
   }
 
+  // ---- conflict preview -------------------------------------------------------
+  //
+  // `git merge-tree --write-tree` (Git >= 2.38) merges in memory: it writes only objects,
+  // never touches the index, the working tree or any ref. Exit code 0 = clean, 1 = conflicts,
+  // and --name-only lists the conflicting paths after the tree id.
+  //
+  // - merge:       merge-tree <target> <source>
+  // - cherry-pick: merge-tree --merge-base <commit>^ <target> <commit>   (merge commits: parent 1)
+  // - rebase:      every commit `git rebase` would replay (`git rev-list --cherry-pick --right-only
+  //                --no-merges onto...branch`, oldest first) is cherry-picked in memory onto the tree
+  //                of the previous step, starting at `onto`. The first conflicting commit is
+  //                reported with its files, because a real rebase stops there too.
+  //                With more than REBASE_PREVIEW_LIMIT commits, or without --merge-base (Git < 2.40),
+  //                it falls back to merging the tip into `onto` over their merge base: that can show
+  //                conflicts which later commits resolve again, so it is flagged as approximate.
+
+  private static mergeTreeOk: Promise<{ ok: boolean; mergeBase: boolean }> | null = null
+
+  /** Does this Git have `merge-tree --write-tree` (2.38) and `--merge-base` (2.40)? */
+  private static mergeTreeSupport(): Promise<{ ok: boolean; mergeBase: boolean }> {
+    Repo.mergeTreeOk ??= new Promise((done) =>
+      execFile('git', ['version'], (err, out) => {
+        const m = /(\d+)\.(\d+)/.exec(String(out))
+        const v = m && !err ? Number(m[1]) * 1000 + Number(m[2]) : 0
+        done({ ok: v >= 2038, mergeBase: v >= 2040 })
+      })
+    )
+    return Repo.mergeTreeOk
+  }
+
+  /** Runs merge-tree; returns the result tree and the conflicting files. Throws on real errors (exit > 1). */
+  private mergeTree(args: string[]): Promise<{ tree: string; files: string[] }> {
+    return new Promise((done, fail) =>
+      execFile(
+        'git',
+        ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ...args],
+        { cwd: this.info.path, maxBuffer: 64 * 1024 * 1024 },
+        (err, out, stderr) => {
+          const code = err ? (err as { code?: number }).code : 0
+          if (err && code !== 1) return fail(new Error(String(stderr).trim() || err.message))
+          // -z: "<tree>\0<path>\0<path>\0" – then an empty field before the (suppressed) messages
+          const fields = String(out).split('\0')
+          const end = fields.indexOf('', 1)
+          const files = [...new Set(fields.slice(1, end < 0 ? undefined : end))]
+          done({ tree: fields[0].trim(), files: code === 1 ? files : [] })
+        }
+      )
+    )
+  }
+
+  static readonly REBASE_PREVIEW_LIMIT = 200
+
+  /**
+   * Which files would conflict? Nothing in the repository changes. null if Git is too old.
+   * merge: `source` into `target`; rebase: `target` onto `source`; cherry-pick: commit `source`
+   * onto `target`. `target` defaults to HEAD, so `source` is always the thing the user picked.
+   */
+  async conflictPreview(op: ConflictPreviewOp, source: string, target = 'HEAD'): Promise<ConflictPreview | null> {
+    const sup = await Repo.mergeTreeSupport()
+    if (!sup.ok) return null
+    if (op === 'merge') {
+      const { files } = await this.mergeTree([target, source])
+      return { files }
+    }
+    if (op === 'cherry-pick') {
+      if (!sup.mergeBase) return null
+      const parent = await this.parentOf(source)
+      if (!parent) return null // root commit
+      const { files } = await this.mergeTree(['--merge-base', parent, target, source])
+      return { files }
+    }
+    // rebase: `target` (the branch that moves) is replayed onto `source`
+    const onto = source
+    const branch = target
+    const list = (await this.g.raw(['rev-list', '--reverse', '--no-merges', '--cherry-pick', '--right-only', `${onto}...${branch}`]))
+      .split('\n')
+      .map((x) => x.trim())
+      .filter(Boolean)
+    if (!list.length) return { files: [], commits: 0 }
+    if (!sup.mergeBase || list.length > Repo.REBASE_PREVIEW_LIMIT) {
+      const { files } = await this.mergeTree([onto, branch])
+      return { files, commits: list.length, approximate: true }
+    }
+    let base = (await this.g.raw(['rev-parse', `${onto}^{tree}`])).trim()
+    for (const hash of list) {
+      const parent = await this.parentOf(hash)
+      const r = parent
+        ? await this.mergeTree(['--merge-base', parent, base, hash])
+        : await this.mergeTree(['--allow-unrelated-histories', base, hash])
+      if (r.files.length) {
+        const subject = (await this.g.raw(['log', '-1', '--format=%s', hash])).trim()
+        return { files: r.files, commits: list.length, stoppedAt: { hash, subject } }
+      }
+      base = r.tree
+    }
+    return { files: [], commits: list.length }
+  }
+
   async mergeBase(a: string, b: string): Promise<string> {
     return (await this.g.raw(['merge-base', a, b])).trim()
   }
@@ -1263,12 +1368,14 @@ export class Repo {
   }
 
   async repoConfig(): Promise<RepoConfig> {
-    const [userName, userEmail, gpgSignStr, signingKey, gpgFormat] = await Promise.all([
+    const [userName, userEmail, gpgSignStr, signingKey, gpgFormat, convention, templatePath] = await Promise.all([
       this.getConfig('user.name'),
       this.getConfig('user.email'),
       this.getConfig('commit.gpgsign'),
       this.getConfig('user.signingkey'),
       this.getConfig('gpg.format'),
+      this.commitConvention(),
+      this.getConfig('commit.template'),
     ])
     return {
       userName,
@@ -1276,7 +1383,56 @@ export class Repo {
       gpgSign: gpgSignStr === 'true',
       signingKey,
       gpgFormat: gpgFormat || 'openpgp',
+      convention,
+      templatePath,
     }
+  }
+
+  // ---- commit convention ----------------------------------------------------
+  // Stored in the repository's own config so it stays with the repository:
+  //   gitwerk.commitConvention = none | conventional | regex
+  //   gitwerk.commitTypes      = feat,fix,…   (conventional)
+  //   gitwerk.commitPattern    = <regex>      (regex)
+  //   gitwerk.commitHelp       = <text>       (regex)
+
+  async commitConvention(): Promise<CommitConvention> {
+    const [kind, types, pattern, help] = await Promise.all([
+      this.getConfig('gitwerk.commitConvention'),
+      this.getConfig('gitwerk.commitTypes'),
+      // spaces at the ends can matter in a pattern
+      this.g.raw(['config', '--get', 'gitwerk.commitPattern']).then((x) => x.replace(/\r?\n$/, ''), () => ''),
+      this.getConfig('gitwerk.commitHelp'),
+    ])
+    const k: ConventionKind = kind === 'conventional' || kind === 'regex' ? kind : 'none'
+    return { kind: k, types: types ? parseTypes(types) : DEFAULT_TYPES, pattern, help }
+  }
+
+  async setCommitConvention(c: CommitConvention): Promise<void> {
+    const set = async (key: string, val: string) => {
+      if (val) await this.g.raw(['config', '--local', key, val])
+      else await this.g.raw(['config', '--local', '--unset', key]).catch(() => {})
+    }
+    const kind = c.kind === 'conventional' || c.kind === 'regex' ? c.kind : ''
+    if (kind === 'regex' && c.pattern) new RegExp(c.pattern) // throws a readable SyntaxError
+    await set('gitwerk.commitConvention', kind)
+    const types = parseTypes((c.types ?? []).join(','))
+    await set('gitwerk.commitTypes', kind === 'conventional' && types.join(',') !== DEFAULT_TYPES.join(',') ? types.join(',') : '')
+    await set('gitwerk.commitPattern', kind === 'regex' ? (c.pattern ?? '') : '')
+    await set('gitwerk.commitHelp', kind === 'regex' ? (c.help ?? '').trim() : '')
+  }
+
+  /** Text of commit.template (relative paths: from the repository root, ~ = home), '' if none. */
+  async commitTemplate(): Promise<string> {
+    const p = await this.getConfig('commit.template')
+    if (!p) return ''
+    const home = process.env.HOME ?? ''
+    const full = p.startsWith('~/') ? join(home, p.slice(2)) : resolve(this.info.path, p)
+    return readFile(full, 'utf8').then(cleanTemplate, () => '')
+  }
+
+  async commitRules(): Promise<CommitRules> {
+    const [convention, template] = await Promise.all([this.commitConvention(), this.commitTemplate()])
+    return { convention, template }
   }
 
   async setRepoConfig(cfg: Partial<RepoConfig>): Promise<void> {
@@ -1295,6 +1451,7 @@ export class Repo {
     if (cfg.gpgFormat !== undefined && cfg.gpgFormat.trim()) {
       await this.g.raw(['config', '--local', 'gpg.format', cfg.gpgFormat.trim()])
     }
+    if (cfg.convention) await this.setCommitConvention(cfg.convention)
   }
 
   // ---- patch export & import ------------------------------------------------

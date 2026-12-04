@@ -1,7 +1,13 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { tr } from '../i18n.svelte'
+  import { api } from '../api'
+  import { checkSummary, NO_CONVENTION } from '../../../shared/convention'
+  import type { CommitRules } from '../../../shared/types'
   interface Props {
     branch: string | null
+    /** reloads convention and template when the repository changes */
+    repoPath?: string
     stagedCount: number
     busy: boolean
     getLastMessage: () => Promise<string>
@@ -13,7 +19,7 @@
     onReview: () => void
     reviewing: boolean
   }
-  let { branch, stagedCount, busy, getLastMessage, onCommit, onGenerate, onAiKey, onReview, reviewing }: Props = $props()
+  let { branch, repoPath, stagedCount, busy, getLastMessage, onCommit, onGenerate, onAiKey, onReview, reviewing }: Props = $props()
   const isMac = navigator.platform.toLowerCase().includes('mac')
 
   // Height of the box, changed by dragging the grip at its top edge (null = default)
@@ -79,13 +85,54 @@
 
   const can = $derived(!busy && summary.trim() !== '' && (stagedCount > 0 || amend))
 
+  // ---- convention & commit.template of the repository (see RepoConfigModal) ----
+  let rules = $state.raw<CommitRules>({ convention: NO_CONVENTION, template: '' })
+  /** fills an empty box with commit.template, like `git commit` does in the editor */
+  function applyTemplate() {
+    if (!rules.template || amend || summary.trim() || body.trim()) return
+    const [first, ...rest] = rules.template.split('\n')
+    summary = first ?? ''
+    body = rest.join('\n').replace(/^\n+/, '')
+  }
+  let lastTemplate = ''
+  async function loadRules() {
+    const r = await api.commitRules()
+    if (!r.ok) return
+    // drop an untouched old template before filling in a new one
+    if (lastTemplate && `${summary}\n${body}`.trim() === lastTemplate.replace(/\n+/, '\n').trim()) summary = body = ''
+    rules = r.data
+    lastTemplate = r.data.template
+    applyTemplate()
+  }
+  onMount(() => {
+    const reload = () => void loadRules()
+    window.addEventListener('gitwerk:commit-rules', reload)
+    return () => window.removeEventListener('gitwerk:commit-rules', reload)
+  })
+  $effect(() => {
+    void repoPath
+    void branch
+    loadRules()
+  })
+  const problems = $derived(checkSummary(rules.convention, summary, tr))
+  /** the template itself is not a message yet */
+  const untouched = $derived(!!rules.template && `${summary}\n${body}`.trim() === rules.template.replace(/\n+/, '\n').trim())
+
   async function submit() {
     if (!can) return
+    if (untouched) {
+      const ok = await api.confirm(tr('Commit-Vorlage unverändert committen?'), tr('Die Nachricht entspricht noch genau der Vorlage aus commit.template.'), tr('Trotzdem committen'), tr('Bearbeiten'))
+      if (!ok) return
+    } else if (problems.length) {
+      const ok = await api.confirm(tr('Die Nachricht passt nicht zur Commit-Konvention'), problems.join('\n'), tr('Trotzdem committen'), tr('Korrigieren'))
+      if (!ok) return
+    }
     const msg = body.trim() ? `${summary.trim()}\n\n${body.trim()}` : summary.trim()
     if (await onCommit(msg, amend, sign)) {
       summary = ''
       body = ''
       amend = false
+      applyTemplate()
     }
   }
   function onKey(e: KeyboardEvent) {
@@ -103,7 +150,14 @@
     <span class="dim">· {staged}</span>
     {#if summary.length > 0}<span class="cb-len" class:over={summary.length > 72} title={tr('Git-Konvention: Zusammenfassung höchstens 72 Zeichen')}>{summary.length}/72</span>{/if}
   </div>
-  <input class="cb-summary" placeholder={tr('Zusammenfassung (erforderlich)')} bind:value={summary} onkeydown={onKey} />
+  <input
+    class="cb-summary"
+    class:conv-bad={problems.length > 0}
+    placeholder={rules.convention.kind === 'conventional' ? tr('typ(bereich): Zusammenfassung') : tr('Zusammenfassung (erforderlich)')}
+    bind:value={summary}
+    onkeydown={onKey}
+  />
+  {#if problems.length}<div class="cb-conv" role="status" title={problems.join('\n')}>⚠ {problems[0]}</div>{/if}
   <textarea class="cb-body" placeholder={tr('Beschreibung (optional)…')} bind:value={body} onkeydown={onKey}></textarea>
   <div class="row cb-actions">
     <label class="switch"><input type="checkbox" bind:checked={amend} /><span class="sw"></span>{tr('Amend')}</label>

@@ -79,6 +79,7 @@
   import Toasts from './components/Toasts.svelte'
   import DragHint from './components/DragHint.svelte'
   import { showLog, toast } from './notify.svelte'
+  import { confirmConflicts, describePreview, previewConflicts, showConflictCheck } from './conflictPreview'
   import { drag, isCommit, type DragSource } from './dnd.svelte'
   import { setTheme, theme, THEME_LABEL } from './theme.svelte'
   import { every, prefs, setPref } from './prefs.svelte'
@@ -1026,7 +1027,8 @@
   }
 
   async function merge(b: BranchInfo) {
-    const ok = await api.confirm(tr('„{name}“ in „{branch}“ mergen?', { name: b.name, branch: status?.branch }), '', tr('Mergen'))
+    const preview = await previewConflicts('merge', b.name)
+    const ok = await api.confirm(tr('„{name}“ in „{branch}“ mergen?', { name: b.name, branch: status?.branch }), preview ? describePreview(preview) : '', tr('Mergen'))
     if (ok) run(tr('Merge…'), () => unwrap(api.merge(b.name)), `${b.name} gemergt`)
   }
 
@@ -1605,7 +1607,8 @@
     }
   }
 
-  function mergeWith(branch: string, mode: MergeMode = 'default') {
+  async function mergeWith(branch: string, mode: MergeMode = 'default') {
+    if (!(await confirmConflicts('merge', branch, undefined, tr('Trotzdem mergen')))) return false
     const okMsg =
       mode === 'squash'
         ? `${branch} als Squash-Merge gestaged – jetzt committen`
@@ -1883,7 +1886,13 @@
           }),
       },
       { sep: true },
-      { label: tr('Cherry-Pick in „{target}“', { target }), disabled: rewriting, action: () => run(tr('Cherry-Pick…'), () => unwrap(api.cherryPick(c.hash)), tr('{short} übernommen', { short })) },
+      {
+        label: tr('Cherry-Pick in „{target}“', { target }),
+        disabled: rewriting,
+        action: async () =>
+          (await confirmConflicts('cherry-pick', c.hash, undefined, tr('Trotzdem übernehmen'))) &&
+          run(tr('Cherry-Pick…'), () => unwrap(api.cherryPick(c.hash)), tr('{short} übernommen', { short })),
+      },
       { label: tr('Commit revertieren'), disabled: rewriting, action: () => run(tr('Revert…'), () => unwrap(api.revert(c.hash)), `${short} revertiert`) },
       { label: tr('Interaktiv rebasen ab hier…'), disabled: rewriting || !current, action: () => startRebase(c) },
       { sep: true },
@@ -1931,7 +1940,14 @@
           { label: tr('„{name}“ in „{current}“ mergen', { name: b.name, current }), disabled: rewriting, action: () => mergeWith(b.name, 'default') },
           { label: `„${b.name}“ mergen (Merge-Commit / --no-ff)`, disabled: rewriting, action: () => mergeWith(b.name, 'no-ff') },
           { label: `„${b.name}“ als Squash-Merge`, disabled: rewriting, action: () => mergeWith(b.name, 'squash') },
-          { label: tr('„{current}“ auf „{name}“ rebasen', { current, name: b.name }), disabled: rewriting, action: () => run(tr('Rebase…'), () => unwrap(api.rebase(b.name)), tr('{current} auf {name} rebased', { current, name: b.name })) }
+          {
+            label: tr('„{current}“ auf „{name}“ rebasen', { current, name: b.name }),
+            disabled: rewriting,
+            action: async () =>
+              (await confirmConflicts('rebase', b.name, undefined, tr('Trotzdem rebasen'))) &&
+              run(tr('Rebase…'), () => unwrap(api.rebase(b.name)), tr('{current} auf {name} rebased', { current, name: b.name })),
+          },
+          { label: tr('Konflikte mit aktuellem Branch prüfen'), action: () => showConflictCheck(b.name, current) }
         )
       }
       items.push({ sep: true })
@@ -2029,35 +2045,41 @@
           {
             label: tr('Commit {short} in „{target}“ übernehmen (Cherry-pick)', { short, target }),
             disabled: rewriting,
-            action: () => run(tr('Cherry-Pick…'), () => unwrap(api.cherryPickTo(src.hash, target)), tr('{short} in {target} übernommen', { short, target })),
+            action: async () =>
+              (await confirmConflicts('cherry-pick', src.hash, target, tr('Trotzdem übernehmen'))) &&
+              run(tr('Cherry-Pick…'), () => unwrap(api.cherryPickTo(src.hash, target)), tr('{short} in {target} übernommen', { short, target })),
           },
         ],
       }
       return
     }
+    const mergeIntoOk = () => confirmConflicts('merge', src.name, target, tr('Trotzdem mergen'))
     const items: MenuItem[] = [
       { heading: `${src.name} → ${target}` },
       {
         label: tr('„{name}“ in „{target}“ mergen', { name: src.name, target }),
         disabled: rewriting,
-        action: () => run(tr('Merge…'), () => unwrap(api.mergeInto(src.name, target, 'default')), tr('{name} in {target} gemergt', { name: src.name, target })),
+        action: async () =>
+          (await mergeIntoOk()) && run(tr('Merge…'), () => unwrap(api.mergeInto(src.name, target, 'default')), tr('{name} in {target} gemergt', { name: src.name, target })),
       },
       {
         label: `„${src.name}“ in „${target}“ mergen (--no-ff)`,
         disabled: rewriting,
-        action: () => run(tr('Merge…'), () => unwrap(api.mergeInto(src.name, target, 'no-ff')), `${src.name} mit Merge-Commit in ${target} gemergt`),
+        action: async () => (await mergeIntoOk()) && run(tr('Merge…'), () => unwrap(api.mergeInto(src.name, target, 'no-ff')), `${src.name} mit Merge-Commit in ${target} gemergt`),
       },
       {
         label: `„${src.name}“ in „${target}“ als Squash-Merge`,
         disabled: rewriting,
-        action: () => run('Squash-Merge…', () => unwrap(api.mergeInto(src.name, target, 'squash')), `${src.name} als Squash-Merge in ${target} gestaged`),
+        action: async () => (await mergeIntoOk()) && run('Squash-Merge…', () => unwrap(api.mergeInto(src.name, target, 'squash')), `${src.name} als Squash-Merge in ${target} gestaged`),
       },
     ]
     if (!src.remote) {
       items.push({
         label: tr('„{name}“ auf „{target}“ rebasen', { name: src.name, target }),
         disabled: rewriting,
-        action: () => run(tr('Rebase…'), () => unwrap(api.rebaseOnto(src.name, target)), tr('{name} auf {target} rebased', { name: src.name, target })),
+        action: async () =>
+          (await confirmConflicts('rebase', target, src.name, tr('Trotzdem rebasen'))) &&
+          run(tr('Rebase…'), () => unwrap(api.rebaseOnto(src.name, target)), tr('{name} auf {target} rebased', { name: src.name, target })),
       })
     }
     menu = { x: e.clientX, y: e.clientY, items }
@@ -2415,6 +2437,7 @@
           />
           <CommitBox
             branch={status.branch}
+            repoPath={repo?.path}
             stagedCount={status.staged.length}
             busy={!!busy}
             getLastMessage={() => unwrap(api.lastMessage())}
