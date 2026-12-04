@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { CHANNEL, type Bridge, type ThemeMode } from '../shared/rpc'
 import type { RemoteProgress } from '../shared/types'
 
@@ -16,6 +16,13 @@ const bridge: Bridge = {
   onProgress: (cb) => on<[RemoteProgress]>(CHANNEL.progress, (p) => cb(p)),
   onCommand: (cb) => on<[string]>(CHANNEL.command, (name) => cb(String(name))),
   platform: process.platform,
+  pathOf: (file) => {
+    try {
+      return webUtils.getPathForFile(file)
+    } catch {
+      return ''
+    }
+  },
 }
 
 contextBridge.exposeInMainWorld('gitwerk', bridge)

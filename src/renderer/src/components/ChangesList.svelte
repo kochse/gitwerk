@@ -18,8 +18,10 @@
     /** asks Claude to split all changes into commits */
     onSplit: () => void
     splitting: boolean
+    /** offered in the empty state when there are unpushed commits */
+    onPush?: () => void
   }
-  let { status, selected, onSelect, onStage, onUnstage, onDiscard, conflict, onOpenConflict, onResolve, onFileMenu, onSplit, splitting }: Props = $props()
+  let { status, selected, onSelect, onStage, onUnstage, onDiscard, conflict, onOpenConflict, onResolve, onFileMenu, onSplit, splitting, onPush }: Props = $props()
 
   const isSel = (f: FileChange, staged: boolean) =>
     selected?.kind === 'working' && selected.staged === staged && selected.path === f.path
@@ -49,6 +51,11 @@
       <button onclick={() => onUnstage(status.staged.map((f) => f.path))}>{tr('− alle')}</button>
     {/if}
   </div>
+  {#if status.staged.length === 0 && status.unstaged.length > 0}
+    <div class="stage-hint">
+      {tr('Noch nichts gestaged. Datei anklicken zum Ansehen, ＋ zum Stagen – oder einzelne Zeilen im Diff.')}
+    </div>
+  {/if}
   {#each status.staged as f ('s' + f.path)}
     <FileRow {f} on={isSel(f, true)} onclick={() => onSelect(f, true)} oncontext={(e) => onFileMenu(f, true, e)}>
       <button class="iconbtn" title={tr('Unstage')} onclick={(e) => { e.stopPropagation(); onUnstage([f.path]) }}>−</button>
@@ -69,6 +76,17 @@
   {/each}
 
   {#if total === 0}
-    <div class="empty" style="padding: 16px">{tr('Arbeitsverzeichnis ist sauber ✓')}</div>
+    <div class="clean-state">
+      <div class="clean-ico">✓</div>
+      <div class="clean-title">{tr('Arbeitsverzeichnis ist sauber ✓')}</div>
+      {#if status.ahead > 0 && onPush}
+        <p class="dim">{status.ahead === 1 ? tr('1 Commit ist noch nicht gepusht.') : tr('{n} Commits sind noch nicht gepusht.', { n: status.ahead })}</p>
+        <button class="btn primary small" onclick={onPush}>{tr('⇡ Push')}</button>
+      {:else if status.behind > 0}
+        <p class="dim">{tr('Auf dem Remote gibt es {n} neue Commits.', { n: status.behind })}</p>
+      {:else}
+        <p class="dim">{tr('Änderungen an Dateien erscheinen hier automatisch.')}</p>
+      {/if}
+    </div>
   {/if}
 </div>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tr } from '../i18n.svelte'
   import type { DeletedBranch, ReflogEntry, ReflogInfo } from '../../../shared/types'
-  import { relTime } from '../util'
+  import { relTime, fullDate } from '../util'
 
   interface Props {
     load: () => Promise<ReflogInfo>
@@ -49,7 +49,7 @@
     return a
   }
 
-  const date = (ms: number) => new Date(ms).toLocaleString('de-DE')
+  const date = (ms: number) => fullDate(ms)
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onClose()} />

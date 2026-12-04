@@ -58,6 +58,26 @@ Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo n
 - Menü Darstellung: Text größer / kleiner / Originalgröße (⌘+ / ⌘− / ⌘0)
 - Erscheinungsbild Hell, Dunkel oder wie das System: im Menü Darstellung oder mit dem ◐-Knopf in der Statusleiste (wird gespeichert)
 
+### Oberfläche
+
+- **Verlauf:** farbiger Graph, die Linie des ausgecheckten Branches ist hervorgehoben; Tagestrenner („Heute“,
+  „Gestern“, Wochentag), Initialen-Avatare je Autor, genaues Datum im Tooltip; Kompaktmodus für mehr Zeilen
+- **Diff:** Syntax-Highlighting für die gängigen Sprachen (eigener kleiner Tokenizer, keine Abhängigkeit),
+  Minimap am Rand zum Springen, nächste / vorige Änderung mit n / p oder ↑ / ↓ im Kopf, ausgeblendete Zeilen
+  zwischen den Hunks per Klick aufklappen („⇕ Ganze Datei“)
+- **Toolbar:** Pull und Push sind hervorgehoben, wenn es etwas zu holen oder zu pushen gibt (mit Anzahl bzw. „neu“)
+- **Commit-Box:** Branch und Anzahl gestagter Dateien über den Eingabefeldern, Hinweis ab 72 Zeichen
+- **Startseite:** zuletzt geöffnete Repositories mit Branch, geänderten Dateien, ↑/↓ und letztem Commit;
+  einen Ordner auf das Fenster ziehen öffnet ihn
+- **Statusleiste:** 🔔 sammelt alle Meldungen der Sitzung (auch nachdem der Hinweis verschwunden ist),
+  ⚙ bündelt Einstellungen, Erscheinungsbild, Zeilenhöhe und Tastenkürzel; der Pfad öffnet den Ordner
+- **Tastenkürzel:** `?` zeigt alle auf einen Blick
+- **Leere Zustände** erklären den nächsten Schritt (nichts gestaged, sauberes Arbeitsverzeichnis mit Push-Knopf,
+  kein Remote → „Remote hinzufügen…“, keine Treffer)
+- **Akzentfarbe** (acht Farben) und Zeilenhöhe unter Einstellungen → Allgemein; auf macOS lassen Seitenleiste
+  und Titelleiste den Schreibtisch durchscheinen (Vibrancy)
+- kurze Animationen für Dialoge, Menüs und Hinweise, abgeschaltet bei „Bewegung reduzieren“
+
 ### Wie in GitKraken
 
 - **Rechtsklick auf Commits:** Branch auschecken, Commit auschecken (detached), Branch oder Tag hier
@@ -163,6 +183,7 @@ automatisch aktualisieren.
 - `src/main/ai.ts` – KI-Funktionen über das Anthropic-SDK, API-Schlüssel verschlüsselt per `safeStorage`
 - `src/main/github.ts` – Pull Requests und CI-Status über die GitHub-API
 - `src/main/tools.ts` – Editor, Terminal und Dateimanager starten
+- `src/renderer/src/highlight.ts` – Syntax-Highlighting für Diffs (zeilenweise, mit Wort-Diff kombiniert)
 - `src/shared/patch.ts` – Diffs in Dateien und Hunks zerlegen (für die KI-Aufteilung)
 - `src/shared/i18n.ts`, `src/shared/i18n-en.ts` – Übersetzung: `tr('deutscher Text', { platzhalter })`, englische
   Texte in einer Tabelle mit dem deutschen Text als Schlüssel; ein Test prüft, dass keiner fehlt

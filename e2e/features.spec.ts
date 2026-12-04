@@ -133,7 +133,7 @@ test('push rejected after amend: force push with lease from the error', async ({
   const { page } = await start({ open: repo })
   await waitForRepo(page)
 
-  await page.getByRole('button', { name: /Push/ }).click()
+  await page.locator('.titlebar').getByRole('button', { name: /Push/ }).click()
   const t = toast(page, 'Push abgelehnt')
   await expect(t).toBeVisible()
   await t.getByRole('button', { name: 'Force-Push (sicher)…' }).click()
@@ -170,7 +170,8 @@ test('English UI: switching the language in the settings', async ({ start }) => 
   const { page } = await start({ open: repo })
   await waitForRepo(page)
 
-  await page.getByRole('button', { name: '⚙ Einstellungen' }).click()
+  await page.getByRole('button', { name: 'Einstellungen und Darstellung' }).click()
+  await page.locator('.ctx').getByRole('menuitem', { name: 'Einstellungen…' }).click()
   await page.locator('.settings').getByRole('button', { name: 'English' }).click()
   await expect(page.locator('.settings h2')).toHaveText('Settings')
   await page.locator('.settings').getByRole('button', { name: 'Done' }).click()
@@ -178,7 +179,92 @@ test('English UI: switching the language in the settings', async ({ start }) => 
   await expect(page.locator('.tabs button').first()).toContainText('Changes')
 
   // and back
-  await page.getByRole('button', { name: '⚙ Settings' }).click()
+  await page.getByRole('button', { name: 'Settings and appearance' }).click()
+  await page.locator('.ctx').getByRole('menuitem', { name: 'Settings…' }).click()
   await page.locator('.settings').getByRole('button', { name: 'Deutsch' }).click()
   await expect(page.locator('.settings h2')).toHaveText('Einstellungen')
 })
+
+test('look: accent color, compact rows, day separators and the message log', async ({ start }) => {
+  const repo = makeRepo('look')
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+
+  // the history starts with a day separator and the commits show initials
+  await expect(page.locator('.dayrow').first()).toContainText('Heute')
+  await expect(commitRow(page, 'Erster Commit').locator('.avatar')).toHaveText('TP')
+
+  const row = commitRow(page, 'Erster Commit')
+  const tall = (await row.boundingBox())!.height
+  await page.getByRole('button', { name: 'Einstellungen und Darstellung' }).click()
+  await page.locator('.ctx').getByRole('menuitem', { name: /Kompakte Zeilen/ }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'compact')
+  await expect.poll(async () => (await row.boundingBox())!.height).toBeLessThan(tall)
+
+  await page.getByRole('button', { name: 'Einstellungen und Darstellung' }).click()
+  await page.locator('.ctx').getByRole('menuitem', { name: 'Einstellungen…' }).click()
+  await page.locator('.settings').getByRole('button', { name: 'Grün' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-accent', 'green')
+  await page.locator('.settings').getByRole('button', { name: 'Fertig' }).click()
+
+  // "?" shows the shortcuts
+  await page.keyboard.press('?')
+  await expect(page.locator('.modal.shortcuts')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.modal.shortcuts')).toBeHidden()
+
+  // messages stay readable in the log after their toast is gone
+  await page.locator('.bell').click()
+  await expect(page.locator('.log-panel')).toBeVisible()
+})
+
+test('diff: syntax colors, change navigation and the whole file', async ({ start }) => {
+  const lines = Array.from({ length: 150 }, (_, i) => `const v${i} = ${i}`)
+  const repo = makeRepo('diffui', (d) => {
+    write(d, 'code.ts', lines.join('\n') + '\n')
+    git(d, 'add', '.')
+    git(d, 'commit', '-q', '-m', 'Code')
+  })
+  const changed = [...lines]
+  changed[2] = 'const v2 = "zwei"'
+  changed[135] = 'const v135 = 3500'
+  write(repo, 'code.ts', changed.join('\n') + '\n')
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+  await page.locator('.f', { hasText: 'code.ts' }).first().click()
+
+  const diff = page.locator('.diff')
+  await expect(diff.locator('.dl.add .sy-str', { hasText: '"zwei"' })).toBeVisible()
+  await expect(diff.locator('.dl.add .sy-kw').first()).toHaveText('const')
+  // the lines between the two hunks are hidden and can be expanded
+  await expect(diff.locator('.dl.gap')).toHaveCount(1)
+  await diff.locator('.dl.gap').click()
+  await expect(diff.getByText('const v70 = 70')).toBeAttached()
+  // the whole file is longer than the view: the minimap shows both changes, n jumps to the next
+  await expect(page.locator('.minimap .mm-add')).toHaveCount(2)
+  await page.keyboard.press('n')
+  await page.keyboard.press('n')
+  await expect(diff.getByText('const v135 = 3500')).toBeInViewport()
+  await expect(diff.locator('.dl.gap')).toHaveCount(0)
+  await page.getByRole('button', { name: '⇕ Nur Änderungen' }).click()
+  await expect(diff.locator('.dl.gap')).toHaveCount(1)
+})
+
+test('history with commits out of date order (merged older branch) still renders', async ({ start }) => {
+  const repo = makeRepo('order', (d) => {
+    git(d, 'checkout', '-q', '-b', 'alt')
+    write(d, 'alt.txt', 'a\n')
+    git(d, 'add', '.')
+    git(d, 'commit', '-q', '-m', 'Alter Commit', '--date', '2020-01-02T10:00:00')
+    git(d, 'checkout', '-q', 'main')
+    write(d, 'neu.txt', 'n\n')
+    git(d, 'add', '.')
+    git(d, 'commit', '-q', '-m', 'Neuer Commit')
+    git(d, 'merge', '-q', '--no-ff', '-m', 'Merge alt', 'alt')
+  })
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+  await expect(commitRow(page, 'Alter Commit')).toBeVisible()
+  await expect(commitRow(page, 'Merge alt')).toBeVisible()
+})
+

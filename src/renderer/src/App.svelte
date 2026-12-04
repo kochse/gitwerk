@@ -18,6 +18,7 @@
     RefsInfo,
     RemoteProgress,
     RepoInfo,
+    RepoSummary,
     ResetMode,
     SplitCommit,
     StatusInfo,
@@ -35,12 +36,13 @@
     BlameLine,
   } from '../../shared/types'
   import { api } from './api'
-  import { GitError, matchesCommit, unwrap } from './util'
+  import { fullDate, GitError, matchesCommit, personColor, relTime, unwrap } from './util'
   import CommandPalette, { type Command } from './components/CommandPalette.svelte'
   import RebaseModal from './components/RebaseModal.svelte'
   import FileView from './components/FileView.svelte'
   import SplitModal from './components/SplitModal.svelte'
   import TextModal from './components/TextModal.svelte'
+  import ShortcutsModal from './components/ShortcutsModal.svelte'
   import ReflogModal from './components/ReflogModal.svelte'
   import SettingsModal, { type SettingsSection } from './components/SettingsModal.svelte'
   import History from './components/History.svelte'
@@ -57,7 +59,7 @@
   import PrModal from './components/PrModal.svelte'
   import MultiPanel from './components/MultiPanel.svelte'
   import { drag, isCommit, type DragSource } from './dnd.svelte'
-  import { cycleTheme, setTheme, theme, THEME_LABEL } from './theme.svelte'
+  import { setTheme, theme, THEME_LABEL } from './theme.svelte'
   import { every, prefs, setPref } from './prefs.svelte'
   import type { FileKey } from './components/types'
 
@@ -76,6 +78,8 @@
 
   let repo = $state<RepoInfo | null>(null)
   let recent = $state<string[]>([])
+  let recentInfo = $state.raw<RepoSummary[]>([])
+  let dropping = $state(false)
   let status = $state<StatusInfo | null>(null)
   let commits = $state.raw<Commit[]>([])
   let refs = $state.raw<RefsInfo>(EMPTY_REFS)
@@ -90,6 +94,11 @@
   let diffLoading = $state(false)
   let busy = $state<string | null>(null)
   let toasts = $state<Toast[]>([])
+  /** every message of this session, newest first, for the 🔔 panel in the status bar */
+  let log = $state<(Toast & { time: number })[]>([])
+  let unread = $state(0)
+  let logOpen = $state(false)
+  let shortcuts = $state(false)
   let prompt = $state.raw<PromptSpec | null>(null)
   let menu = $state.raw<MenuSpec | null>(null)
   let conflict = $state<string | null>(null) // conflicted file open in the editor
@@ -173,6 +182,8 @@
   function toast(text: string, ok = false, extra: Pick<Toast, 'actions' | 'detail'> = {}) {
     const id = ++toastId
     toasts.push({ id, text, ok, ...extra })
+    log = [{ id, text, ok, detail: extra.detail, time: Date.now() }, ...log].slice(0, 100)
+    if (!logOpen) unread++
     setTimeout(() => closeToast(id), extra.actions?.length ? 15000 : ok ? 2500 : 8000)
   }
   const closeToast = (id: number) => (toasts = toasts.filter((t) => t.id !== id))
@@ -366,7 +377,20 @@
     unwrap(api.recent())
       .then((r) => (recent = r))
       .catch(() => {})
+    if (!repo)
+      unwrap(api.recentInfo())
+        .then((r) => (recentInfo = r))
+        .catch(() => {})
   })
+
+  /** A folder dropped on the start page opens as a repository. */
+  function dropFolder(e: DragEvent) {
+    e.preventDefault()
+    dropping = false
+    const f = e.dataTransfer?.files[0]
+    const path = f ? api.pathOf(f) : ''
+    if (path) openRepo(() => unwrap(api.open(path)))
+  }
 
   // Load repository data and follow changes on disk
   $effect(() => {
@@ -394,6 +418,13 @@
     return () => (live = false)
   })
 
+  /** show the whole file around the changes; reset when another file is opened */
+  let fullContext = $state(false)
+  $effect(() => {
+    file
+    fullContext = false
+  })
+
   // Diff of the selected file (reloads for working files when the tree changes)
   $effect(() => {
     const f = file
@@ -402,9 +433,10 @@
       return
     }
     if (f.src.kind === 'working') tick
+    const full = fullContext
     let live = true
     diffLoading = true
-    unwrap(api.diff(f.src))
+    unwrap(api.diff(f.src, full))
       .then((d) => live && (diff = d))
       .catch((e) => live && (diff = `\\ ${e.message}`))
       .finally(() => live && (diffLoading = false))
@@ -470,7 +502,7 @@
 
   // ⌘K / Ctrl+K: command palette. Arrow keys / j k move through the history or the file list,
   // Enter opens the first file of a commit, S stages or unstages the selected file.
-  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen || settings || prOpen))
+  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen || settings || prOpen || shortcuts))
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = isMac ? e.metaKey : e.ctrlKey
@@ -489,9 +521,15 @@
         multi = []
         return
       }
-      if (mod || e.altKey || !repo || modalOpen || conflict) return
       const t = e.target as HTMLElement | null
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+      const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+      if (e.key === '?' && !mod && !typing && !modalOpen) {
+        e.preventDefault()
+        shortcuts = true
+        return
+      }
+      if (mod || e.altKey || !repo || modalOpen || conflict) return
+      if (typing) return
       const key = e.key
       if (key === 'ArrowDown' || key === 'j') move(1)
       else if (key === 'ArrowUp' || key === 'k') move(-1)
@@ -1335,8 +1373,11 @@
         { group: A, label: tr('Neuer Branch…'), run: newBranch },
         { group: A, label: tr('Änderungen stashen…'), run: stash },
         { group: A, label: tr('Einstellungen…'), hint: isMac ? '⌘,' : tr('Strg+,'), run: () => (settings = 'general') },
+        { group: A, label: tr('Tastenkürzel'), hint: '?', run: () => (shortcuts = true) },
+        { group: A, label: tr('Meldungen anzeigen'), run: () => ((logOpen = true), (unread = 0)) },
+        { group: A, label: prefs.density === 'compact' ? tr('Normale Zeilenhöhe') : tr('Kompakte Zeilen'), run: () => setPref('density', prefs.density === 'compact' ? 'comfortable' : 'compact') },
         { group: A, label: tr('Zeitmaschine (Reflog)'), hint: tr('verlorene Commits und gelöschte Branches'), run: () => (reflogOpen = true) },
-        { group: A, label: tr('Rückgängig'), hint: status?.undo ?? 'nichts', run: () => status?.undo && undo() },
+        { group: A, label: tr('Rückgängig'), hint: status?.undo ?? tr('nichts'), run: () => status?.undo && undo() },
         { group: A, label: tr('Änderungen in Commits aufteilen (KI)'), run: aiSplit },
         { group: A, label: tr('Änderungen anzeigen'), run: () => setTab('changes') },
         { group: A, label: tr('Neuer Worktree…'), run: () => addWorktree() },
@@ -1383,6 +1424,45 @@
 
   const copy = (text: string, what: string) => run(tr('Kopiere…'), () => unwrap(api.copy(text)), `${what} kopiert`)
   const rewriting = $derived(!!status?.operation)
+
+  function addRemote() {
+    const name = repo && refs.remotes.length === 0 ? 'origin' : ''
+    prompt = {
+      title: name ? tr('Remote „origin“ hinzufügen') : tr('Remote hinzufügen'),
+      placeholder: name ? 'https://github.com/name/repo.git' : tr('name https://github.com/name/repo.git'),
+      okLabel: tr('Hinzufügen'),
+      hint: name ? tr('Adresse des Repositorys auf GitHub, GitLab o. ä. (HTTPS oder SSH).') : tr('Name und Adresse, durch ein Leerzeichen getrennt.'),
+      onSubmit: (v) => {
+        const [n, u] = name ? [name, v] : v.split(/\s+/, 2)
+        run(tr('Füge hinzu…'), () => unwrap(api.addRemote(n ?? '', u ?? '')), tr('Remote {n} hinzugefügt', { n: n ?? '' }))
+      },
+    }
+  }
+
+  /** "…/parent/repo" for the status bar; the full path is in the tooltip */
+  function shortPath(p: string): string {
+    const parts = p.split(/[\\/]/).filter(Boolean)
+    return parts.length <= 2 ? p : `…/${parts.slice(-2).join('/')}`
+  }
+
+  /** ⚙ in the status bar: settings, appearance, row height and shortcuts in one place */
+  function gearMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const mark = (on: boolean) => (on ? '✓ ' : '\u2003')
+    menu = {
+      x: r.left,
+      y: r.top - 4,
+      items: [
+        { label: tr('Einstellungen…'), action: () => (settings = 'general') },
+        { sep: true },
+        { heading: tr('Erscheinungsbild') },
+        ...(['system', 'light', 'dark'] as const).map((m) => ({ label: mark(theme.mode === m) + THEME_LABEL[m], action: () => setTheme(m) })),
+        { sep: true },
+        { label: mark(prefs.density === 'compact') + tr('Kompakte Zeilen'), action: () => setPref('density', prefs.density === 'compact' ? 'comfortable' : 'compact') },
+        { label: tr('Tastenkürzel…'), action: () => (shortcuts = true) },
+      ],
+    }
+  }
 
   function openMenu(e: MouseEvent, items: MenuItem[]) {
     e.preventDefault()
@@ -1632,6 +1712,13 @@
   {/if}
 {/snippet}
 
+{#snippet statusRight()}
+  <button class="theme-btn bell" class:has={unread > 0} onclick={() => ((logOpen = !logOpen), (unread = 0))} title={tr('Meldungen')} aria-label={tr('Meldungen')}>
+    🔔{#if unread > 0}<span class="badge">{unread}</span>{/if}
+  </button>
+  <button class="theme-btn" onclick={gearMenu} title={tr('Einstellungen und Darstellung')} aria-label={tr('Einstellungen und Darstellung')}>⚙</button>
+{/snippet}
+
 <div class="app">
   {#if !repo}
     <div class="titlebar" class:mac={isMac}>
@@ -1639,7 +1726,8 @@
       <div class="spacer"></div>
       {@render progressPill()}
     </div>
-    <div class="welcome">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="welcome" class:dropping ondragover={(e) => (e.preventDefault(), (dropping = true))} ondragleave={(e) => e.target === e.currentTarget && (dropping = false)} ondrop={dropFolder}>
       <div class="card">
         <h1>Git<span>werk</span></h1>
         <p class="dim">{tr('Öffne ein lokales Repository oder klone eines.')}</p>
@@ -1648,14 +1736,31 @@
           <button class="btn" onclick={clone}>{tr('Klonen…')}</button>
           {#if busy}<span class="spin"></span>{/if}
         </div>
-        <p class="dim kbd-hint">{tr('{p0}K öffnet die Befehlspalette', { p0: isMac ? '⌘' : tr('Strg+') })}</p>
+        <p class="dim kbd-hint">{tr('Ordner hierher ziehen zum Öffnen · {p0}K öffnet die Befehlspalette', { p0: isMac ? '⌘' : tr('Strg+') })}</p>
         {#if recent.length > 0}
+          <div class="sec" style="padding: 8px 2px 4px">{tr('Zuletzt geöffnet')}</div>
           <div class="recent">
-            <div class="sec" style="padding: 8px 10px 4px">{tr('Zuletzt geöffnet')}</div>
             {#each recent as p (p)}
-              <button onclick={() => openRepo(() => unwrap(api.open(p)))}>
-                {p.split(/[\\/]/).pop()}
-                <small>{p}</small>
+              {@const info = recentInfo.find((r) => r.path === p)}
+              <button class="recent-card" class:missing={info?.missing} disabled={info?.missing} onclick={() => openRepo(() => unwrap(api.open(p)))} title={p}>
+                <span class="rc-avatar" style:background={`var(--lane${personColor(p)})`}>{p.split(/[\\/]/).pop()?.[0]?.toUpperCase() ?? '?'}</span>
+                <span class="rc-main">
+                  <span class="rc-name">{p.split(/[\\/]/).pop()}
+                    {#if info && !info.missing}
+                      <span class="rc-branch">⎇ {info.branch ?? tr('detached HEAD')}</span>
+                      {#if info.changes}<span class="rc-badge mod" title={tr('Geänderte Dateien')}>● {info.changes}</span>{/if}
+                      {#if info.ahead}<span class="rc-badge" title={tr('Noch nicht gepusht')}>↑{info.ahead}</span>{/if}
+                      {#if info.behind}<span class="rc-badge" title={tr('Auf dem Remote neu')}>↓{info.behind}</span>{/if}
+                    {/if}
+                  </span>
+                  {#if info?.missing}
+                    <small>{tr('Nicht gefunden – verschoben oder gelöscht?')} · {p}</small>
+                  {:else if info?.subject}
+                    <small>{info.subject} · {relTime(info.date ?? 0)}</small>
+                  {:else}
+                    <small>{p}</small>
+                  {/if}
+                </span>
               </button>
             {/each}
           </div>
@@ -1665,7 +1770,7 @@
   {:else}
     <div class="titlebar" class:mac={isMac}>
       {@render tabStrip()}
-      <div class="chip" title={status?.tracking ? `verfolgt ${status.tracking}` : tr('kein Upstream')}>
+      <div class="chip" title={status?.tracking ? tr('verfolgt {tracking}', { tracking: status.tracking }) : tr('kein Upstream')}>
         <span class="dot" style:background={status?.detached ? 'var(--yellow)' : undefined}></span>
         ⎇ {status?.detached ? tr('detached HEAD') : (status?.branch ?? '…')}
       </div>
@@ -1676,7 +1781,7 @@
       {/if}
       {#if gh?.checks && gh.checks.state !== 'none'}
         <button class="ci-dot ci-{gh.checks.state}" onclick={() => openUrl(gh!.checks!.url)}
-          title={tr('CI für HEAD: {p0} ({total} Checks)', { p0: gh.checks.state === 'success' ? tr('alle erfolgreich') : gh.checks.state === 'failure' ? `${gh.checks.failed} fehlgeschlagen` : tr('{pending} laufen noch', { pending: gh.checks.pending }), total: gh.checks.total })}>
+          title={tr('CI für HEAD: {p0} ({total} Checks)', { p0: gh.checks.state === 'success' ? tr('alle erfolgreich') : gh.checks.state === 'failure' ? tr('{n} fehlgeschlagen', { n: gh.checks.failed }) : tr('{pending} laufen noch', { pending: gh.checks.pending }), total: gh.checks.total })}>
           {gh.checks.state === 'success' ? '✓' : gh.checks.state === 'failure' ? '✕' : '●'}
         </button>
       {/if}
@@ -1685,10 +1790,10 @@
       <div class="spacer"></div>
       {@render progressPill()}
       <span class="panel-toggles">
-        <button class="btn icon-only" class:on={showLeft} onclick={toggleLeft} title={tr('Linkes Panel {p0} ({p1}B)', { p0: showLeft ? 'ausblenden' : 'einblenden', p1: isMac ? '⌘' : tr('Strg+') })} aria-label={tr('Linkes Panel')}>
+        <button class="btn icon-only" class:on={showLeft} onclick={toggleLeft} title={tr('Linkes Panel {p0} ({p1}B)', { p0: showLeft ? tr('ausblenden') : tr('einblenden'), p1: isMac ? '⌘' : tr('Strg+') })} aria-label={tr('Linkes Panel')}>
           <svg width="16" height="14" viewBox="0 0 16 14"><rect x="0.75" y="0.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><rect x="2.5" y="2.5" width="4" height="9" rx="1" fill="currentColor" opacity={showLeft ? 1 : 0.25} /></svg>
         </button>
-        <button class="btn icon-only" class:on={showRight} onclick={toggleRight} title={tr('Rechtes Panel {p0} ({p1}B)', { p0: showRight ? 'ausblenden' : 'einblenden', p1: isMac ? '⌥⌘' : tr('Strg+Alt+') })} aria-label={tr('Rechtes Panel')}>
+        <button class="btn icon-only" class:on={showRight} onclick={toggleRight} title={tr('Rechtes Panel {p0} ({p1}B)', { p0: showRight ? tr('ausblenden') : tr('einblenden'), p1: isMac ? '⌥⌘' : tr('Strg+Alt+') })} aria-label={tr('Rechtes Panel')}>
           <svg width="16" height="14" viewBox="0 0 16 14"><rect x="0.75" y="0.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><rect x="9.5" y="2.5" width="4" height="9" rx="1" fill="currentColor" opacity={showRight ? 1 : 0.25} /></svg>
         </button>
       </span>
@@ -1697,12 +1802,12 @@
         {tr('↶ Rückgängig')}
       </button>
       <button class="btn" disabled={!!busy || !hasRemote} onclick={fetchNow}>{tr('↓ Fetch')}</button>
-      <button class="btn" disabled={!!busy || !status?.tracking} onclick={() => pullNow()} oncontextmenu={(e) => !busy && status?.tracking && pullMenu2(e)}
+      <button class="btn" class:due={!!status?.behind} disabled={!!busy || !status?.tracking} onclick={() => pullNow()} oncontextmenu={(e) => !busy && status?.tracking && pullMenu2(e)}
         title={tr('{p0} – Rechtsklick für Rebase oder Merge', { p0: PULL_LABEL[prefs.pullMode] })}>
-        {tr('⇣ Pull')} {#if status?.behind}<b>{status.behind}</b>{/if}
+        {tr('⇣ Pull')} {#if status?.behind}<b class="count">{status.behind}</b>{/if}
       </button>
-      <button class="btn" disabled={!!busy || !hasRemote} onclick={pushNow} oncontextmenu={(e) => !busy && hasRemote && pushMenu(e)} title={tr('Push – Rechtsklick für Force-Push, Tags und KI-Review')}>
-        {tr('⇡ Push')} {#if status?.ahead}<b>{status.ahead}</b>{/if}
+      <button class="btn" class:due={!!status?.ahead || (hasRemote && !!status?.branch && !status?.tracking && !status?.detached)} disabled={!!busy || !hasRemote} onclick={pushNow} oncontextmenu={(e) => !busy && hasRemote && pushMenu(e)} title={tr('Push – Rechtsklick für Force-Push, Tags und KI-Review')}>
+        {tr('⇡ Push')} {#if status?.ahead}<b class="count">{status.ahead}</b>{:else if hasRemote && status?.branch && !status.tracking && !status.detached}<b class="count new" title={tr('Noch nicht auf dem Remote')}>{tr('neu')}</b>{/if}
       </button>
       <button class="btn" disabled={!!busy} onclick={newBranch}>{tr('⑂ Branch')}</button>
       <button class="btn" disabled={!!busy || changeCount === 0} onclick={stash}>{tr('⊟ Stash')}</button>
@@ -1781,6 +1886,7 @@
         onPullMenu={pullMenu}
         {lfs}
         onLfsPull={lfsPull}
+        onAddRemote={addRemote}
       />
       {/if}
 
@@ -1856,6 +1962,8 @@
         {:else if file}
           <div class="diff-overlay">
             <DiffView
+              expanded={fullContext}
+              onExpand={(v) => (fullContext = v)}
               title={file.key.path}
               subtitle={diffSubtitle}
               {diff}
@@ -1894,6 +2002,7 @@
           {/if}
           <ChangesList
             {status}
+            onPush={hasRemote ? pushNow : undefined}
             selected={file?.key ?? null}
             onSelect={selectWorking}
             onStage={(p) => run(tr('Stage…'), () => unwrap(api.stage(p)))}
@@ -1947,7 +2056,10 @@
               onChecks={openUrl}
             />
           {:else}
-            <div class="empty">{tr('Commit im Verlauf auswählen')}</div>
+            <div class="empty empty-state">
+              <div class="es-title">{tr('Commit im Verlauf auswählen')}</div>
+              <div class="dim">{tr('Mit ↑ / ↓ blättern, ⌘/Strg-Klick wählt mehrere Commits aus.')}</div>
+            </div>
           {/if}
         {/if}
       </section>
@@ -1960,10 +2072,9 @@
       {#if status}<span>{tr('{n} staged · {n2} geändert', { n: status.staged.length, n2: status.unstaged.length })}</span>{/if}
       <div class="spacer"></div>
       <button class="theme-btn" onclick={toggleAutoFetch} title={tr('Automatischer Fetch {p0} – klicken zum Umschalten', { p0: every(prefs.fetchMinutes) })}>{autoFetch ? tr('⟳ Auto-Fetch') : tr('⟳ aus')}</button>
-      <button class="theme-btn" onclick={cycleTheme} title={tr('Erscheinungsbild wechseln (System → Hell → Dunkel)')}>◐ {THEME_LABEL[theme.mode]}</button>
-      <button class="theme-btn" onclick={() => (settings = 'general')} title={tr('Einstellungen ({p0})', { p0: isMac ? '⌘,' : tr('Strg+,') })}>{tr('⚙ Einstellungen')}</button>
       <span>{commits.length >= LOG_LIMIT ? tr('{LOG_LIMIT}+ Commits', { LOG_LIMIT }) : tr('{n} Commits', { n: commits.length })}</span>
-      <span title={repo.path}>{repo.path}</span>
+      <button class="theme-btn path-btn" title={tr('{path}\nKlicken: im {app} zeigen', { path: repo.path, app: FOLDER_APP })} onclick={() => showFolder()}>{shortPath(repo.path)}</button>
+      {@render statusRight()}
     </div>
   {/if}
 
@@ -2020,6 +2131,38 @@
   {/if}
   {#if textOut}
     <TextModal title={textOut.title} text={textOut.text} hint={textOut.hint} onCopy={(t) => copy(t, tr('Text'))} onClose={() => (textOut = null)} />
+  {/if}
+  {#if shortcuts}
+    <ShortcutsModal {isMac} onClose={() => (shortcuts = false)} />
+  {/if}
+  {#if logOpen}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <div class="log-cover" onmousedown={() => (logOpen = false)}></div>
+    <div class="log-panel">
+      <div class="log-head">
+        <b>{tr('Meldungen')}</b>
+        <div class="spacer"></div>
+        {#if log.length}<button class="btn small" onclick={() => (log = [])}>{tr('Leeren')}</button>{/if}
+        <button class="iconbtn" title={tr('Schließen')} onclick={() => (logOpen = false)}>✕</button>
+      </div>
+      {#if log.length === 0}
+        <div class="empty">{tr('Noch keine Meldungen in dieser Sitzung')}</div>
+      {:else}
+        <div class="log-list">
+          {#each log as m (m.id)}
+            <div class="log-item" class:ok={m.ok}>
+              <span class="log-ico">{m.ok ? '✓' : '⚠'}</span>
+              <div class="log-body">
+                <div class="log-text">{m.text}</div>
+                {#if m.detail}<details><summary>{tr('Meldung von Git')}</summary><pre>{m.detail}</pre></details>{/if}
+              </div>
+              <span class="dim log-time" title={fullDate(m.time)}>{relTime(m.time)}</span>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
   {/if}
   <div class="toasts">
     {#each toasts as t (t.id)}

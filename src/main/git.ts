@@ -4,6 +4,7 @@ import { basename, join, resolve, sep } from 'node:path'
 import { simpleGit, type SimpleGit, type SimpleGitOptions } from 'simple-git'
 import { tr } from '../shared/i18n.ts'
 import type {
+  RepoSummary,
   BisectInfo,
   BlameLine,
   ImagePair,
@@ -202,17 +203,19 @@ export class Repo {
     }
   }
 
-  async diff(src: DiffSource): Promise<string> {
-    if (src.kind === 'range') return this.g.raw(['diff', '--find-renames', src.from, src.to, '--', src.path])
+  /** `full` shows the whole file as context (for expanding the hidden lines between hunks). */
+  async diff(src: DiffSource, full = false): Promise<string> {
+    const ctx = full ? ['-U1000000'] : []
+    if (src.kind === 'range') return this.g.raw(['diff', '--find-renames', ...ctx, src.from, src.to, '--', src.path])
     if (src.kind === 'commit') {
       const parents = (await this.g.raw(['rev-list', '--parents', '-n1', src.hash])).trim().split(' ').slice(1)
       if (parents.length === 0) {
-        return this.g.raw(['show', '--format=', '--find-renames', src.hash, '--', src.path])
+        return this.g.raw(['show', '--format=', '--find-renames', ...ctx, src.hash, '--', src.path])
       }
-      return this.g.raw(['diff', '--find-renames', parents[0], src.hash, '--', src.path])
+      return this.g.raw(['diff', '--find-renames', ...ctx, parents[0], src.hash, '--', src.path])
     }
     if (src.untracked) return this.untrackedDiff(src.path)
-    const args = ['diff', '--find-renames']
+    const args = ['diff', '--find-renames', ...ctx]
     if (src.staged) args.push('--cached')
     args.push('--', src.path)
     return this.g.raw(args)
@@ -316,6 +319,17 @@ export class Repo {
   }
 
   /** The remote a new branch is pushed to: origin, else the first one. */
+  /** Adds a remote; the name must be a valid ref component and the URL must not look like an option. */
+  async addRemote(name: string, url: string): Promise<void> {
+    const n = name.trim()
+    const u = url.trim()
+    if (!/^[A-Za-z0-9._-]+$/.test(n) || n.startsWith('-') || n.startsWith('.')) throw new Error(tr('Ungültiger Remote-Name.'))
+    if (!u || u.startsWith('-') || /\s/.test(u)) throw new Error(tr('Ungültige Remote-Adresse.'))
+    const existing = (await this.g.raw(['remote'])).split('\n').filter(Boolean)
+    if (existing.includes(n)) throw new Error(tr('Es gibt schon einen Remote „{name}“.', { name: n }))
+    await this.g.raw(['remote', 'add', '--', n, u])
+  }
+
   async defaultRemote(): Promise<string> {
     const remotes = (await this.g.raw(['remote'])).split('\n').filter(Boolean)
     if (remotes.length === 0) throw new Error(tr('Kein Remote konfiguriert.'))
@@ -1137,4 +1151,34 @@ export async function setSigningConfig(c: SigningConfig): Promise<void> {
   await set('user.signingkey', key)
   await set('commit.gpgsign', c.commits ? 'true' : '')
   await set('tag.gpgsign', c.tags ? 'true' : '')
+}
+
+/** A quick look at a repository for the start page: branch, ahead/behind, changes and the last commit. */
+export async function repoSummary(path: string): Promise<RepoSummary> {
+  const base: RepoSummary = { path, name: basename(path), missing: true, branch: null, detached: false, changes: 0, ahead: 0, behind: 0, subject: null, date: null }
+  try {
+    await access(path)
+    const g = git(path)
+    const st = await g.raw(['status', '--porcelain=v2', '--branch', '--untracked-files=normal'])
+    const out = { ...base, missing: false }
+    for (const line of st.split('\n')) {
+      if (line.startsWith('# branch.head ')) {
+        const h = line.slice(14)
+        out.detached = h === '(detached)'
+        out.branch = out.detached ? null : h
+      } else if (line.startsWith('# branch.ab ')) {
+        const m = /\+(\d+) -(\d+)/.exec(line)
+        if (m) [out.ahead, out.behind] = [Number(m[1]), Number(m[2])]
+      } else if (line && !line.startsWith('#')) out.changes++
+    }
+    const last = await g.raw(['log', '-1', '--format=%s%x00%ct']).catch(() => '')
+    if (last.trim()) {
+      const [subject, ct] = last.trim().split('\0')
+      out.subject = subject
+      out.date = Number(ct) * 1000
+    }
+    return out
+  } catch {
+    return base
+  }
 }

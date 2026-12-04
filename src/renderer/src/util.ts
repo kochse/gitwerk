@@ -1,6 +1,6 @@
 import type { Commit, Result } from '../../shared/types'
 import type { ErrorCode } from '../../shared/errors'
-import { tr } from './i18n.svelte'
+import { lang, tr } from './i18n.svelte'
 
 /** An error from the main process, with the way out it allows (see shared/errors). */
 export class GitError extends Error {
@@ -27,10 +27,50 @@ export function relTime(ms: number): string {
   const h = Math.round(m / 60)
   if (h < 24) return tr('vor {h} Std', { h })
   const d = Math.round(h / 24)
-  if (d === 1) return 'gestern'
+  if (d === 1) return tr('gestern')
   if (d < 7) return tr('vor {d} Tagen', { d })
   if (d < 30) return tr('vor {p0} Wo', { p0: Math.round(d / 7) })
-  return new Date(ms).toLocaleDateString('de-DE')
+  return new Date(ms).toLocaleDateString(locale())
+}
+
+const locale = () => (lang.value === 'en' ? 'en-US' : 'de-DE')
+
+/** Date and time for tooltips, in the UI language. */
+export const fullDate = (ms: number) => new Date(ms).toLocaleString(locale())
+
+const startOfDay = (ms: number) => {
+  const d = new Date(ms)
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
+/** Day key for separators in the history (local midnight). */
+export const dayKey = startOfDay
+
+/** "Heute", "Gestern", the weekday within the last week, else the date. */
+export function dayLabel(ms: number, now = Date.now()): string {
+  const days = Math.round((startOfDay(now) - startOfDay(ms)) / 86_400_000)
+  if (days <= 0) return tr('Heute')
+  if (days === 1) return tr('Gestern')
+  const d = new Date(ms)
+  if (days < 7) return d.toLocaleDateString(locale(), { weekday: 'long' })
+  const sameYear = d.getFullYear() === new Date(now).getFullYear()
+  return d.toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'long', ...(sameYear ? {} : { year: 'numeric' }) })
+}
+
+/** Up to two initials of a name ("Ada Lovelace" → "AL", "octocat" → "O"). */
+export function initials(name: string): string {
+  const parts = name.trim().split(/[\s._-]+/).filter(Boolean)
+  if (parts.length === 0) return '?'
+  const first = [...parts[0]][0] ?? '?'
+  const last = parts.length > 1 ? ([...parts[parts.length - 1]][0] ?? '') : ''
+  return (first + last).toUpperCase()
+}
+
+/** A stable lane color index (0–7) for a person, from their email or name. */
+export function personColor(key: string): number {
+  let h = 0
+  for (const ch of key.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0
+  return h % 8
 }
 
 export function splitPath(p: string): { dir: string; base: string } {

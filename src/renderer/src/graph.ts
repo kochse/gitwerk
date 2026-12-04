@@ -10,20 +10,36 @@ export interface Segment {
   x2: number
   y2: 1 | 2
   color: number
+  /** part of the checked-out branch's line (first parents from HEAD) */
+  head?: boolean
 }
 
 export interface GraphRow {
   lane: number
   color: number
   merge: boolean
+  /** the commit is on the checked-out branch's first-parent line */
+  head: boolean
   segments: Segment[]
+}
+
+/** Hashes on the first-parent line from HEAD (the commit whose refs contain HEAD). */
+export function headChain(commits: Commit[]): Set<string> {
+  const byHash = new Map(commits.map((c) => [c.hash, c]))
+  const out = new Set<string>()
+  let c = commits.find((x) => x.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')))
+  while (c && !out.has(c.hash)) {
+    out.add(c.hash)
+    c = c.parents[0] ? byHash.get(c.parents[0]) : undefined
+  }
+  return out
 }
 
 /**
  * Assigns each commit a lane and the line segments that connect it with its
  * children (above) and parents (below). Commits must be ordered children first.
  */
-export function layoutGraph(commits: Commit[]): { rows: GraphRow[]; width: number } {
+export function layoutGraph(commits: Commit[], chain: Set<string> = new Set()): { rows: GraphRow[]; width: number } {
   const lanes: (string | null)[] = [] // hash each lane is waiting for
   const colors: number[] = []
   let nextColor = 0
@@ -49,8 +65,9 @@ export function layoutGraph(commits: Commit[]): { rows: GraphRow[]; width: numbe
     // Upper half: everything arriving from the previous row.
     before.forEach((h, i) => {
       if (h === null) return
-      if (h === c.hash) segments.push({ x1: i, y1: 0, x2: lane, y2: 1, color: colors[i] })
-      else segments.push({ x1: i, y1: 0, x2: i, y2: 1, color: colors[i] })
+      const head = chain.has(h)
+      if (h === c.hash) segments.push({ x1: i, y1: 0, x2: lane, y2: 1, color: colors[i], head })
+      else segments.push({ x1: i, y1: 0, x2: i, y2: 1, color: colors[i], head })
     })
     lanes.forEach((h, i) => {
       if (h === c.hash) lanes[i] = null
@@ -77,16 +94,17 @@ export function layoutGraph(commits: Commit[]): { rows: GraphRow[]; width: numbe
     lanes.forEach((h, i) => {
       if (h === null) return
       const passesThrough = before[i] !== null && before[i] !== c.hash && before[i] === h
-      if (passesThrough) segments.push({ x1: i, y1: 1, x2: i, y2: 2, color: colors[i] })
+      if (passesThrough) segments.push({ x1: i, y1: 1, x2: i, y2: 2, color: colors[i], head: chain.has(h) })
     })
-    for (const t of fromNode) segments.push({ x1: lane, y1: 1, x2: t, y2: 2, color: colors[t] })
+    const onChain = chain.has(c.hash)
+    for (const t of fromNode) segments.push({ x1: lane, y1: 1, x2: t, y2: 2, color: colors[t], head: onChain && lanes[t] === first })
 
     while (lanes.length && lanes[lanes.length - 1] === null) {
       lanes.pop()
       colors.pop()
     }
     width = Math.max(width, lanes.length, lane + 1, ...segments.map((s) => Math.max(s.x1, s.x2) + 1))
-    rows.push({ lane, color, merge: c.parents.length > 1, segments })
+    rows.push({ lane, color, merge: c.parents.length > 1, head: chain.has(c.hash), segments })
   }
   return { rows, width }
 }

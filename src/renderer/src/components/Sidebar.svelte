@@ -30,6 +30,7 @@
     onPullMenu: (pr: PullRequest, e: MouseEvent) => void
     lfs: LfsInfo | null
     onLfsPull: () => void
+    onAddRemote: () => void
   }
   let p: Props = $props()
 
@@ -94,7 +95,12 @@
     </div>
   {/each}
 
-  {#if p.refs.remotes.length > 0}<div class="sec">{tr('Remotes')}</div>{/if}
+  <div class="sec">{tr('Remotes')} <button title={tr('Remote hinzufügen…')} onclick={p.onAddRemote}>＋</button></div>
+  {#if p.refs.remotes.length === 0}
+    <div class="item hint-item" onclick={p.onAddRemote} title={tr('Ohne Remote gibt es kein Fetch, Pull und Push')}>
+      <span class="ico">☁</span><span class="label dim">{tr('Kein Remote – hinzufügen…')}</span>
+    </div>
+  {/if}
   {#each p.refs.remotes as r (r)}
     {@const list = remote.filter((b) => b.name.startsWith(r + '/'))}
     <div class="item" onclick={() => (open[r] = !open[r])}>

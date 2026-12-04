@@ -2,8 +2,9 @@
   import { tr } from '../i18n.svelte'
   import { untrack } from 'svelte'
   import type { BisectInfo, Commit } from '../../../shared/types'
-  import { layoutGraph, LANE_COLORS, type Segment } from '../graph'
-  import { matchesCommit, relTime } from '../util'
+  import { headChain, layoutGraph, LANE_COLORS, type GraphRow, type Segment } from '../graph'
+  import { dayKey, dayLabel, fullDate, initials, matchesCommit, personColor, relTime } from '../util'
+  import { prefs } from '../prefs.svelte'
   import { canDrop, drag, dragLeave, dragOver, endDrag, startCommitDrag, startDrag, takeDrop, type DragBranch, type DragSource } from '../dnd.svelte'
 
   interface Props {
@@ -51,12 +52,14 @@
     return null
   }
 
-  const ROW = 28
-  const LANE_W = 14
+  const ROW = $derived(prefs.density === 'compact' ? 22 : 28)
+  const DAY = 26
+  const LANE_W = 16
   const PAD = 12
-  const OVERSCAN = 15
+  const OVERSCAN = 400 // px above and below the view
 
-  const graph = $derived(layoutGraph(commits))
+  const chain = $derived(headChain(commits))
+  const graph = $derived(layoutGraph(commits, chain))
   const q = $derived(filter.trim().toLowerCase())
   const rows = $derived.by(() => {
     const all = commits.map((c, i) => ({ c, g: graph.rows[i] }))
@@ -64,18 +67,57 @@
     return all.filter(({ c }) => matchesCommit(c, q))
   })
   const showGraph = $derived(!q && !flat)
-  const gw = $derived(showGraph ? Math.max(56, Math.min(PAD * 2 + (graph.width - 1) * LANE_W, 220)) : 0)
+  const gw = $derived(showGraph ? Math.max(56, Math.min(PAD * 2 + (graph.width - 1) * LANE_W, 240)) : 0)
+
+  type Lane = { x: number; color: number; head: boolean }
+  type Item =
+    | { kind: 'commit'; c: Commit; g: GraphRow; top: number; h: number }
+    | { kind: 'day'; key: number; label: string; top: number; h: number; lanes: Lane[] }
+
+  /** Commits with a separator row wherever the day changes (lines of the graph run through it). */
+  const items = $derived.by(() => {
+    const out: Item[] = []
+    let top = 0
+    let day = -1
+    for (const r of rows) {
+      // the same day can come back later (topological order), so separators are keyed by position too
+      const k = dayKey(r.c.date)
+      if (k !== day) {
+        day = k
+        const lanes = showGraph ? r.g.segments.filter((s) => s.y1 === 0).map((s) => ({ x: s.x1, color: s.color, head: !!s.head })) : []
+        out.push({ kind: 'day', key: k, label: dayLabel(r.c.date), top, h: DAY, lanes })
+        top += DAY
+      }
+      out.push({ kind: 'commit', c: r.c, g: r.g, top, h: ROW })
+      top += ROW
+    }
+    return out
+  })
+  const total = $derived(items.length ? items[items.length - 1].top + items[items.length - 1].h : 0)
 
   // Only the rows in view (plus a margin) are rendered.
   let scroller: HTMLDivElement
   let scrollTop = $state(0)
   let height = $state(600)
-  const start = $derived(Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN))
-  const end = $derived(Math.min(rows.length, Math.ceil((scrollTop + height) / ROW) + OVERSCAN))
-  const visible = $derived(rows.slice(start, end).map((r, i) => ({ ...r, index: start + i })))
+  /** index of the first item that ends below y */
+  function firstBelow(y: number): number {
+    let lo = 0
+    let hi = items.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (items[mid].top + items[mid].h <= y) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+  const visible = $derived.by(() => {
+    const out: Item[] = []
+    for (let i = firstBelow(scrollTop - OVERSCAN); i < items.length && items[i].top < scrollTop + height + OVERSCAN; i++) out.push(items[i])
+    return out
+  })
 
   $effect(() => {
-    const list = visible.map((r) => r.c.hash)
+    const list = visible.flatMap((r) => (r.kind === 'commit' ? [r.c.hash] : []))
     if (!onVisible || list.length === 0) return
     const t = setTimeout(() => onVisible(list), 150)
     return () => clearTimeout(t)
@@ -85,9 +127,9 @@
     if (!scrollTo) return
     const { hash: target, nearest } = scrollTo
     untrack(() => {
-      const i = rows.findIndex((r) => r.c.hash === target)
-      if (i < 0) return
-      const top = i * ROW
+      const it = items.find((r) => r.kind === 'commit' && r.c.hash === target)
+      if (!it) return
+      const top = it.top
       if (!nearest) scroller.scrollTop = Math.max(0, top - height / 2 + ROW / 2)
       else if (top < scroller.scrollTop) scroller.scrollTop = top
       else if (top + ROW > scroller.scrollTop + height) scroller.scrollTop = top + ROW - height
@@ -96,6 +138,7 @@
 
   const lx = (lane: number) => PAD + lane * LANE_W
   const ly = (y: 0 | 1 | 2) => (y === 0 ? 0 : y === 1 ? ROW / 2 : ROW)
+  const lineW = (head?: boolean) => (head ? 3 : 2)
   function path(s: Segment): string {
     const x1 = lx(s.x1)
     const x2 = lx(s.x2)
@@ -130,16 +173,38 @@
 </div>
 <div class="scroller" bind:this={scroller} bind:clientHeight={height} onscroll={() => (scrollTop = scroller.scrollTop)}>
   {#if rows.length === 0}
-    <div class="empty">{q ? tr('Keine Treffer') : tr('Noch keine Commits')}</div>
+    <div class="empty empty-state">
+      {#if q}
+        <div class="es-title">{tr('Keine Treffer')}</div>
+        <div class="dim">{tr('Gesucht wird in Nachricht, Autor, Branches, Tags und SHA. Für Text im Code die Suchart „Code (-S)“ wählen.')}</div>
+      {:else}
+        <div class="es-title">{tr('Noch keine Commits')}</div>
+        <div class="dim">{tr('Stage rechts Dateien und erstelle den ersten Commit.')}</div>
+      {/if}
+    </div>
   {/if}
-  <div style="height: {rows.length * ROW}px; position: relative">
-    {#each visible as { c, g, index } (c.hash)}
+  <div style="height: {total}px; position: relative">
+    {#each visible as it (it.kind === 'commit' ? it.c.hash : `d${it.key}@${it.top}`)}
+      {#if it.kind === 'day'}
+        <div class="dayrow" style:top="{it.top}px" style:height="{it.h}px" style:--gw="{gw}px">
+          {#if showGraph}
+            <svg width={gw} height={it.h} class="day-lanes">
+              {#each it.lanes as l, i (i)}
+                <line x1={lx(l.x)} x2={lx(l.x)} y1="0" y2={it.h} style:stroke={LANE_COLORS[l.color]} stroke-width={lineW(l.head)} class:dimline={!l.head && chain.size > 0} />
+              {/each}
+            </svg>
+          {/if}
+          <span class="day-label">{it.label}</span>
+        </div>
+      {:else}
+      {@const c = it.c}
+      {@const g = it.g}
       {@const bm = bisectMark(c.hash)}
       {@const sig = SIG[signatures[c.hash] ?? '']}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div class="crow" class:sel={c.hash === selected || multi?.has(c.hash)} class:multi={multi?.has(c.hash)} class:out={cand && !cand.has(c.hash) && !bm}
-        class:dragging={drag.commit?.hash === c.hash} style:top="{index * ROW}px" style:--gw="{gw}px" onclick={(e) => onSelect(c.hash, e)}
+        class:dragging={drag.commit?.hash === c.hash} class:onhead={showGraph && g.head} style:top="{it.top}px" style:height="{it.h}px" style:--gw="{gw}px" onclick={(e) => onSelect(c.hash, e)}
         oncontextmenu={(e) => onContext(c, e)}
         draggable="true"
         ondragstart={(e) => startCommitDrag(e, { hash: c.hash, subject: c.subject })}
@@ -149,12 +214,12 @@
           {#if showGraph}
             <svg width={gw} height={ROW}>
               {#each g.segments as s, i (i)}
-                <path d={path(s)} style:stroke={LANE_COLORS[s.color]} stroke-width="2" fill="none" />
+                <path d={path(s)} style:stroke={LANE_COLORS[s.color]} stroke-width={lineW(s.head)} fill="none" stroke-linecap="round" class:dimline={!s.head && chain.size > 0} />
               {/each}
               {#if g.merge}
-                <circle cx={lx(g.lane)} cy={ROW / 2} r="4.5" style:fill="var(--bg)" style:stroke={LANE_COLORS[g.color]} stroke-width="2" />
+                <circle cx={lx(g.lane)} cy={ROW / 2} r={g.head ? 5 : 4.5} style:fill="var(--bg)" style:stroke={LANE_COLORS[g.color]} stroke-width="2" />
               {:else}
-                <circle cx={lx(g.lane)} cy={ROW / 2} r="4.5" style:fill={LANE_COLORS[g.color]} />
+                <circle cx={lx(g.lane)} cy={ROW / 2} r={g.head ? 5.5 : 4.5} style:fill={LANE_COLORS[g.color]} class:node-head={g.head} />
               {/if}
             </svg>
           {/if}
@@ -185,10 +250,11 @@
           {#if bm}<span class="ref bisect {bm.cls}">{bm.text}</span>{/if}
           {c.subject}
         </div>
-        <div class="dim" title={c.email}>{c.author}</div>
-        <div class="dim" title={new Date(c.date).toLocaleString('de-DE')}>{relTime(c.date)}</div>
+        <div class="dim author" title={c.email}><span class="avatar" style:background={LANE_COLORS[personColor(c.email || c.author)]}>{initials(c.author)}</span>{c.author}</div>
+        <div class="dim" title={fullDate(c.date)}>{relTime(c.date)}</div>
         <div class="mono dim">{c.hash.slice(0, 7)}{#if sig}<span class="sig {sig.cls}" title={sig.title}>{sig.icon}</span>{/if}</div>
       </div>
+      {/if}
     {/each}
   </div>
 </div>

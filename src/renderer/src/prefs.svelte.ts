@@ -13,7 +13,17 @@ const KEYS = {
   wordDiff: 'gitwerk.wordDiff',
   pullMode: 'gitwerk.pullMode',
   notify: 'gitwerk.notify',
+  density: 'gitwerk.density',
+  accent: 'gitwerk.accent',
 } as const
+
+export const ACCENTS = ['blue', 'purple', 'pink', 'red', 'orange', 'green', 'teal', 'graphite'] as const
+export type Accent = (typeof ACCENTS)[number]
+export type Density = 'comfortable' | 'compact'
+const pick = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
+  const v = localStorage.getItem(key) as T | null
+  return v && allowed.includes(v) ? v : fallback
+}
 
 export type PullPref = 'ff' | 'rebase' | 'merge'
 
@@ -33,11 +43,24 @@ export const prefs = $state({
   pullMode: (['ff', 'rebase', 'merge'].includes(localStorage.getItem(KEYS.pullMode) ?? '') ? localStorage.getItem(KEYS.pullMode) : 'ff') as PullPref,
   /** system notifications while the window is in the background */
   notify: localStorage.getItem(KEYS.notify) !== '0',
+  /** row height in the history and lists */
+  density: pick<Density>(KEYS.density, ['comfortable', 'compact'], 'comfortable'),
+  /** accent color for buttons, selection and focus */
+  accent: pick<Accent>(KEYS.accent, ACCENTS, 'blue'),
 })
+
+/** Puts density and accent on <html> so the CSS can follow them. */
+function applyLook() {
+  const el = document.documentElement
+  el.dataset.density = prefs.density
+  el.dataset.accent = prefs.accent
+}
+applyLook()
 
 export function setPref<K extends keyof typeof prefs>(key: K, value: (typeof prefs)[K]) {
   prefs[key] = value
   localStorage.setItem(KEYS[key], typeof value === 'boolean' ? (value ? '1' : '0') : String(value))
+  if (key === 'density' || key === 'accent') applyLook()
 }
 
 export function changeDiffSize(delta: number) {

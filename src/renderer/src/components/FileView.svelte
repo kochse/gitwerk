@@ -2,7 +2,7 @@
   import { tr } from '../i18n.svelte'
   import { untrack } from 'svelte'
   import type { BlameLine, Commit } from '../../../shared/types'
-  import { relTime } from '../util'
+  import { relTime, fullDate } from '../util'
 
   interface Props {
     path: string
@@ -84,7 +84,7 @@
         <span class="mono dim">{c.hash.slice(0, 7)}</span>
         <span class="fh-subject">{c.subject}</span>
         <span class="dim">{c.author}</span>
-        <span class="dim fh-date" title={new Date(c.date).toLocaleString('de-DE')}>{relTime(c.date)}</span>
+        <span class="dim fh-date" title={fullDate(c.date)}>{relTime(c.date)}</span>
         <span class="acts">
           <button class="iconbtn" title={tr('Blame bei diesem Stand')} onclick={(e) => { e.stopPropagation(); rev = c.hash; mode = 'blame' }}>{tr('Blame')}</button>
           <button class="iconbtn" title={tr('Im Verlauf zeigen')} onclick={(e) => { e.stopPropagation(); onCommit(c.hash) }}>⌖</button>
@@ -99,7 +99,7 @@
         <div class="bl-row" class:alt={shade.get(l.hash) === 1} class:first oncontextmenu={(e) => onLineMenu?.(l, rev, e)}>
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <span class="bl-info" title={l.hash === zero ? tr('Noch nicht committet') : `${l.summary}\n${l.author}, ${new Date(l.date).toLocaleString('de-DE')}`}
+          <span class="bl-info" title={l.hash === zero ? tr('Noch nicht committet') : `${l.summary}\n${l.author}, ${fullDate(l.date)}`}
             onclick={() => l.hash !== zero && onCommit(l.hash)}>
             {#if first}
               {#if l.hash === zero}<span class="dim">{tr('nicht committet')}</span>{:else}<span class="bl-sha">{l.hash.slice(0, 7)}</span> <span class="bl-author">{l.author}</span> <span class="dim">{relTime(l.date)}</span>{/if}

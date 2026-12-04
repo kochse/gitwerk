@@ -90,11 +90,17 @@
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit()
   }
   const commitLabel = $derived(amend ? tr('Commit ändern') : tr('Commit auf {p0}', { p0: branch ?? 'HEAD' }))
+  const staged = $derived(stagedCount === 0 ? tr('nichts gestaged') : stagedCount === 1 ? tr('1 Datei gestaged') : tr('{n} Dateien gestaged', { n: stagedCount }))
 </script>
 
 <div class="commitbox" class:sized={height !== null} style:height={height ? `${height}px` : undefined} bind:this={box}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="cb-grip" title={tr('Ziehen, um die Commit-Box zu vergrößern – Doppelklick setzt zurück')} onmousedown={startResize} ondblclick={resetHeight}></div>
+  <div class="cb-target">
+    <span class="cb-branch" title={branch ? tr('Commit auf {p0}', { p0: branch }) : tr('detached HEAD')}>⎇ {branch ?? 'HEAD'}</span>
+    <span class="dim">· {staged}</span>
+    {#if summary.length > 72}<span class="cb-len" title={tr('Git-Konvention: Zusammenfassung höchstens 72 Zeichen')}>{summary.length}/72</span>{/if}
+  </div>
   <input class="input" placeholder={tr('Zusammenfassung (erforderlich)')} bind:value={summary} onkeydown={onKey} />
   <textarea class="input" placeholder={tr('Beschreibung (optional)…')} bind:value={body} onkeydown={onKey}></textarea>
   <div class="row cb-actions">
@@ -117,7 +123,7 @@
     </button>
     <div class="spacer"></div>
     <button class="btn primary cb-commit" disabled={!can} onclick={submit} title={tr('{commitLabel} (⌘/Strg + Enter)', { commitLabel })}>
-      <span>{commitLabel}</span>
+      <span>{amend ? tr('Amend') : tr('Commit')}</span>
     </button>
   </div>
 </div>

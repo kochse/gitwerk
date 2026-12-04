@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'ele
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
-import { globalIdentity, Repo, setGlobalIdentity, setSigningConfig, signingConfig, type RemoteOpts, type Snap } from './git'
+import { globalIdentity, Repo, repoSummary, setGlobalIdentity, setSigningConfig, signingConfig, type RemoteOpts, type Snap } from './git'
 import { explain, explainGitError, generateCommitMessage, getStoredKey, proposeSplit, resolveConflict, review, setStoredKey, summarize } from './ai'
 import { cleanTools, DEFAULT_TOOLS, openInEditor, openTerminal, showInFolder, widenPath } from './tools'
 import * as github from './github'
@@ -462,6 +462,7 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     return r.info
   },
   recent: () => loadRecent(),
+  recentInfo: async () => Promise.all((await loadRecent()).slice(0, 12).map((p) => repoSummary(p))),
   current: async () => repo?.info ?? null,
   close: async () => (await setRepo(null), null),
   tabs: async () => tabs(),
@@ -470,7 +471,7 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   status: async () => ({ ...(await needRepo().status()), undo: undoStack.at(-1)?.label ?? null }),
   log: (o: { all: boolean; limit: number }) => needRepo().log(!!o.all, Math.min(Number(o.limit) || 5000, 20000)),
   refs: () => needRepo().refs(),
-  diff: (src: DiffSource) => needRepo().diff(checkSource(src)),
+  diff: (src: DiffSource, full?: boolean) => needRepo().diff(checkSource(src), !!full),
   commitDetails: (hash: string) => needRepo().commitDetails(arg(hash, tr('Commit'))),
   stage: async (paths: string[]) => (await needRepo().stage(paths), null),
   unstage: async (paths: string[]) => (await needRepo().unstage(paths), null),
@@ -798,6 +799,7 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
 
   lfs: () => needRepo().lfs(),
   lfsTrack: async (pattern: string) => (await needRepo().lfsTrack(arg(pattern, tr('Muster'))), null),
+  addRemote: async (name: string, url: string) => (await needRepo().addRemote(String(name ?? ''), String(url ?? '')), null),
   lfsPull: async () => {
     const r = needRepo()
     await remote(tr('LFS-Dateien laden'), false, (o) => r.lfsPull(o))
@@ -930,6 +932,8 @@ function createWindow(title: string) {
     show: false,
     titleBarStyle: isMac ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 14, y: 15 },
+    // macOS: the sidebar and title bar let the desktop shine through, like Finder or Mail
+    ...(isMac ? { vibrancy: 'sidebar' as const, visualEffectState: 'followWindow' as const, backgroundColor: '#00000000' } : {}),
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       contextIsolation: true,

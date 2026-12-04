@@ -10,7 +10,7 @@
   import { lang, setLanguage } from '../i18n.svelte'
   import { unwrap } from '../util'
   import { setTheme, theme, THEME_LABEL, type ThemeMode } from '../theme.svelte'
-  import { changeDiffSize, DIFF_SIZE_MAX, DIFF_SIZE_MIN, every, FETCH_MINUTES, prefs, setPref, type PullPref } from '../prefs.svelte'
+  import { ACCENTS, changeDiffSize, DIFF_SIZE_MAX, DIFF_SIZE_MIN, every, FETCH_MINUTES, prefs, setPref, type Accent, type PullPref } from '../prefs.svelte'
 
   interface Props {
     /** section to show first (e.g. "git" after a missing identity) */
@@ -124,6 +124,11 @@
           { id: 'auto', label: tr('Automatisch') },
           { id: 'custom', label: tr('Eigener Befehl…') },
         ])
+  const ACCENT_LABEL: Record<Accent, string> = $derived({
+    blue: tr('Blau'), purple: tr('Lila'), pink: tr('Pink'), red: tr('Rot'), orange: tr('Orange'), green: tr('Grün'), teal: tr('Türkis'), graphite: tr('Graphit'),
+  })
+  /** swatch colors, independent of the current theme */
+  const SWATCH: Record<Accent, string> = { blue: '#3b82f6', purple: '#8b5cf6', pink: '#e2559a', red: '#e04652', orange: '#e9773d', green: '#2ea36b', teal: '#1fa6bb', graphite: '#7b8494' }
   const LANGS: { id: Language; label: string }[] = $derived([
     { id: 'de', label: tr('Deutsch') },
     { id: 'en', label: tr('English') },
@@ -158,6 +163,19 @@
           {#each MODES as m (m)}
             <button class:on={theme.mode === m} onclick={() => setTheme(m)}>{THEME_LABEL[m]}</button>
           {/each}
+        </div>
+
+        <h3>{tr('Akzentfarbe')}</h3>
+        <div class="accent-dots">
+          {#each ACCENTS as a (a)}
+            <button class="accent-dot" class:on={prefs.accent === a} style:background={SWATCH[a]} title={ACCENT_LABEL[a]} aria-label={ACCENT_LABEL[a]} onclick={() => setPref('accent', a)}></button>
+          {/each}
+        </div>
+
+        <h3>{tr('Zeilenhöhe')}</h3>
+        <div class="seg">
+          <button class:on={prefs.density === 'comfortable'} onclick={() => setPref('density', 'comfortable')}>{tr('Normal')}</button>
+          <button class:on={prefs.density === 'compact'} onclick={() => setPref('density', 'compact')}>{tr('Kompakt')}</button>
         </div>
 
         <h3>{tr('Textgröße')}</h3>

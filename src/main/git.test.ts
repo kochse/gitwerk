@@ -5,7 +5,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { globalIdentity, Repo, setGlobalIdentity } from './git.ts'
+import { globalIdentity, Repo, repoSummary, setGlobalIdentity } from './git.ts'
 import { buildHunkPatch, itemIds, parsePatch } from '../shared/patch.ts'
 import { buildPatch } from '../renderer/src/diff.ts'
 import { explainError } from '../shared/errors.ts'
@@ -594,5 +594,27 @@ describe('images, signatures, lfs, explanations', () => {
     const info = await repo.lfs()
     assert.ok(info)
     assert.deepEqual(info.patterns, ['*.psd'])
+  })
+
+  test('addRemote adds a remote and refuses bad names and duplicates', async () => {
+    const { repo, dir } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    await repo.addRemote('origin', 'https://example.com/x.git')
+    assert.equal(sh(dir, 'remote', 'get-url', 'origin').trim(), 'https://example.com/x.git')
+    await assert.rejects(repo.addRemote('origin', 'https://example.com/y.git'), /schon/)
+    await assert.rejects(repo.addRemote('--upload-pack=x', 'u'), /Ungültiger/)
+    await assert.rejects(repo.addRemote('up', '--upload-pack=evil'), /Ungültige/)
+  })
+
+  test('repoSummary reports branch, changes and the last commit; missing folders are marked', async () => {
+    const { dir } = await makeRepo([{ msg: 'erster', files: { 'a.txt': 'a\n' } }])
+    await writeFile(join(dir, 'a.txt'), 'b\n')
+    await writeFile(join(dir, 'neu.txt'), 'n\n')
+    const s = await repoSummary(dir)
+    assert.equal(s.missing, false)
+    assert.equal(s.branch, 'main')
+    assert.equal(s.changes, 2)
+    assert.equal(s.subject, 'erster')
+    assert.ok(s.date && s.date > 0)
+    assert.equal((await repoSummary(join(dir, 'gibt-es-nicht'))).missing, true)
   })
 })

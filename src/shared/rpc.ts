@@ -1,7 +1,7 @@
 import type { GitApi, RemoteProgress } from './types'
 
 /** Methods of GitApi that are carried out in the Electron main process. */
-export type GitMethod = Exclude<keyof GitApi, 'onChanged' | 'onProgress' | 'onCommand' | 'platform'>
+export type GitMethod = Exclude<keyof GitApi, 'onChanged' | 'onProgress' | 'onCommand' | 'platform' | 'pathOf'>
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
@@ -27,4 +27,6 @@ export interface Bridge {
   onProgress(cb: (p: RemoteProgress) => void): () => void
   onCommand(cb: (name: string) => void): () => void
   platform: string
+  /** file system path of a dropped file or folder ('' if it has none) */
+  pathOf(file: File): string
 }

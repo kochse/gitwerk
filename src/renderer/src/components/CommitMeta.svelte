@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fullDate } from '../util'
   import { tr } from '../i18n.svelte'
   import type { ChecksInfo, CommitDetails, FileChange } from '../../../shared/types'
   import type { FileKey } from './types'
@@ -33,7 +34,7 @@
   {#if d.body}<pre>{d.body}</pre>{/if}
   <div class="kv">
     <span>{tr('Autor')}</span><span>{d.author} &lt;{d.email}&gt;</span>
-    <span>{tr('Datum')}</span><span>{new Date(d.date).toLocaleString('de-DE')}</span>
+    <span>{tr('Datum')}</span><span>{fullDate(d.date)}</span>
     <span>{tr('Commit')}</span><span class="mono">{d.hash}</span>
     {#if checks && checks.state !== 'none'}
       <span>{tr('CI')}</span>

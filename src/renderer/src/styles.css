@@ -426,6 +426,8 @@ textarea.input { height: 58px; resize: none }
 .toast { white-space: normal }
 .toast-text { white-space: pre-wrap }
 .st-body .seg { align-self: flex-start }
+/* the page scrolls instead of squeezing its rows (segments have overflow: hidden) */
+.st-body > * { flex-shrink: 0 }
 .st-body select.btn { padding-right: 22px }
 
 /* multi-select, bisect, signatures in the history */
@@ -509,3 +511,168 @@ textarea.input { height: 58px; resize: none }
 .pr-modal .pr-branches { flex-wrap: wrap }
 .pr-modal textarea.pr-body { height: 260px; resize: vertical; font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 12px }
 .st-body code { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 11.5px }
+
+/* ---------- accent colors (Settings → General) ---------- */
+:root[data-accent="purple"]:not([data-theme="light"]) { --acc: #b48cf2 }
+:root[data-accent="pink"]:not([data-theme="light"]) { --acc: #f27fb8 }
+:root[data-accent="red"]:not([data-theme="light"]) { --acc: #ef6b73 }
+:root[data-accent="orange"]:not([data-theme="light"]) { --acc: #f29b6c }
+:root[data-accent="green"]:not([data-theme="light"]) { --acc: #4fc28b }
+:root[data-accent="teal"]:not([data-theme="light"]) { --acc: #56c7d8 }
+:root[data-accent="graphite"]:not([data-theme="light"]) { --acc: #a3abba }
+:root[data-theme="light"][data-accent="purple"] { --acc: #7a4fd1 }
+:root[data-theme="light"][data-accent="pink"] { --acc: #c2367f }
+:root[data-theme="light"][data-accent="red"] { --acc: #cf2f3c }
+:root[data-theme="light"][data-accent="orange"] { --acc: #c45a1c }
+:root[data-theme="light"][data-accent="green"] { --acc: #1a7f4b }
+:root[data-theme="light"][data-accent="teal"] { --acc: #13879a }
+:root[data-theme="light"][data-accent="graphite"] { --acc: #5b6370 }
+/* everything else follows from --acc (blue keeps its hand-tuned values) */
+:root[data-accent]:not([data-accent="blue"]) {
+  --acc-hover: color-mix(in srgb, var(--acc) 82%, var(--text-strong));
+  --acc-bg: color-mix(in srgb, var(--acc) 22%, var(--bg));
+  --acc-soft-fg: color-mix(in srgb, var(--acc) 70%, var(--text-strong));
+  --sel: color-mix(in srgb, var(--acc) 22%, var(--bg));
+  --sel-soft: color-mix(in srgb, var(--acc) 13%, var(--bg));
+  --sel-line: color-mix(in srgb, var(--acc) 42%, var(--bg));
+  --drop-bg: color-mix(in srgb, var(--acc) 28%, var(--bg));
+}
+.accent-dots { display: flex; gap: 8px; flex-wrap: wrap }
+.accent-dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; padding: 0; outline: 2px solid transparent; outline-offset: 1px }
+.accent-dot.on { outline-color: var(--text) }
+
+/* ---------- macOS vibrancy: sidebar and title bar let the desktop through ---------- */
+:root[data-vibrancy] body { background: transparent }
+:root[data-vibrancy] .titlebar { background: color-mix(in srgb, var(--panel) 72%, transparent) }
+:root[data-vibrancy] .side { background: color-mix(in srgb, var(--panel) 58%, transparent) }
+:root[data-vibrancy] .main > :not(.side), :root[data-vibrancy] .welcome, :root[data-vibrancy] .status, :root[data-vibrancy] .opbar { background-color: var(--bg) }
+:root[data-vibrancy] .main > .detail { background-color: var(--panel) }
+:root[data-vibrancy] .status { background-color: var(--panel) }
+
+/* ---------- density ---------- */
+:root[data-density="compact"] .item { min-height: 22px; padding-top: 2px; padding-bottom: 2px }
+:root[data-density="compact"] .f { min-height: 22px; padding-top: 1px; padding-bottom: 1px }
+:root[data-density="compact"] .crow { font-size: 12.5px }
+:root[data-density="compact"] .crow .avatar { width: 15px; height: 15px; font-size: 7.5px }
+:root[data-density="compact"] .ref { line-height: 15px }
+
+/* ---------- history: graph, avatars, day separators ---------- */
+.crow .dimline, .dayrow .dimline { opacity: .55 }
+.crow.onhead > div:nth-child(2) { color: var(--text-strong) }
+.crow .node-head { filter: drop-shadow(0 0 3px color-mix(in srgb, currentColor 40%, transparent)) }
+.crow > div.author { display: flex; align-items: center; gap: 7px }
+.avatar { width: 18px; height: 18px; border-radius: 50%; flex: none; display: inline-grid; place-items: center; font-size: 8.5px; font-weight: 700; color: #fff; letter-spacing: .02em; text-shadow: 0 1px 1px rgba(0, 0, 0, .25) }
+.dayrow { position: absolute; left: 0; right: 0; display: grid; grid-template-columns: var(--gw) minmax(0, 1fr); align-items: center; background: var(--panel); border-bottom: 1px solid var(--row-line) }
+.dayrow svg { display: block }
+.day-label { padding: 0 10px; font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap }
+
+/* ---------- toolbar and title bar ---------- */
+.btn.due { border-color: color-mix(in srgb, var(--acc) 55%, var(--line)); background: var(--acc-bg); color: var(--text-strong) }
+.btn.due:hover:not(:disabled) { background: color-mix(in srgb, var(--acc) 30%, var(--bg)); border-color: var(--acc) }
+.btn b.count { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--acc); color: var(--on-acc); font-size: 11px; line-height: 16px; text-align: center }
+.btn b.count.new { font-weight: 600; text-transform: lowercase }
+
+/* ---------- status bar ---------- */
+.status { gap: 14px }
+.path-btn { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.bell { position: relative; filter: grayscale(1); opacity: .75 }
+.bell.has, .bell:hover { filter: none; opacity: 1 }
+.bell .badge { position: absolute; top: -5px; right: -6px; margin: 0; padding: 0 4px; font-size: 9.5px; line-height: 13px; min-width: 13px; text-align: center }
+
+/* ---------- message log ---------- */
+.log-cover { position: fixed; inset: 0; z-index: 14 }
+.log-panel { position: fixed; right: 12px; bottom: 34px; width: min(440px, 92vw); max-height: min(520px, 70vh); z-index: 15; display: flex; flex-direction: column; background: var(--popup); border: 1px solid var(--popup-line); border-radius: 10px; box-shadow: 0 16px 50px var(--shadow); overflow: hidden }
+.log-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line) }
+.log-list { overflow-y: auto; padding: 4px 0 }
+.log-item { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; padding: 7px 12px; font-size: 12px; user-select: text }
+.log-item + .log-item { border-top: 1px solid var(--row-line) }
+.log-ico { color: var(--red) }
+.log-item.ok .log-ico { color: var(--green) }
+.log-text { white-space: pre-wrap }
+.log-time { font-size: 11px; white-space: nowrap }
+.log-item details summary { cursor: pointer; font-size: 11px; color: var(--dim) }
+.log-item details pre { font-size: 11px; white-space: pre-wrap; max-height: 140px; overflow-y: auto; margin-top: 4px }
+
+/* ---------- shortcuts ---------- */
+.modal.shortcuts { width: min(760px, 94vw) }
+.sc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 6px 28px; max-height: 64vh; overflow-y: auto }
+.sc-grid h3 { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; margin: 10px 0 6px }
+.sc-row { display: grid; grid-template-columns: 120px 1fr; gap: 10px; align-items: center; padding: 3px 0; font-size: 12.5px }
+.sc-keys { display: flex; gap: 3px; flex-wrap: wrap }
+kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border-radius: 4px; background: var(--panel2); border: 1px solid var(--line-strong); border-bottom-width: 2px; color: var(--text) }
+
+/* ---------- commit box ---------- */
+.cb-target { display: flex; align-items: center; gap: 6px; font-size: 12px; min-width: 0 }
+.cb-branch { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60% }
+.cb-len { margin-left: auto; color: var(--yellow); font-size: 11px }
+.cb-commit { min-width: 92px; justify-content: center }
+
+/* ---------- empty states ---------- */
+.stage-hint { margin: 2px 4px 6px; padding: 8px 10px; border: 1px dashed var(--line-strong); border-radius: 6px; color: var(--dim); font-size: 12px; line-height: 1.45 }
+.clean-state { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 36px 16px; text-align: center }
+.clean-ico { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; color: var(--green); background: var(--green-bg); margin-bottom: 4px }
+.clean-title { font-weight: 600; color: var(--text) }
+.clean-state p { font-size: 12px; max-width: 280px }
+.empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px }
+.empty-state .es-title { color: var(--text); font-weight: 600 }
+.empty-state .dim { font-size: 12px; max-width: 360px }
+.item.hint-item { cursor: pointer; font-size: 12px }
+
+/* ---------- start page ---------- */
+.welcome { transition: background-color .15s }
+.welcome.dropping { background: var(--acc-bg) }
+.welcome.dropping .card { outline: 2px dashed var(--acc); outline-offset: 14px; border-radius: 10px }
+.welcome .card { width: 560px }
+.recent { gap: 4px; margin-top: 0; max-height: 52vh; overflow-y: auto }
+.recent-card { display: flex; align-items: center; gap: 12px; padding: 9px 10px !important; border-radius: 8px !important; width: 100% }
+.recent-card:disabled { opacity: .5 }
+.rc-avatar { width: 32px; height: 32px; border-radius: 8px; flex: none; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 14px; text-shadow: 0 1px 1px rgba(0, 0, 0, .25) }
+.rc-main { display: flex; flex-direction: column; min-width: 0; flex: 1 }
+.rc-name { display: flex; align-items: center; gap: 8px; font-weight: 600; white-space: nowrap; overflow: hidden }
+.rc-branch { font-weight: 400; font-size: 11.5px; color: var(--dim) }
+.rc-badge { font-weight: 600; font-size: 10.5px; padding: 0 6px; border-radius: 9px; background: var(--acc-bg); color: var(--acc-soft-fg) }
+.rc-badge.mod { background: var(--yellow-bg); color: var(--yellow) }
+
+/* ---------- diff: minimap, gaps, syntax ---------- */
+.diff-wrap { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0 }
+.diff-wrap > .diff { padding-right: 24px }
+.minimap { position: absolute; right: 10px; top: 40px; bottom: 10px; width: 12px; background: color-mix(in srgb, var(--panel) 70%, transparent); border-left: 1px solid var(--line); cursor: pointer; z-index: 1 }
+.minimap > span { position: absolute; left: 2px; right: 2px; border-radius: 1px }
+.minimap .mm-add { background: var(--green) }
+.minimap .mm-del { background: var(--red) }
+.minimap .mm-view { left: 0; right: 0; background: color-mix(in srgb, var(--text) 12%, transparent); border: 1px solid color-mix(in srgb, var(--text) 25%, transparent); border-radius: 2px; min-height: 8px; pointer-events: none }
+.nav-btns { display: inline-flex; gap: 2px }
+.dl.gap { width: 100%; border: 0; text-align: left; background: var(--hunk-bg); color: var(--acc); cursor: pointer; font: inherit; font-family: inherit; padding: 0 0 0 82px }
+.dl.gap:hover { background: var(--acc-bg) }
+.dl .mk { user-select: none }
+/* with syntax colors, changed lines keep their background and the code its colors */
+.diff.hl .dl.add, .diff.hl .dl.del, .diff.hl .sx-cell.add, .diff.hl .sx-cell.del { color: var(--text) }
+.diff.hl .dl.add .mk { color: var(--green) }
+.diff.hl .dl.del .mk { color: var(--red) }
+:root { --sy-kw: #c792ea; --sy-str: #a5d6a7; --sy-com: #6b7385; --sy-num: #f6b26b; --sy-type: #7fd3e8; --sy-fn: #82aaff; --sy-tag: #f07178; --sy-attr: #ffcb6b; --sy-key: #82aaff; --sy-punct: var(--dim) }
+:root[data-theme="light"] { --sy-kw: #8839ef; --sy-str: #2a7d3c; --sy-com: #8a919c; --sy-num: #b55b00; --sy-type: #0f7a8a; --sy-fn: #2357c5; --sy-tag: #c4313c; --sy-attr: #9a6300; --sy-key: #2357c5 }
+.sy-kw { color: var(--sy-kw) } .sy-str { color: var(--sy-str) } .sy-com { color: var(--sy-com); font-style: italic }
+.sy-num { color: var(--sy-num) } .sy-type { color: var(--sy-type) } .sy-fn { color: var(--sy-fn) }
+.sy-tag { color: var(--sy-tag) } .sy-attr { color: var(--sy-attr) } .sy-key { color: var(--sy-key) } .sy-punct { color: var(--sy-punct) }
+
+/* ---------- motion (short, and off with "reduce motion") ---------- */
+@keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(.98) } to { opacity: 1; transform: none } }
+@keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes slide-down { from { opacity: 0; transform: translateY(-6px) } to { opacity: 1; transform: none } }
+@keyframes slide-left { from { opacity: 0; transform: translateX(16px) } to { opacity: 1; transform: none } }
+.backdrop { animation: fade-in .12s ease-out }
+.modal { animation: pop-in .16s cubic-bezier(.2, .8, .3, 1) }
+.ctx { animation: fade-in .08s ease-out }
+.toast { animation: slide-left .2s cubic-bezier(.2, .8, .3, 1) }
+.log-panel { animation: pop-in .14s ease-out }
+.opbar, .bisectbar, .selbar { animation: slide-down .16s ease-out }
+.main { transition: grid-template-columns .18s ease }
+.btn, .item, .f, .crow, .tabs button { transition: background-color .1s, border-color .1s, color .1s }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important }
+}
+
+/* narrow windows: the history toolbar shrinks instead of running into the right panel */
+.hist .toolbar { min-width: 0 }
+.hist .toolbar .search { width: 0; min-width: 80px }
+.hist .toolbar select.btn { min-width: 0; max-width: 38%; overflow: hidden; text-overflow: ellipsis }

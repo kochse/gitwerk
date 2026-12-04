@@ -322,12 +322,14 @@ export interface GitApi {
   open(path: string): Promise<Result<RepoInfo>>
   clone(url: string): Promise<Result<RepoInfo | null>>
   recent(): Promise<Result<string[]>>
+  /** branch, changes and last commit of each recent repository, for the start page */
+  recentInfo(): Promise<Result<RepoSummary[]>>
   current(): Promise<Result<RepoInfo | null>>
   close(): Promise<Result<null>>
   status(): Promise<Result<StatusInfo>>
   log(opts: { all: boolean; limit: number }): Promise<Result<Commit[]>>
   refs(): Promise<Result<RefsInfo>>
-  diff(src: DiffSource): Promise<Result<string>>
+  diff(src: DiffSource, full?: boolean): Promise<Result<string>>
   commitDetails(hash: string): Promise<Result<CommitDetails>>
   stage(paths: string[]): Promise<Result<null>>
   unstage(paths: string[]): Promise<Result<null>>
@@ -416,6 +418,7 @@ export interface GitApi {
   lfs(): Promise<Result<LfsInfo | null>>
   lfsTrack(pattern: string): Promise<Result<null>>
   lfsPull(): Promise<Result<null>>
+  addRemote(name: string, url: string): Promise<Result<null>>
   setLanguage(lang: Language): Promise<Result<null>>
   stash(message: string): Promise<Result<null>>
   stashApply(index: number, pop: boolean): Promise<Result<null>>
@@ -426,4 +429,20 @@ export interface GitApi {
   onProgress(cb: (p: RemoteProgress) => void): () => void
   onCommand(cb: (name: string) => void): () => void
   platform: string
+  /** file system path of a dropped file or folder ("" if it has none) */
+  pathOf(file: File): string
+}
+
+/** A recent repository as the start page shows it; `missing` if the folder is gone or no longer a repository. */
+export interface RepoSummary {
+  path: string
+  name: string
+  missing: boolean
+  branch: string | null
+  detached: boolean
+  changes: number
+  ahead: number
+  behind: number
+  subject: string | null
+  date: number | null
 }

@@ -113,9 +113,12 @@ export const api: GitApi = {
   lfs: call('lfs'),
   lfsTrack: call('lfsTrack'),
   lfsPull: call('lfsPull'),
+  addRemote: call('addRemote'),
+  recentInfo: call('recentInfo'),
   setLanguage: call('setLanguage'),
   onProgress: (cb) => bridge.onProgress(cb),
   onCommand: (cb) => bridge.onCommand(cb),
   onChanged: (cb) => bridge.onChanged(cb),
   platform: bridge.platform,
+  pathOf: (f: File) => bridge.pathOf(f),
 }
