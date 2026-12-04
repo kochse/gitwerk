@@ -9,6 +9,8 @@ import { cleanTools, DEFAULT_TOOLS, openInEditor, openTerminal, showInFolder, wi
 import * as github from './github'
 import { onShipUpdate, setShipStore, shipResume, shipRunning, shipSessionId, shipStart, shipState, shipStop, stopAllShips } from './ship'
 import { SHIP_COMMANDS } from '../shared/ship.ts'
+import { markSeen, newsText, SeenStore, whatsNew } from './whatsnew'
+import { removeBlocker } from '../shared/worktrees.ts'
 import { CHANNEL, type GitMethod, type ThemeMode } from '../shared/rpc'
 import { buildHunkPatch, itemIds, parsePatch, type FilePatch } from '../shared/patch'
 import { explainError } from '../shared/errors'
@@ -38,6 +40,7 @@ import type {
   SplitCommit,
   SummarySpec,
   Tabs,
+  WorktreeStatus,
 } from '../shared/types'
 
 let win: BrowserWindow | null = null
@@ -62,6 +65,7 @@ async function autoSnapshot(r: Repo, action: string) {
 const settingsFile = join(dataDir, 'settings.json')
 setShipStore(join(dataDir, 'ship'))
 const tabsFile = join(dataDir, 'tabs.json')
+const seenStore = new SeenStore(join(dataDir, 'seen.json'))
 /** Started for a test with GITWERK_OPEN: leave the user's recent list and tabs alone. */
 const ephemeral = !!process.env.GITWERK_OPEN
 
@@ -465,6 +469,27 @@ async function createPullRequest(pr: NewPullRequest) {
   return github.createPull(gh.owner, gh.repo, { title, body: String(pr?.body ?? ''), head, base, draft: !!pr?.draft })
 }
 
+// ---- worktree overview ---------------------------------------------------------------
+
+async function worktreeStatus(r: Repo): Promise<WorktreeStatus[]> {
+  return Promise.all(
+    (await r.worktrees()).map(async (w) => {
+      const s = await repoSummary(w.path)
+      const ship = await shipState(w.path)
+      return {
+        ...w,
+        missing: s.missing,
+        changes: s.changes,
+        ahead: s.ahead,
+        behind: s.behind,
+        subject: s.subject,
+        date: s.date,
+        ship: ship ? { running: ship.running, outcome: ship.outcome, status: ship.status, prUrl: ship.prUrl } : null,
+      }
+    })
+  )
+}
+
 // ---- RPC handlers ------------------------------------------------------------
 
 type Handler = (...args: any[]) => Promise<unknown>
@@ -765,7 +790,26 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     await needRepo().addWorktree(arg(path, tr('Pfad')), arg(branch, tr('Branch')), !!create)
     return null
   },
-  removeWorktree: async (path: string) => (await needRepo().removeWorktree(arg(path, tr('Pfad'))), null),
+  removeWorktree: async (path: string) => {
+    const r = needRepo()
+    const p = arg(path, tr('Pfad'))
+    const w = (await worktreeStatus(r)).find((x) => x.path === p)
+    const blocker = w && removeBlocker(w)
+    if (blocker) throw new Error(blocker)
+    await r.removeWorktree(p)
+    return null
+  },
+  worktreeStatus: () => worktreeStatus(needRepo()),
+  openWorktreeIn: async (path: string, where: 'editor' | 'terminal') => {
+    const p = arg(path, tr('Pfad'))
+    // only folders that really are worktrees of this repository
+    if (!(await needRepo().worktrees()).some((w) => w.path === p)) throw new Error(tr('Kein Worktree dieses Repositorys: {path}', { path: p }))
+    if (where === 'terminal') await openTerminal(tools, p)
+    else await openInEditor(tools, p, p)
+    return null
+  },
+  whatsNew: () => whatsNew(seenStore, needRepo()),
+  markSeen: async () => (await markSeen(seenStore, needRepo()), null),
   submodules: () => needRepo().submodules(),
   updateSubmodules: async () => {
     const r = needRepo()
@@ -814,6 +858,11 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
       const t = await r.rangeText(base, b)
       if (!t.log.trim()) throw new Error(tr('„{b}“ hat keine eigenen Commits gegenüber {def}.', { b, def }))
       return summarize({ what: tr('Branch {b} gegenüber {def}', { b, def }), ...t })
+    }
+    if (spec?.kind === 'news') {
+      const t = await newsText(seenStore, r)
+      if (!t) throw new Error(tr('Seit deinem letzten Blick gibt es keine neuen Commits.'))
+      return summarize({ what: tr('Neue Commits seit dem letzten Blick'), ...t })
     }
     throw new Error(tr('Ungültiger Bereich.'))
   },

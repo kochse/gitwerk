@@ -352,6 +352,57 @@ export interface Worktree {
   locked: boolean
 }
 
+/** A worktree with what the overview shows about it. */
+export interface WorktreeStatus extends Worktree {
+  /** the folder is gone */
+  missing: boolean
+  /** changed, staged and untracked files */
+  changes: number
+  ahead: number
+  behind: number
+  subject: string | null
+  date: number | null
+  /** the last Claude Code /ship run in this worktree (this app session) */
+  ship: { running: boolean; outcome: ShipState['outcome']; status: string | null; prUrl: string | null } | null
+}
+
+/** Branch tips (full commit ids) by name: local "main", remote "origin/main". */
+export interface BranchTips {
+  local: Record<string, string>
+  remote: Record<string, string>
+}
+
+/** When and at which branch tips a repository was last looked at. */
+export interface SeenState {
+  at: number
+  tips: BranchTips
+}
+
+export interface NewCommit {
+  hash: string
+  author: string
+  email: string
+  date: number
+  subject: string
+  /** the branch it is counted for */
+  branch: string
+}
+
+/** What changed in a repository since it was last marked as seen. */
+export interface WhatsNew {
+  since: number
+  defaultBranch: string | null
+  /** new commits on the default branch */
+  onDefault: NewCommit[]
+  /** new commits on other branches (not already on the default branch) */
+  others: { branch: string; commits: NewCommit[] }[]
+  added: string[]
+  removed: string[]
+  byAuthor: { author: string; email: string; count: number; branches: string[] }[]
+  /** every new commit, for highlighting in the history */
+  hashes: string[]
+}
+
 export interface Submodule {
   path: string
   sha: string
@@ -377,7 +428,7 @@ export type AiSplitResult =
 
 export type AiTextResult = { text: string; truncated: boolean } | { needKey: true; invalid: boolean }
 
-export type SummarySpec = { kind: 'since'; from: string } | { kind: 'branch'; branch: string }
+export type SummarySpec = { kind: 'since'; from: string } | { kind: 'branch'; branch: string } | { kind: 'news' }
 
 export interface PullRequest {
   number: number
@@ -579,6 +630,10 @@ export interface GitApi {
   worktrees(): Promise<Result<Worktree[]>>
   addWorktree(path: string, branch: string, create: boolean): Promise<Result<null>>
   removeWorktree(path: string): Promise<Result<null>>
+  worktreeStatus(): Promise<Result<WorktreeStatus[]>>
+  openWorktreeIn(path: string, where: 'editor' | 'terminal'): Promise<Result<null>>
+  whatsNew(): Promise<Result<WhatsNew | null>>
+  markSeen(): Promise<Result<null>>
   submodules(): Promise<Result<Submodule[]>>
   updateSubmodules(): Promise<Result<null>>
   aiSplit(): Promise<Result<AiSplitResult>>

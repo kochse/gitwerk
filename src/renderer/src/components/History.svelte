@@ -33,8 +33,10 @@
     working?: { staged: number; changed: number } | null
     workingOn?: boolean
     onWorking?: () => void
+    /** commits that are new since the last look (lightly highlighted) */
+    fresh?: Set<string>
   }
-  let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop, onCheckoutBranch, multi, flat = false, bisect = null, signatures = {}, onVisible, working = null, workingOn = false, onWorking }: Props = $props()
+  let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop, onCheckoutBranch, multi, flat = false, bisect = null, signatures = {}, onVisible, working = null, workingOn = false, onWorking, fresh }: Props = $props()
 
   /** hash of the virtual "local changes" row */
   const WC = '~working'
@@ -243,7 +245,7 @@
       {@const sig = SIG[signatures[c.hash] ?? '']}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <div class="crow" class:sel={c.hash === selected || multi?.has(c.hash)} class:multi={multi?.has(c.hash)} class:out={cand && !cand.has(c.hash) && !bm}
+      <div class="crow" class:sel={c.hash === selected || multi?.has(c.hash)} class:multi={multi?.has(c.hash)} class:fresh={fresh?.has(c.hash)} class:out={cand && !cand.has(c.hash) && !bm}
         class:dragging={drag.commit?.hash === c.hash} class:onhead={showGraph && g.head} class:offhead={showGraph && !g.head && chain.size > 0} style:top="{it.top}px" style:height="{it.h}px" style:--gw="{gw}px" onclick={(e) => onSelect(c.hash, e)}
         oncontextmenu={(e) => onContext(c, e)}
         draggable="true"

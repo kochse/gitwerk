@@ -29,6 +29,8 @@
     SummarySpec,
     Tabs,
     Worktree,
+    WorktreeStatus,
+    WhatsNew,
     LfsInfo,
     PickaxeMode,
     PullMode,
@@ -68,6 +70,8 @@
   import PrModal from './components/PrModal.svelte'
   import ShipPanel from './components/ShipPanel.svelte'
   import { shipLabel } from './ship'
+  import WhatsNewBar from './components/WhatsNewBar.svelte'
+  import WorktreesModal from './components/WorktreesModal.svelte'
   import MultiPanel from './components/MultiPanel.svelte'
   import TabStrip from './components/TabStrip.svelte'
   import TitleBar from './components/TitleBar.svelte'
@@ -132,6 +136,11 @@
   let settings = $state<SettingsSection | null>(null)
   let textOut = $state.raw<{ title: string; text: string; hint?: string } | null>(null)
   let worktrees = $state.raw<Worktree[]>([])
+  let worktreesOpen = $state(false)
+  /** what changed since the repository was last marked as seen */
+  let news = $state.raw<WhatsNew | null>(null)
+  const freshSet = $derived(new Set(news?.hashes ?? []))
+  const newsKnown = $derived(news ? new Set(commits.map((c) => c.hash)) : freshSet)
   let submodules = $state.raw<Submodule[]>([])
   let gh = $state.raw<GitHubInfo | null>(null)
   let selChecks = $state.raw<ChecksInfo | null>(null)
@@ -316,6 +325,34 @@
       }
     }),
   )
+  // "What's new since my last look": on opening a tab, after a fetch and when the window gets focus again
+  let newsGen = 0 // a check that started before "Gesehen" must not bring the old news back
+  async function checkNews() {
+    const path = repo?.path
+    if (!path) return
+    const gen = ++newsGen
+    const n = await unwrap(api.whatsNew()).catch(() => null)
+    if (repo?.path === path && gen === newsGen) news = n
+  }
+  async function seenNow() {
+    newsGen++
+    news = null
+    await unwrap(api.markSeen()).catch((e) => showError(e))
+  }
+  $effect(() => {
+    if (!repo?.path) return
+    untrack(() => {
+      news = null
+      checkNews()
+    })
+  })
+  $effect(() => {
+    let last = 0
+    const onFocus = () => Date.now() - last > 30_000 && ((last = Date.now()), checkNews())
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  })
+
   /** Opens the Claude Code panel: with a command to start it, null for the last run. */
   function openShip(command: ShipCommand | null) {
     shipIntent = ship?.running ? null : command
@@ -435,6 +472,7 @@
       return // offline or no access: try again next time
     }
     await refresh()
+    checkNews()
     const moved = refs.branches.filter((b) => b.remote && before.get(b.name) !== b.commit).map((b) => b.name)
     if (moved.length) {
       const text = tr('Neue Commits auf {p0}{p1}', { p0: moved.slice(0, 3).join(', '), p1: moved.length > 3 ? tr(' und {p0} weiteren', { p0: moved.length - 3 }) : '' })
@@ -552,7 +590,7 @@
   $effect(() => {
     if (!file && !conflict && !fileView && !compareSpec && stashView === null && prReview === null) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !prompt && !menu && !palette && !rebase && !split && !textOut && !prOpen && !reflogOpen && !snapshotsOpen && !stacksOpen && !configOpen && !settings) {
+      if (e.key === 'Escape' && !prompt && !menu && !palette && !rebase && !split && !textOut && !prOpen && !reflogOpen && !snapshotsOpen && !worktreesOpen && !stacksOpen && !configOpen && !settings) {
         file = null
         conflict = null
         fileView = null
@@ -594,7 +632,7 @@
 
   // ⌘K / Ctrl+K: command palette. Arrow keys / j k move through the history or the file list,
   // Enter opens the first file of a commit, S stages or unstages the selected file.
-  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen || snapshotsOpen || stacksOpen || configOpen || settings || prOpen || shortcuts))
+  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen || snapshotsOpen || worktreesOpen || stacksOpen || configOpen || settings || prOpen || shortcuts))
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = isMac ? e.metaKey : e.ctrlKey
@@ -705,6 +743,7 @@
     commits = []
     refs = EMPTY_REFS
     worktrees = []
+    news = null
     submodules = []
     gh = null
     lfs = null
@@ -1226,8 +1265,16 @@
     }
   }
 
+  async function removeWorktreeFromOverview(w: WorktreeStatus): Promise<boolean> {
+    const ok = await api.confirm(tr('Worktree „{path}“ entfernen?', { path: w.path }), tr('Der Ordner wird gelöscht. Nur möglich ohne uncommittete Änderungen; der Branch bleibt.'), tr('Entfernen'))
+    if (!ok) return false
+    const open = tabsInfo.tabs.find((t) => t.path === w.path)
+    if (open) await closeTab(open.path)
+    return run(tr('Entferne…'), () => unwrap(api.removeWorktree(w.path)), tr('Worktree entfernt'))
+  }
+
   function worktreeMenu(w: Worktree, e: MouseEvent) {
-    const items: MenuItem[] = [{ label: tr('Pfad kopieren'), action: () => copy(w.path, tr('Pfad')) }]
+    const items: MenuItem[] = [{ label: tr('Pfad kopieren'), action: () => copy(w.path, tr('Pfad')) }, { label: tr('Worktree-Übersicht…'), action: () => (worktreesOpen = true) }]
     if (!w.current) {
       items.unshift({ label: tr('Als Tab öffnen'), action: () => openRepo(() => unwrap(api.open(w.path))) }, { sep: true })
       items.push(
@@ -1264,7 +1311,7 @@
   // ---- network actions with progress ---------------------------------------------
 
   const initRepo = () => openRepo(() => unwrap(api.initDialog()))
-  const fetchNow = () => run(tr('Fetch…'), async () => (await unwrap(api.fetch()), loadGithub()), tr('Fetch abgeschlossen'))
+  const fetchNow = () => run(tr('Fetch…'), async () => (await unwrap(api.fetch()), loadGithub(), checkNews()), tr('Fetch abgeschlossen'))
   const PULL_LABEL = $derived({ ff: tr('Pull'), rebase: tr('Pull mit Rebase'), merge: tr('Pull mit Merge') } as const)
   const pullNow = (mode: PullMode = prefs.pullMode) => run(`${PULL_LABEL[mode]}…`, () => unwrap(api.pull(mode)), tr('{label} abgeschlossen', { label: PULL_LABEL[mode] }))
   const pushNow = () => run(tr('Push…'), async () => (await unwrap(api.push()), loadGithub()), tr('Push abgeschlossen'))
@@ -1796,6 +1843,7 @@
         { group: A, label: tr('Änderungen in Commits aufteilen (KI)'), run: aiSplit },
         { group: A, label: tr('Änderungen anzeigen'), run: () => setTab('changes') },
         { group: A, label: tr('Neuer Worktree…'), run: () => addWorktree() },
+        { group: A, label: tr('Worktree-Übersicht'), hint: tr('Status aller Worktrees'), run: () => (worktreesOpen = true) },
         { group: A, label: autoFetch ? tr('Automatischen Fetch ausschalten') : tr('Automatischen Fetch einschalten'), run: toggleAutoFetch },
         { group: A, label: tr('Tab schließen: {name}', { name: repo.name }), run: () => closeTab(repo!.path) },
       )
@@ -2255,6 +2303,7 @@
         onOpenRepo={(p) => openRepo(() => unwrap(api.open(p.startsWith('/') || /^[A-Za-z]:/.test(p) ? p : `${repo!.path}/${p}`)))}
         onAddWorktree={() => addWorktree()}
         onWorktreeMenu={worktreeMenu}
+        onWorktrees={() => (worktreesOpen = true)}
         onUpdateSubmodules={updateSubmodules}
         onPull={(pr) => (prReview = pr.number)}
         onPullMenu={pullMenu}
@@ -2278,7 +2327,17 @@
           bind:searchMode
           onBranchFilter={branchFilterMenu}
         />
+        {#if news}
+          <WhatsNewBar
+            {news}
+            known={newsKnown}
+            onShow={selectAndShow}
+            onSummarize={() => aiSummarize({ kind: 'news' }, tr('Neu seit deinem letzten Blick'))}
+            onSeen={seenNow}
+          />
+        {/if}
         <History
+          fresh={freshSet}
           commits={shownCommits}
           filter={searchMode === 'text' ? filter : ''}
           flat={(searchMode !== 'text' && !!pickaxeHits) || hideMerges || onlyMine}
@@ -2581,6 +2640,22 @@
   {/if}
   {#if reflogOpen}
     <ReflogModal {...reflogActions} onClose={() => (reflogOpen = false)} />
+  {/if}
+  {#if worktreesOpen}
+    <WorktreesModal
+      load={() => unwrap(api.worktreeStatus())}
+      onOpenTab={(path) => {
+        worktreesOpen = false
+        openRepo(() => unwrap(api.open(path)))
+      }}
+      onOpenIn={(path, where) => run(tr('Öffne…'), () => unwrap(api.openWorktreeIn(path, where)))}
+      onRemove={removeWorktreeFromOverview}
+      onAdd={() => {
+        worktreesOpen = false
+        addWorktree()
+      }}
+      onClose={() => (worktreesOpen = false)}
+    />
   {/if}
   {#if snapshotsOpen}
     <SnapshotsModal
