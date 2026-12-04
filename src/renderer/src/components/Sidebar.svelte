@@ -74,18 +74,6 @@
     <div class="item nav" class:active={p.tab === 'commit' && p.historyOn} onclick={p.onHistory} title={tr('Verlauf und Commit-Details')}>
       <span class="ico">≡</span>{tr('Verlauf')}
     </div>
-    <div class="item nav" class:active={p.compareOn} onclick={(e) => p.onCompare(e)} title={tr('Aktuellen Branch mit einem anderen vergleichen')}>
-      <span class="ico">⇄</span>{tr('Vergleichen')}
-    </div>
-    <div class="item nav" onclick={p.onReflog} title={tr('Reflog: verlorene Commits und gelöschte Branches zurückholen')}>
-      <span class="ico">⟲</span>{tr('Zeitmaschine')}
-    </div>
-    <div class="item nav" onclick={p.onSnapshots} title={tr('Persistentes Sicherheitsnetz: Snapshots inkl. Arbeitsverzeichnis wiederherstellen')}>
-      <span class="ico">🛡</span>{tr('Sicherheitsnetz')}
-    </div>
-    <div class="item nav" onclick={p.onStacks} title={tr('Stacked Branches anzeigen, restacken und geschlossen pushen')}>
-      <span class="ico">⧉</span>{tr('Stacked Branches')}
-    </div>
   </nav>
 
   <div class="sec">{tr('Branches')} <button title={tr('Neuer Branch')} onclick={p.onNewBranch}>＋</button></div>
