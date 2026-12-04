@@ -1,7 +1,7 @@
-import { app, safeStorage } from 'electron'
+import { app } from 'electron'
 import { execFile } from 'node:child_process'
-import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { readSecret, writeSecret } from './secret'
 import type { ChecksInfo, PullRequest } from '../shared/types'
 import { tr } from '../shared/i18n'
 
@@ -16,12 +16,8 @@ export function parseGitHubRemote(url: string): { owner: string; repo: string } 
 const tokenFile = () => join(app.getPath('userData'), 'github-token.bin')
 let ghToken: string | null | undefined // cached result of `gh auth token`
 
-export async function setToken(token: string): Promise<void> {
-  const t = token.trim()
-  if (!t) return rm(tokenFile(), { force: true })
-  if (!safeStorage.isEncryptionAvailable()) throw new Error(tr('Auf diesem System kann der Token nicht verschlüsselt gespeichert werden.'))
-  await writeFile(tokenFile(), safeStorage.encryptString(t), { mode: 0o600 })
-}
+export const setToken = (token: string) =>
+  writeSecret(tokenFile(), token, tr('Auf diesem System kann der Token nicht verschlüsselt gespeichert werden.'))
 
 function fromGhCli(): Promise<string | null> {
   // GUI apps on macOS do not get the shell's PATH, so look in the usual places too.
@@ -33,24 +29,14 @@ function fromGhCli(): Promise<string | null> {
 
 /** Where requests get their token from. */
 export async function tokenSource(): Promise<'stored' | 'gh' | 'none'> {
-  try {
-    if (safeStorage.isEncryptionAvailable() && safeStorage.decryptString(await readFile(tokenFile()))) return 'stored'
-  } catch {
-    // no stored token
-  }
+  if (await readSecret(tokenFile())) return 'stored'
   if (ghToken === undefined) ghToken = await fromGhCli()
   return ghToken ? 'gh' : 'none'
 }
 
 async function token(): Promise<string | null> {
-  try {
-    if (safeStorage.isEncryptionAvailable()) {
-      const t = safeStorage.decryptString(await readFile(tokenFile()))
-      if (t) return t
-    }
-  } catch {
-    // no stored token
-  }
+  const t = await readSecret(tokenFile())
+  if (t) return t
   if (ghToken === undefined) ghToken = await fromGhCli()
   return ghToken
 }
