@@ -394,3 +394,205 @@ describe('git identity (settings)', () => {
     }
   })
 })
+
+// ---- added features --------------------------------------------------------------
+
+/** A bare "remote" and a clone of it, both with one commit on main. */
+async function withRemote(): Promise<{ origin: string; dir: string; repo: Repo; other: string }> {
+  const { dir: seed } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+  const origin = await realpath(await mkdtemp(join(tmpdir(), 'gitwerk-origin-')))
+  dirs.push(origin)
+  sh(origin, 'clone', '-q', '--bare', seed, '.')
+  const clone = async () => {
+    const d = await realpath(await mkdtemp(join(tmpdir(), 'gitwerk-clone-')))
+    dirs.push(d)
+    sh(d, 'clone', '-q', origin, '.')
+    sh(d, 'config', 'user.name', 'Test')
+    sh(d, 'config', 'user.email', 'test@example.com')
+    sh(d, 'config', 'commit.gpgsign', 'false')
+    return d
+  }
+  const dir = await clone()
+  const other = await clone()
+  return { origin, dir, repo: await Repo.open(dir), other }
+}
+
+describe('remotes: force push, pull modes, tags', () => {
+  test('force push with lease overwrites a rewritten branch', async () => {
+    const { origin, dir, repo } = await withRemote()
+    await writeFile(join(dir, 'a.txt'), 'b\n')
+    sh(dir, 'commit', '-qam', 'zwei')
+    await repo.push()
+    sh(dir, 'commit', '-q', '--amend', '-m', 'zwei (neu)')
+    await assert.rejects(repo.push(), (e: Error) => explainError(e.message).code === 'push-rejected')
+    await repo.push({}, true)
+    assert.equal(sh(origin, 'log', '-1', '--format=%s', 'main').trim(), 'zwei (neu)')
+  })
+
+  test('force push with lease refuses when the remote moved since the last fetch', async () => {
+    const { dir, repo, other } = await withRemote()
+    await writeFile(join(other, 'b.txt'), 'x\n')
+    sh(other, 'add', '.')
+    sh(other, 'commit', '-qm', 'fremd')
+    sh(other, 'push', '-q')
+    sh(dir, 'commit', '-q', '--amend', '-m', 'init (neu)')
+    await assert.rejects(repo.push({}, true))
+  })
+
+  test('pull with rebase and with merge brings diverged branches together', async () => {
+    const { dir, repo, other } = await withRemote()
+    await writeFile(join(other, 'b.txt'), 'x\n')
+    sh(other, 'add', '.')
+    sh(other, 'commit', '-qm', 'remote')
+    sh(other, 'push', '-q')
+    await writeFile(join(dir, 'c.txt'), 'y\n')
+    sh(dir, 'add', '.')
+    sh(dir, 'commit', '-qm', 'lokal')
+    await assert.rejects(repo.pull(), (e: Error) => explainError(e.message).code === 'no-ff')
+    await writeFile(join(dir, 'a.txt'), 'dirty\n') // local change, kept by --autostash
+    await repo.pull({}, 'rebase')
+    assert.deepEqual(subjects(dir), ['lokal', 'remote', 'init'])
+    assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'dirty\n')
+
+    sh(dir, 'checkout', '-q', 'a.txt')
+    await writeFile(join(other, 'd.txt'), 'z\n')
+    sh(other, 'add', '.')
+    sh(other, 'commit', '-qm', 'remote 2')
+    sh(other, 'push', '-q')
+    sh(dir, 'commit', '-q', '--allow-empty', '-m', 'lokal 2')
+    await repo.pull({}, 'merge')
+    assert.equal(sh(dir, 'rev-list', '--parents', '-n1', 'HEAD').trim().split(' ').length, 3)
+  })
+
+  test('push a tag, push all tags, delete a tag on the remote', async () => {
+    const { origin, dir, repo } = await withRemote()
+    sh(dir, 'tag', 'v1')
+    sh(dir, 'tag', 'v2')
+    await repo.pushTags('v1')
+    assert.deepEqual(sh(origin, 'tag').trim().split('\n'), ['v1'])
+    await repo.pushTags(null)
+    assert.deepEqual(sh(origin, 'tag').trim().split('\n'), ['v1', 'v2'])
+    await repo.deleteRemoteTag('v1')
+    assert.deepEqual(sh(origin, 'tag').trim().split('\n'), ['v2'])
+  })
+
+  test('delete a branch on the remote', async () => {
+    const { origin, dir, repo } = await withRemote()
+    sh(dir, 'push', '-q', 'origin', 'main:feature/x')
+    sh(dir, 'fetch', '-q')
+    await repo.deleteRemoteBranch('origin/feature/x')
+    assert.equal(sh(origin, 'branch', '--list', 'feature/x').trim(), '')
+  })
+})
+
+describe('.gitignore, bisect, pickaxe, several commits', () => {
+  test('ignore appends a pattern once', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { '.gitignore': 'node_modules' } }])
+    await repo.ignore('*.log')
+    await repo.ignore('*.log')
+    await repo.ignore('build/')
+    assert.equal(await readFile(join(dir, '.gitignore'), 'utf8'), 'node_modules\n*.log\nbuild/\n')
+    await assert.rejects(repo.ignore('a\nb'))
+  })
+
+  test('bisect finds the first bad commit', async () => {
+    const commits = Array.from({ length: 8 }, (_, i) => ({ msg: `c${i + 1}`, files: { 'n.txt': `${i + 1}\n` } }))
+    const { dir, repo } = await makeRepo(commits)
+    const hash = (msg: string) => sh(dir, 'log', '--format=%H', `--grep=^${msg}$`, 'main').trim()
+    assert.equal(await repo.bisect(), null)
+    await repo.bisectStart('HEAD')
+    let b = await repo.bisect()
+    assert.ok(b && b.bad && b.good.length === 0 && !b.found)
+    await repo.bisectMark('good', hash('c1'))
+    // c6 introduced the "bug": n >= 6
+    for (let i = 0; i < 10; i++) {
+      b = (await repo.bisect())!
+      if (b.found) break
+      const n = Number(await readFile(join(dir, 'n.txt'), 'utf8'))
+      await repo.bisectMark(n >= 6 ? 'bad' : 'good')
+    }
+    assert.equal(b!.found, hash('c6'))
+    await repo.bisectReset()
+    assert.equal(await repo.bisect(), null)
+    assert.equal(sh(dir, 'branch', '--show-current').trim(), 'main')
+  })
+
+  test('pickaxe finds commits that added or removed a string', async () => {
+    const { repo } = await makeRepo([
+      { msg: 'eins', files: { 'a.txt': 'hallo\n' } },
+      { msg: 'zwei', files: { 'a.txt': 'hallo\nwelt\n' } },
+      { msg: 'drei', files: { 'a.txt': 'welt\n' } },
+    ])
+    assert.deepEqual((await repo.pickaxe('hallo', 'string', false)).map((c) => c.subject), ['drei', 'eins'])
+    assert.deepEqual((await repo.pickaxe('w.lt', 'regex', false)).map((c) => c.subject), ['zwei'])
+  })
+
+  test('cherry-pick several commits, sorted oldest first', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    sh(dir, 'switch', '-q', '-c', 'feature')
+    for (const n of ['x', 'y', 'z']) {
+      await writeFile(join(dir, `${n}.txt`), n)
+      sh(dir, 'add', '.')
+      sh(dir, 'commit', '-qm', n)
+    }
+    const h = (msg: string) => sh(dir, 'log', '--format=%H', `--grep=^${msg}$`, 'feature').trim()
+    sh(dir, 'switch', '-q', 'main')
+    const sorted = await repo.sortCommits([h('z'), h('x')])
+    assert.deepEqual(sorted, [h('x'), h('z')])
+    await repo.cherryPickMany(sorted)
+    assert.deepEqual(subjects(dir), ['z', 'x', 'init'])
+    await repo.revertMany([sh(dir, 'rev-parse', 'HEAD').trim()])
+    assert.equal(subjects(dir)[0], 'Revert "z"')
+    const files = await repo.rangeFiles(sh(dir, 'rev-parse', 'HEAD~3').trim(), 'HEAD')
+    assert.deepEqual(files.map((f) => f.path), ['x.txt'])
+    assert.match(await repo.diff({ kind: 'range', from: 'HEAD~3', to: 'HEAD', path: 'x.txt' }), /\+x/)
+  })
+})
+
+describe('images, signatures, lfs, explanations', () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+
+  test('imagePair returns both versions of a changed image', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a' } }])
+    await writeFile(join(dir, 'p.png'), png)
+    let pair = await repo.imagePair({ kind: 'working', path: 'p.png', staged: false, untracked: true })
+    assert.equal(pair.before, null)
+    assert.equal(pair.after?.size, png.length)
+    sh(dir, 'add', '.')
+    sh(dir, 'commit', '-qm', 'bild')
+    await writeFile(join(dir, 'p.png'), Buffer.concat([png, Buffer.from([0])]))
+    pair = await repo.imagePair({ kind: 'working', path: 'p.png', staged: false, untracked: false })
+    assert.equal(pair.before?.base64, png.toString('base64'))
+    assert.equal(pair.after?.size, png.length + 1)
+    const head = sh(dir, 'rev-parse', 'HEAD').trim()
+    pair = await repo.imagePair({ kind: 'commit', hash: head, path: 'p.png' })
+    assert.equal(pair.before, null)
+    assert.equal(pair.after?.size, png.length)
+  })
+
+  test('signatures reports unsigned commits as N', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a' } }])
+    const head = sh(dir, 'rev-parse', 'HEAD').trim()
+    assert.deepEqual(await repo.signatures([head]), { [head]: 'N' })
+    assert.equal((await repo.signer(head)).status, 'N')
+  })
+
+  test('unpushed lists the commits not on the upstream yet', async () => {
+    const { dir, repo } = await withRemote()
+    assert.equal(await repo.unpushed(), null)
+    await writeFile(join(dir, 'neu.txt'), 'neu\n')
+    sh(dir, 'add', '.')
+    sh(dir, 'commit', '-qm', 'neu')
+    const u = await repo.unpushed()
+    assert.ok(u)
+    assert.match(u.diff, /\+neu/)
+    assert.match(u.log, /neu/)
+  })
+
+  test('lfs reads tracked patterns from .gitattributes', async () => {
+    const { repo } = await makeRepo([{ msg: 'init', files: { '.gitattributes': '*.psd filter=lfs diff=lfs merge=lfs -text\n*.txt text\n' } }])
+    const info = await repo.lfs()
+    assert.ok(info)
+    assert.deepEqual(info.patterns, ['*.psd'])
+  })
+})

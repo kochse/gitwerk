@@ -56,10 +56,14 @@ async function token(): Promise<string | null> {
 
 // ---- API -------------------------------------------------------------------
 
-async function api<T>(path: string): Promise<{ data: T; auth: boolean }> {
+async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ data: T; auth: boolean }> {
   const t = await token()
+  if (init.method && !t) throw new Error('Zum Erstellen eines Pull Requests wird ein GitHub-Token benötigt (Einstellungen → GitHub oder „gh auth login“).')
   const res = await fetch(`https://api.github.com${path}`, {
+    method: init.method ?? 'GET',
+    ...(init.body ? { body: JSON.stringify(init.body) } : {}),
     headers: {
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': 'Gitwerk',
@@ -71,6 +75,14 @@ async function api<T>(path: string): Promise<{ data: T; auth: boolean }> {
   if (res.status === 403 || res.status === 429)
     throw new Error(t ? 'GitHub-Anfragelimit erreicht.' : 'GitHub-Anfragelimit erreicht – mit Token (oder gh auth login) gibt es mehr.')
   if (res.status === 404) throw new Error(t ? 'Repository auf GitHub nicht gefunden.' : 'Repository nicht gefunden – für private Repositories wird ein Token benötigt.')
+  if (res.status === 422) {
+    const body = (await res.json().catch(() => null)) as { message?: string; errors?: { message?: string }[] } | null
+    const msg = body?.errors?.map((e) => e.message).filter(Boolean).join('; ') || body?.message || ''
+    if (/pull request already exists/i.test(msg)) throw new Error('Für diesen Branch gibt es schon einen Pull Request.')
+    if (/no commits between/i.test(msg)) throw new Error('Zwischen den Branches gibt es keine Unterschiede.')
+    if (/head.*invalid|not found/i.test(msg)) throw new Error('Der Branch ist auf GitHub nicht bekannt – erst pushen.')
+    throw new Error(`GitHub: ${msg || 'Ungültige Anfrage'}`)
+  }
   if (!res.ok) throw new Error(`GitHub: HTTP ${res.status}`)
   return { data: (await res.json()) as T, auth: !!t }
 }
@@ -134,4 +146,16 @@ export async function checks(owner: string, repo: string, sha: string): Promise<
     pending,
     url: `https://github.com/${owner}/${repo}/commit/${sha}/checks`,
   }
+}
+
+/** Opens a pull request from `head` into `base`. */
+export async function createPull(owner: string, repo: string, pr: { title: string; body: string; head: string; base: string; draft: boolean }): Promise<PullRequest> {
+  const r = await api<ApiPull>(`/repos/${owner}/${repo}/pulls`, { method: 'POST', body: pr })
+  return toPull(r.data)
+}
+
+/** Pull requests that contain a commit (title and description), for explanations. */
+export async function commitPulls(owner: string, repo: string, sha: string): Promise<{ number: number; title: string; body: string }[]> {
+  const r = await api<{ number: number; title: string; body: string | null }[]>(`/repos/${owner}/${repo}/commits/${sha}/pulls`)
+  return r.data.slice(0, 3).map((p) => ({ number: p.number, title: p.title, body: (p.body ?? '').slice(0, 8000) }))
 }

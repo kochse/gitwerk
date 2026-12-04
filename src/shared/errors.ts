@@ -19,6 +19,9 @@ export type ErrorCode =
   | 'stash-conflict'
   | 'empty-pick'
   | 'not-a-repo'
+  | 'signing'
+  | 'stale-lease'
+  | 'lfs-missing'
 
 export interface ExplainedError {
   message: string
@@ -34,6 +37,23 @@ interface Rule {
 }
 
 const RULES: Rule[] = [
+  {
+    test: /\(stale info\)/i,
+    code: 'stale-lease',
+    message: () =>
+      'Force-Push abgelehnt: Auf dem Remote hat sich der Branch seit deinem letzten Fetch verändert. Hol die Änderungen mit „Fetch“, prüfe sie und versuche es dann erneut – so gehen keine fremden Commits verloren.',
+  },
+  {
+    test: /gpg failed to sign the data|cannot run gpg|error: Load key .*(invalid format|No such file)|ssh-keygen.*(failed|error)|failed to write commit object|signing failed/i,
+    code: 'signing',
+    message: () =>
+      'Der Commit konnte nicht signiert werden. Prüfe in den Einstellungen unter „Signieren“ den Schlüssel, und ob GnuPG bzw. der SSH-Schlüssel eingerichtet ist.',
+  },
+  {
+    test: /'lfs' is not a git command|git-lfs.*(not found|command not found)|This repository is configured for Git LFS but 'git-lfs' was not found/i,
+    code: 'lfs-missing',
+    message: () => 'Dieses Repository nutzt Git LFS, aber „git-lfs“ ist nicht installiert. Installiere es (z. B. mit „brew install git-lfs“) und führe einmal „git lfs install“ aus.',
+  },
   {
     test: /Your local changes to the following files would be overwritten by (checkout|merge|pull|cherry-pick|revert|rebase)/i,
     code: 'local-changes',

@@ -2,15 +2,24 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'ele
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
-import { globalIdentity, Repo, setGlobalIdentity, type RemoteOpts, type Snap } from './git'
-import { generateCommitMessage, getStoredKey, proposeSplit, resolveConflict, setStoredKey, summarize } from './ai'
+import { globalIdentity, Repo, setGlobalIdentity, setSigningConfig, signingConfig, type RemoteOpts, type Snap } from './git'
+import { explain, explainGitError, generateCommitMessage, getStoredKey, proposeSplit, resolveConflict, review, setStoredKey, summarize } from './ai'
+import { cleanTools, DEFAULT_TOOLS, openInEditor, openTerminal, showInFolder, widenPath } from './tools'
 import * as github from './github'
 import { CHANNEL, type GitMethod, type ThemeMode } from '../shared/rpc'
 import { buildHunkPatch, itemIds, parsePatch, type FilePatch } from '../shared/patch'
 import { explainError } from '../shared/errors'
+import { setLocale } from '../shared/i18n'
 import type {
   AppSettings,
   DiffSource,
+  ExplainSpec,
+  Language,
+  NewPullRequest,
+  PickaxeMode,
+  PullMode,
+  SigningConfig,
+  ToolSettings,
   FileChange,
   GitHubInfo,
   PatchMode,
@@ -64,11 +73,15 @@ async function addRecent(path: string): Promise<void> {
 const ZOOM_MIN = 0.6
 const ZOOM_MAX = 2.4
 let zoom = 1
+let tools: ToolSettings = DEFAULT_TOOLS
+let language: Language = 'de'
+
+const saveSettings = () => writeJson(settingsFile, { zoom, tools, language }).catch(() => {})
 
 function setZoom(value: number) {
   zoom = Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value)) * 10) / 10
   win?.webContents.setZoomFactor(zoom)
-  writeJson(settingsFile, { zoom }).catch(() => {})
+  saveSettings()
 }
 
 // ---- helpers ---------------------------------------------------------------
@@ -315,9 +328,10 @@ async function githubInfo(): Promise<GitHubInfo | null> {
   const r = needRepo()
   const gh = await githubRepo(r)
   if (!gh) return null
-  const base: GitHubInfo = { ...gh, url: `https://github.com/${gh.owner}/${gh.repo}`, auth: false, pulls: [], current: null, compareUrl: null, checks: null, error: null }
+  const base: GitHubInfo = { ...gh, url: `https://github.com/${gh.owner}/${gh.repo}`, auth: false, pulls: [], current: null, compareUrl: null, defaultBranch: null, checks: null, error: null }
   const [{ branch, head }, status, def] = await Promise.all([r.snap(), r.status(), r.defaultBranch()])
   const defName = def?.replace(/^origin\//, '') ?? null
+  base.defaultBranch = defName
   if (branch && status.tracking && branch !== defName)
     base.compareUrl = `${base.url}/compare/${defName ? encodeURIComponent(defName) + '...' : ''}${encodeURIComponent(status.tracking.replace(/^[^/]+\//, ''))}?expand=1`
   try {
@@ -337,6 +351,96 @@ function openUrl(url: string) {
   // only web pages, and only GitHub, so a crafted link cannot start other programs
   if (!/^https:\/\/github\.com\//.test(url)) throw new Error('Nur GitHub-Links werden geöffnet.')
   return shell.openExternal(url)
+}
+
+/** Checks a diff source from the window before git sees it. */
+function checkSource(src: DiffSource): DiffSource {
+  if (!src || typeof src !== 'object') throw new Error('Ungültige Quelle.')
+  const path = arg(src.path, 'Pfad')
+  if (src.kind === 'commit') return { kind: 'commit', hash: arg(src.hash, 'Commit'), path }
+  if (src.kind === 'range') return { kind: 'range', from: arg(src.from, 'Commit'), to: arg(src.to, 'Commit'), path }
+  if (src.kind === 'working') return { kind: 'working', path, staged: !!src.staged, untracked: !!src.untracked }
+  throw new Error('Ungültige Quelle.')
+}
+
+function commitList(hashes: string[]): string[] {
+  if (!Array.isArray(hashes) || hashes.length === 0) throw new Error('Keine Commits angegeben.')
+  return hashes.slice(0, 500).map((h) => arg(h, 'Commit'))
+}
+
+// ---- explanations (AI) ---------------------------------------------------------------
+
+async function pullText(r: Repo, sha: string): Promise<string> {
+  const gh = await githubRepo(r)
+  if (!gh) return ''
+  try {
+    const list = await github.commitPulls(gh.owner, gh.repo, sha)
+    return list.map((p) => `#${p.number} ${p.title}\n\n${p.body}`).join('\n\n---\n\n')
+  } catch {
+    return ''
+  }
+}
+
+async function explainSpec(spec: ExplainSpec) {
+  const r = needRepo()
+  if (spec?.kind === 'error') {
+    const s = await r.status().catch(() => null)
+    const state = s
+      ? [
+          `branch: ${s.detached ? '(detached HEAD)' : s.branch}`,
+          s.tracking ? `upstream: ${s.tracking}, ahead ${s.ahead}, behind ${s.behind}` : 'no upstream',
+          `staged: ${s.staged.length}, unstaged: ${s.unstaged.length}, conflicts: ${s.conflicted.length}`,
+          s.operation ? `in progress: ${s.operation}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : ''
+    return explainGitError({ message: String(spec.message ?? ''), action: String(spec.action ?? ''), state })
+  }
+  if (spec?.kind === 'commit') {
+    const hash = arg(spec.hash, 'Commit')
+    const [t, pr] = await Promise.all([r.commitText(hash), pullText(r, hash)])
+    return explain({ kind: 'commit', context: '', message: `${t.message}\n${t.stat}`, diff: t.diff, pr })
+  }
+  if (spec?.kind === 'line') {
+    const path = arg(spec.path, 'Pfad')
+    const hash = arg(spec.hash, 'Commit')
+    const line = Math.max(1, Math.floor(Number(spec.line) || 1))
+    const [text, t, pr] = await Promise.all([
+      r.fileText(path, spec.rev ? arg(spec.rev, 'Commit') : undefined).catch(() => ''),
+      r.commitText(hash, path),
+      pullText(r, hash),
+    ])
+    const lines = text.split('\n')
+    const from = Math.max(0, line - 16)
+    const context = lines
+      .slice(from, line + 15)
+      .map((l, i) => `${from + i + 1 === line ? '>>' : '  '} ${String(from + i + 1).padStart(4)} ${l}`)
+      .join('\n')
+    return explain({ kind: 'code', context: `${path}\n${context}`, message: t.message, diff: t.diff, pr })
+  }
+  throw new Error('Ungültige Anfrage.')
+}
+
+// ---- creating pull requests ------------------------------------------------------------
+
+async function createPullRequest(pr: NewPullRequest) {
+  const r = needRepo()
+  const gh = await githubRepo(r)
+  if (!gh) throw new Error('Kein GitHub-Remote (origin) gefunden.')
+  const title = String(pr?.title ?? '').trim()
+  if (!title) throw new Error('Der Pull Request braucht einen Titel.')
+  const base = arg(pr?.base, 'Ziel-Branch')
+  let s = await r.status()
+  if (!s.branch || s.detached) throw new Error('Erst einen Branch auschecken.')
+  if (!s.tracking || s.ahead > 0) {
+    // the branch has to be on GitHub first
+    await remote('Push', false, (o) => r.push(o))
+    s = await r.status()
+  }
+  const head = s.tracking ? s.tracking.replace(/^[^/]+\//, '') : s.branch!
+  if (head === base) throw new Error('Quell- und Ziel-Branch sind gleich.')
+  return github.createPull(gh.owner, gh.repo, { title, body: String(pr?.body ?? ''), head, base, draft: !!pr?.draft })
 }
 
 // ---- RPC handlers ------------------------------------------------------------
@@ -366,7 +470,7 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   status: async () => ({ ...(await needRepo().status()), undo: undoStack.at(-1)?.label ?? null }),
   log: (o: { all: boolean; limit: number }) => needRepo().log(!!o.all, Math.min(Number(o.limit) || 5000, 20000)),
   refs: () => needRepo().refs(),
-  diff: (src: DiffSource) => needRepo().diff(src),
+  diff: (src: DiffSource) => needRepo().diff(checkSource(src)),
   commitDetails: (hash: string) => needRepo().commitDetails(arg(hash, 'Commit')),
   stage: async (paths: string[]) => (await needRepo().stage(paths), null),
   unstage: async (paths: string[]) => (await needRepo().unstage(paths), null),
@@ -512,14 +616,34 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     await remote('Fetch', !!quiet, (o) => r.fetch(o))
     return null
   },
-  pull: async () => {
+  pull: (mode?: PullMode) => {
+    const m: PullMode = mode === 'rebase' || mode === 'merge' ? mode : 'ff'
+    return record('Pull', async (r, before) => {
+      await remote('Pull', false, (o) => r.pull(o, m))
+      return moveBack(r, before)
+    })
+  },
+  push: async (force?: boolean) => {
     const r = needRepo()
-    await remote('Pull', false, (o) => r.pull(o))
+    await remote(force ? 'Force-Push' : 'Push', false, (o) => r.push(o, !!force))
     return null
   },
-  push: async () => {
+  pushTags: async (name: string | null) => {
     const r = needRepo()
-    await remote('Push', false, (o) => r.push(o))
+    const n = name === null || name === undefined ? null : arg(name, 'Tag')
+    await remote(n ? `Tag ${n} pushen` : 'Tags pushen', false, (o) => r.pushTags(n, o))
+    return null
+  },
+  deleteRemoteTag: async (name: string) => {
+    const r = needRepo()
+    const n = arg(name, 'Tag')
+    await remote(`Tag ${n} auf dem Remote löschen`, false, (o) => r.deleteRemoteTag(n, o))
+    return null
+  },
+  deleteRemoteBranch: async (name: string) => {
+    const r = needRepo()
+    const n = arg(name, 'Branch')
+    await remote(`${n} löschen`, false, (o) => r.deleteRemoteBranch(n, o))
     return null
   },
   cancelRemote: async () => (remoteAbort?.abort(), null),
@@ -599,11 +723,86 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   setGithubToken: async (token: string) => (await github.setToken(String(token ?? '')), null),
   openUrl: async (url: string) => (await openUrl(String(url)), null),
   appSettings: async (): Promise<AppSettings> => {
-    const [key, gh, identity] = await Promise.all([getStoredKey().catch(() => null), github.tokenSource(), globalIdentity()])
-    return { zoom, aiKey: !!key, githubToken: gh, identity }
+    const [key, gh, identity, signing] = await Promise.all([getStoredKey().catch(() => null), github.tokenSource(), globalIdentity(), signingConfig()])
+    return { zoom, aiKey: !!key, githubToken: gh, identity, signing, tools, language }
   },
   setZoom: async (value: number) => (setZoom(Number(value) || 1), null),
   setGitIdentity: async (name: string, email: string) => (await setGlobalIdentity(String(name ?? ''), String(email ?? '')), null),
+  openInEditor: async (path?: string) => {
+    const r = needRepo()
+    await openInEditor(tools, r.fullPath(path ? arg(path, 'Pfad') : undefined), r.info.path)
+    return null
+  },
+  openTerminal: async () => (await openTerminal(tools, needRepo().info.path), null),
+  showInFolder: async (path?: string) => {
+    const r = needRepo()
+    await showInFolder(r.fullPath(path ? arg(path, 'Pfad') : undefined), !!path)
+    return null
+  },
+  setTools: async (t: ToolSettings) => {
+    tools = cleanTools(t)
+    saveSettings()
+    return null
+  },
+  setLanguage: async (lang: Language) => {
+    language = lang === 'en' ? 'en' : 'de'
+    setLocale(language)
+    saveSettings()
+    buildMenu()
+    return null
+  },
+  ignore: async (pattern: string) => (await needRepo().ignore(String(pattern ?? '')), null),
+
+  bisectStart: async (bad: string, good?: string) => (await needRepo().bisectStart(arg(bad, 'Commit'), good ? arg(good, 'Commit') : undefined), null),
+  bisectMark: async (what: 'good' | 'bad' | 'skip', hash?: string) => {
+    if (!['good', 'bad', 'skip'].includes(what)) throw new Error(`Ungültige Markierung: ${what}`)
+    await needRepo().bisectMark(what, hash ? arg(hash, 'Commit') : undefined)
+    return null
+  },
+  bisectReset: async () => (await needRepo().bisectReset(), null),
+
+  pickaxe: (term: string, mode: PickaxeMode, all: boolean) => {
+    const t = String(term ?? '')
+    if (t.length > 500 || /[\n\0]/.test(t)) throw new Error('Ungültiger Suchbegriff.')
+    return needRepo().pickaxe(t, mode === 'regex' ? 'regex' : 'string', !!all)
+  },
+  imagePair: (src: DiffSource) => needRepo().imagePair(checkSource(src)),
+  signatures: (hashes: string[]) => {
+    const list = (Array.isArray(hashes) ? hashes : []).slice(0, 300).map(String)
+    if (!list.every((h) => /^[0-9a-f]{7,64}$/.test(h))) throw new Error('Ungültige Commits.')
+    return needRepo().signatures(list)
+  },
+  signer: (hash: string) => needRepo().signer(arg(hash, 'Commit')),
+  setSigning: async (c: SigningConfig) => (await setSigningConfig({ commits: !!c?.commits, tags: !!c?.tags, format: c?.format, key: String(c?.key ?? '') }), null),
+
+  cherryPickMany: (hashes: string[]) =>
+    record('Cherry-Pick', async (r, before) => (await r.cherryPickMany(commitList(hashes)), moveBack(r, before))),
+  revertMany: (hashes: string[]) => record('Revert', async (r, before) => (await r.revertMany(commitList(hashes)), moveBack(r, before))),
+  rangeFiles: (from: string, to: string) => needRepo().rangeFiles(arg(from, 'Commit'), arg(to, 'Commit')),
+  sortCommits: (hashes: string[]) => needRepo().sortCommits(commitList(hashes)),
+
+  aiReview: async (kind: 'staged' | 'unpushed') => {
+    const r = needRepo()
+    const recent = await r.recentSubjects(15)
+    if (kind === 'unpushed') {
+      const u = await r.unpushed()
+      if (!u || !u.diff.trim()) throw new Error('Keine ungepushten Commits zum Prüfen.')
+      return review({ what: `Commits ${u.from.slice(0, 7)}..${u.to.slice(0, 7)} before pushing`, recent, stat: u.stat, diff: u.diff, scope: { kind: 'unpushed', from: u.from, to: u.to } })
+    }
+    const { stat, diff } = await r.commitPreview(false)
+    if (!diff.trim()) throw new Error('Keine gestagten Änderungen – erst Dateien stagen.')
+    return review({ what: 'staged changes before committing', recent, stat, diff, scope: { kind: 'staged' } })
+  },
+  aiExplain: (spec: ExplainSpec) => explainSpec(spec),
+  createPullRequest: (pr: NewPullRequest) => createPullRequest(pr),
+
+  lfs: () => needRepo().lfs(),
+  lfsTrack: async (pattern: string) => (await needRepo().lfsTrack(arg(pattern, 'Muster')), null),
+  lfsPull: async () => {
+    const r = needRepo()
+    await remote('LFS-Dateien laden', false, (o) => r.lfsPull(o))
+    return null
+  },
   stash: async (msg: string) => (await needRepo().stash(String(msg ?? '')), null),
   stashApply: async (i: number, pop: boolean) => (await needRepo().stashApply(Number(i), !!pop), null),
   stashDrop: async (i: number) => (await needRepo().stashDrop(Number(i)), null),
@@ -757,10 +956,15 @@ function createWindow(title: string) {
 }
 
 async function start() {
+  widenPath()
   await app.whenReady()
   // The packaged app gets its icon from build/ via electron-builder; in development set it by hand.
   if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(join(app.getAppPath(), 'build/icon.png'))
-  zoom = (await readJson<{ zoom?: number }>(settingsFile, {})).zoom ?? 1
+  const saved0 = await readJson<{ zoom?: number; tools?: Partial<ToolSettings>; language?: Language }>(settingsFile, {})
+  zoom = saved0.zoom ?? 1
+  tools = cleanTools(saved0.tools)
+  language = saved0.language === 'en' ? 'en' : 'de'
+  setLocale(language)
 
   // A repository can be passed on the command line or via GITWERK_OPEN;
   // otherwise the most recently opened one is reopened. If it no longer

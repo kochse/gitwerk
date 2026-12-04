@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import { simpleGit, type SimpleGit, type SimpleGitOptions } from 'simple-git'
 import type {
+  BisectInfo,
   BlameLine,
+  ImagePair,
+  LfsInfo,
+  PickaxeMode,
+  PullMode,
+  SigningConfig,
   BranchInfo,
   DeletedBranch,
   ReflogEntry,
@@ -133,7 +139,8 @@ export class Repo {
       unstaged,
       conflicted: s.conflicted,
       operation: await this.operation(),
-      undo: null
+      undo: null,
+      bisect: await this.bisect().catch(() => null)
     }
   }
 
@@ -195,6 +202,7 @@ export class Repo {
   }
 
   async diff(src: DiffSource): Promise<string> {
+    if (src.kind === 'range') return this.g.raw(['diff', '--find-renames', src.from, src.to, '--', src.path])
     if (src.kind === 'commit') {
       const parents = (await this.g.raw(['rev-list', '--parents', '-n1', src.hash])).trim().split(' ').slice(1)
       if (parents.length === 0) {
@@ -299,21 +307,51 @@ export class Repo {
     await remoteGit(this.info.path, o).raw(['fetch', '--all', '--prune'])
   }
 
-  async pull(o: RemoteOpts = {}): Promise<void> {
-    await remoteGit(this.info.path, o).raw(['pull', '--ff-only'])
+  /** ff: fast-forward only; rebase / merge: bring diverged branches together (local changes are stashed meanwhile). */
+  async pull(o: RemoteOpts = {}, mode: PullMode = 'ff'): Promise<void> {
+    const args =
+      mode === 'rebase' ? ['pull', '--rebase', '--autostash'] : mode === 'merge' ? ['pull', '--no-rebase', '--no-edit', '--autostash'] : ['pull', '--ff-only']
+    await remoteGit(this.info.path, o).raw(args)
   }
 
-  async push(o: RemoteOpts = {}): Promise<void> {
+  /** The remote a new branch is pushed to: origin, else the first one. */
+  async defaultRemote(): Promise<string> {
+    const remotes = (await this.g.raw(['remote'])).split('\n').filter(Boolean)
+    if (remotes.length === 0) throw new Error('Kein Remote konfiguriert.')
+    return remotes.includes('origin') ? 'origin' : remotes[0]
+  }
+
+  /**
+   * force: overwrite the remote branch, but only if it is still where we last saw it
+   * (--force-with-lease), so nobody else's commits get lost.
+   */
+  async push(o: RemoteOpts = {}, force = false): Promise<void> {
     const g = remoteGit(this.info.path, o)
     const s = await this.g.status()
+    const lease = force ? ['--force-with-lease', '--force-if-includes'] : []
     if (!s.tracking && s.current) {
-      const remotes = (await this.g.raw(['remote'])).split('\n').filter(Boolean)
-      if (remotes.length === 0) throw new Error('Kein Remote konfiguriert.')
-      const remote = remotes.includes('origin') ? 'origin' : remotes[0]
-      await g.raw(['push', '-u', remote, s.current])
+      await g.raw(['push', ...lease, '-u', await this.defaultRemote(), s.current])
       return
     }
-    await g.raw(['push'])
+    await g.raw(['push', ...lease])
+  }
+
+  /** Pushes one tag, or all tags when name is null. */
+  async pushTags(name: string | null, o: RemoteOpts = {}): Promise<void> {
+    const remote = await this.defaultRemote()
+    await remoteGit(this.info.path, o).raw(name ? ['push', remote, `refs/tags/${name}`] : ['push', remote, '--tags'])
+  }
+
+  async deleteRemoteTag(name: string, o: RemoteOpts = {}): Promise<void> {
+    await remoteGit(this.info.path, o).raw(['push', await this.defaultRemote(), '--delete', `refs/tags/${name}`])
+  }
+
+  /** Deletes a branch on its remote ("origin/feature" → origin, feature). */
+  async deleteRemoteBranch(name: string, o: RemoteOpts = {}): Promise<void> {
+    const remotes = (await this.g.raw(['remote'])).split('\n').filter(Boolean)
+    const remote = remotes.filter((r) => name.startsWith(r + '/')).sort((a, b) => b.length - a.length)[0]
+    if (!remote) throw new Error(`Kein Remote für „${name}“ gefunden.`)
+    await remoteGit(this.info.path, o).raw(['push', remote, '--delete', name.slice(remote.length + 1)])
   }
 
   async stash(message: string): Promise<void> {
@@ -759,6 +797,230 @@ export class Repo {
     await this.g.raw(['reset', '-q'])
   }
 
+
+  // ---- .gitignore --------------------------------------------------------------
+
+  /** Appends a pattern to the .gitignore at the top of the repository (once). */
+  async ignore(pattern: string): Promise<void> {
+    const p = pattern.trim()
+    if (!p || /[\n\r]/.test(p)) throw new Error('Ungültiges Muster.')
+    const file = join(this.info.path, '.gitignore')
+    const old = await readFile(file, 'utf8').catch(() => '')
+    if (old.split(/\r?\n/).some((l) => l.trim() === p)) return
+    await writeFile(file, old + (old && !old.endsWith('\n') ? '\n' : '') + p + '\n')
+  }
+
+  // ---- bisect -------------------------------------------------------------------
+
+  private async exists(p: string): Promise<boolean> {
+    return access(join(this.gitDir, p)).then(() => true, () => false)
+  }
+
+  /** Where a running bisect stands; null when none runs. */
+  async bisect(): Promise<BisectInfo | null> {
+    if (!(await this.exists('BISECT_START'))) return null
+    const refs = await this.g.raw(['for-each-ref', '--format=%(objectname)%1f%(refname)', 'refs/bisect'])
+    let bad: string | null = null
+    const good: string[] = []
+    const skipped: string[] = []
+    for (const l of refs.split('\n').filter(Boolean)) {
+      const [sha, ref] = l.split(US)
+      if (ref === 'refs/bisect/bad') bad = sha
+      else if (ref.startsWith('refs/bisect/good')) good.push(sha)
+      else if (ref.startsWith('refs/bisect/skip')) skipped.push(sha)
+    }
+    let candidates: string[] = []
+    if (bad && good.length) {
+      candidates = (await this.g.raw(['rev-list', bad, '--not', ...good])).split('\n').filter(Boolean)
+    }
+    const skip = new Set(skipped)
+    const open = candidates.filter((c) => !skip.has(c))
+    const found = bad && good.length && open.length === 1 && open[0] === bad ? bad : null
+    const steps = open.length > 1 ? Math.ceil(Math.log2(open.length)) : 0
+    return { bad, good, skipped, candidates, found, steps, current: (await this.snap()).head }
+  }
+
+  /** Starts a bisect: `bad` has the problem, `good` (optional) does not. */
+  async bisectStart(bad: string, good?: string): Promise<void> {
+    if (await this.operation()) throw new Error('Erst den laufenden Merge/Rebase abschließen oder abbrechen.')
+    if (await this.bisect()) throw new Error('Es läuft bereits ein Bisect.')
+    await this.g.raw(good ? ['bisect', 'start', bad, good] : ['bisect', 'start', bad])
+  }
+
+  /** Marks a commit (default: the checked-out one); git then checks out the next one to test. */
+  async bisectMark(what: 'good' | 'bad' | 'skip', hash?: string): Promise<void> {
+    if (!(await this.bisect())) throw new Error('Es läuft kein Bisect.')
+    await this.g.raw(hash ? ['bisect', what, hash] : ['bisect', what])
+  }
+
+  async bisectReset(): Promise<void> {
+    await this.g.raw(['bisect', 'reset'])
+  }
+
+  // ---- pickaxe search ---------------------------------------------------------------
+
+  /** Commits that added or removed `term` (-S) or changed lines matching a regex (-G). */
+  async pickaxe(term: string, mode: PickaxeMode, all: boolean, limit = 500): Promise<Commit[]> {
+    if (!term) return []
+    if (!(await this.hasHead())) return []
+    const args = ['log', `--format=${LOG_FORMAT}`, '--date-order', `-n${limit}`, mode === 'regex' ? `-G${term}` : `-S${term}`]
+    if (mode === 'regex') args.push('--extended-regexp')
+    args.push(...(all ? ['--branches', '--remotes', '--tags', 'HEAD'] : ['HEAD']))
+    return parseLog(await this.g.raw(args))
+  }
+
+  // ---- images ------------------------------------------------------------------------
+
+  /** Both versions of an image file as base64 (null where the file does not exist). */
+  async imagePair(src: DiffSource): Promise<ImagePair> {
+    const MAX = 25_000_000
+    const blob = async (spec: string): Promise<Buffer | null> => {
+      try {
+        const size = Number((await this.g.raw(['cat-file', '-s', spec])).trim())
+        if (size > MAX) throw new Error('Das Bild ist zu groß für die Vorschau.')
+        return await this.g.showBuffer([spec])
+      } catch (e) {
+        if (String(e).includes('zu groß')) throw e
+        return null
+      }
+    }
+    const work = async (path: string): Promise<Buffer | null> => {
+      const full = this.safePath(path)
+      const st = await stat(full).catch(() => null)
+      if (!st || !st.isFile()) return null
+      if (st.size > MAX) throw new Error('Das Bild ist zu groß für die Vorschau.')
+      return readFile(full)
+    }
+    let before: Buffer | null = null
+    let after: Buffer | null = null
+    if (src.kind === 'commit') {
+      const d = await this.commitDetails(src.hash)
+      const f = d.files.find((x) => x.path === src.path)
+      const oldPath = f?.from ?? src.path
+      before = d.parents[0] && f?.code !== 'A' ? await blob(`${d.parents[0]}:${oldPath}`) : null
+      after = f?.code === 'D' ? null : await blob(`${src.hash}:${src.path}`)
+    } else if (src.kind === 'range') {
+      before = await blob(`${src.from}:${src.path}`)
+      after = await blob(`${src.to}:${src.path}`)
+    } else if (src.untracked) {
+      after = await work(src.path)
+    } else if (src.staged) {
+      before = (await this.hasHead()) ? await blob(`HEAD:${src.path}`) : null
+      after = await blob(`:${src.path}`)
+    } else {
+      before = await blob(`:${src.path}`)
+      after = await work(src.path)
+    }
+    const enc = (b: Buffer | null) => (b ? { base64: b.toString('base64'), size: b.length } : null)
+    return { before: enc(before), after: enc(after) }
+  }
+
+  // ---- signatures ------------------------------------------------------------------
+
+  /** Signature check per commit: G good, U good but unknown key, B bad, N none, … (see git log %G?). */
+  async signatures(hashes: string[]): Promise<Record<string, string>> {
+    if (hashes.length === 0) return {}
+    const out = await this.g.raw(['log', '--no-walk=unsorted', '--format=%H%x1f%G?%x1f%GS', ...hashes])
+    const map: Record<string, string> = {}
+    for (const l of out.split('\n').filter(Boolean)) {
+      const [h, s] = l.split(US)
+      map[h] = s
+    }
+    return map
+  }
+
+  async signer(hash: string): Promise<{ status: string; signer: string; key: string }> {
+    const out = await this.g.raw(['log', '-1', '--format=%G?%x1f%GS%x1f%GK', hash])
+    const [status, signer, key] = out.trim().split(US)
+    return { status: status ?? 'N', signer: signer ?? '', key: key ?? '' }
+  }
+
+  // ---- multiple commits ------------------------------------------------------------
+
+  /** Cherry-picks several commits in the given order (oldest first). */
+  async cherryPickMany(hashes: string[]): Promise<void> {
+    for (const h of hashes) if (await this.isMerge(h)) throw new Error('Merge-Commits lassen sich nicht zusammen mit anderen übernehmen.')
+    await this.g.raw(['cherry-pick', '--allow-empty', ...hashes])
+  }
+
+  /** Reverts several commits, newest first. */
+  async revertMany(hashes: string[]): Promise<void> {
+    for (const h of hashes) if (await this.isMerge(h)) throw new Error('Merge-Commits lassen sich nicht zusammen mit anderen revertieren.')
+    await this.g.raw(['revert', '--no-edit', ...hashes])
+  }
+
+  /** Files changed between two commits. */
+  async rangeFiles(from: string, to: string): Promise<FileChange[]> {
+    return parseNameStatusZ(await this.g.raw(['diff', '--name-status', '-z', '--find-renames', from, to]))
+  }
+
+  /** Commits of a list in history order, oldest first. */
+  async sortCommits(hashes: string[]): Promise<string[]> {
+    const out = await this.g.raw(['rev-list', '--no-walk=sorted', '--topo-order', '--reverse', ...hashes]).catch(async () =>
+      this.g.raw(['log', '--no-walk', '--format=%H', ...hashes])
+    )
+    return out.split('\n').filter(Boolean)
+  }
+
+  /** Diff of the commits not yet on the upstream, for a review before pushing. */
+  async unpushed(): Promise<{ from: string; to: string; log: string; stat: string; diff: string } | null> {
+    const up = await this.g.raw(['rev-parse', '--verify', '-q', '@{upstream}']).then((x) => x.trim(), () => '')
+    const head = (await this.snap()).head
+    if (!head) return null
+    let from = up ? (await this.mergeBase(up, 'HEAD').catch(() => up)) : ''
+    if (!from) {
+      const def = await this.defaultBranch()
+      if (!def) return null
+      from = await this.mergeBase(def, 'HEAD').catch(() => '')
+      if (!from) return null
+    }
+    if (from === head) return null
+    const t = await this.rangeText(from, head)
+    return { from, to: head, ...t }
+  }
+
+  /** Text around a line of a file at a revision (working tree when rev is omitted). */
+  async fileText(path: string, rev?: string): Promise<string> {
+    return rev ? this.g.raw(['show', `${rev}:${path}`]) : this.readWorkFile(path)
+  }
+
+  async commitText(hash: string, path?: string): Promise<{ message: string; stat: string; diff: string }> {
+    const [message, stat, diff] = await Promise.all([
+      this.g.raw(['log', '-1', '--format=%h %an, %ad%n%n%B', '--date=short', hash]),
+      this.g.raw(['show', '--stat', '--format=', hash]),
+      this.g.raw(['show', '--format=', '--no-color', '--no-ext-diff', '-m', '--first-parent', hash, ...(path ? ['--', path] : [])]),
+    ])
+    return { message, stat, diff }
+  }
+
+  // ---- git lfs -------------------------------------------------------------------------
+
+  async lfs(): Promise<LfsInfo | null> {
+    const attrs = await readFile(join(this.info.path, '.gitattributes'), 'utf8').catch(() => '')
+    const patterns = attrs
+      .split(/\r?\n/)
+      .filter((l) => /\bfilter=lfs\b/.test(l) && !l.trim().startsWith('#'))
+      .map((l) => l.trim().split(/\s+/)[0])
+    const installed = await this.g.raw(['lfs', 'version']).then(() => true, () => false)
+    if (!patterns.length && !installed) return null
+    let files = 0
+    if (installed && patterns.length) files = (await this.g.raw(['lfs', 'ls-files', '-n']).catch(() => '')).split('\n').filter(Boolean).length
+    return { installed, patterns, files }
+  }
+
+  async lfsTrack(pattern: string): Promise<void> {
+    await this.g.raw(['lfs', 'track', pattern])
+  }
+
+  async lfsPull(o: RemoteOpts = {}): Promise<void> {
+    await remoteGit(this.info.path, o).raw(['lfs', 'pull'])
+  }
+
+  /** Path of the repository's root folder joined with a relative path, checked to stay inside. */
+  fullPath(path?: string): string {
+    return path ? this.safePath(path) : this.info.path
+  }
+
   // ---- partial staging -------------------------------------------------------
 
   /**
@@ -853,4 +1115,28 @@ export async function setGlobalIdentity(name: string, email: string): Promise<vo
   const g = simpleGit()
   await g.raw(['config', ...identityScope(), 'user.name', n])
   await g.raw(['config', ...identityScope(), 'user.email', e])
+}
+
+// ---- commit signing ----------------------------------------------------------
+
+/** Whether commits are signed, with which format and key (global git config). */
+export async function signingConfig(): Promise<SigningConfig> {
+  const g = simpleGit()
+  const get = (key: string) => g.raw(['config', ...identityScope(), '--get', key]).then((o) => o.trim(), () => '')
+  const [sign, tag, format, key] = await Promise.all([get('commit.gpgsign'), get('tag.gpgsign'), get('gpg.format'), get('user.signingkey')])
+  return { commits: sign === 'true', tags: tag === 'true', format: format === 'ssh' ? 'ssh' : format === 'x509' ? 'x509' : 'openpgp', key }
+}
+
+export async function setSigningConfig(c: SigningConfig): Promise<void> {
+  const g = simpleGit()
+  const set = (key: string, value: string) =>
+    value ? g.raw(['config', ...identityScope(), key, value]) : g.raw(['config', ...identityScope(), '--unset', key]).catch(() => '')
+  if (!['openpgp', 'ssh', 'x509'].includes(c.format)) throw new Error('Ungültiges Format.')
+  const key = String(c.key ?? '').trim()
+  if (/[\n\r]/.test(key)) throw new Error('Ungültiger Schlüssel.')
+  if (c.commits && !key && c.format === 'ssh') throw new Error('Für SSH-Signaturen bitte den Pfad zum öffentlichen Schlüssel angeben.')
+  await set('gpg.format', c.format === 'openpgp' ? '' : c.format)
+  await set('user.signingkey', key)
+  await set('commit.gpgsign', c.commits ? 'true' : '')
+  await set('tag.gpgsign', c.tags ? 'true' : '')
 }

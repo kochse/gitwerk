@@ -29,6 +29,100 @@ export interface StatusInfo {
   operation: Operation
   /** Label of the action "Rückgängig" would undo */
   undo: string | null
+  /** a running `git bisect` */
+  bisect: BisectInfo | null
+}
+
+export interface BisectInfo {
+  /** commit marked bad (has the problem) */
+  bad: string | null
+  /** commits marked good */
+  good: string[]
+  skipped: string[]
+  /** commits that may still be the first bad one (bad included) */
+  candidates: string[]
+  /** the first bad commit, once found */
+  found: string | null
+  /** roughly how many more tests */
+  steps: number
+  /** the checked-out commit */
+  current: string | null
+}
+
+export type PullMode = 'ff' | 'rebase' | 'merge'
+export type PickaxeMode = 'string' | 'regex'
+
+export interface ImageBlob {
+  base64: string
+  size: number
+}
+export interface ImagePair {
+  before: ImageBlob | null
+  after: ImageBlob | null
+}
+
+export interface LfsInfo {
+  /** the git-lfs command is available */
+  installed: boolean
+  /** patterns tracked in .gitattributes */
+  patterns: string[]
+  /** number of files stored in LFS */
+  files: number
+}
+
+export interface SigningConfig {
+  /** commit.gpgsign */
+  commits: boolean
+  /** tag.gpgsign */
+  tags: boolean
+  format: 'openpgp' | 'ssh' | 'x509'
+  /** user.signingkey (key id or path to an SSH public key) */
+  key: string
+}
+
+export type EditorChoice = 'system' | 'vscode' | 'cursor' | 'zed' | 'sublime' | 'webstorm' | 'idea' | 'custom'
+export type TerminalChoice = 'auto' | 'terminal' | 'iterm' | 'warp' | 'ghostty' | 'wt' | 'powershell' | 'cmd' | 'custom'
+export type Language = 'de' | 'en'
+
+export interface ToolSettings {
+  editor: EditorChoice
+  /** command for editor = custom, e.g. "nvim-qt" */
+  editorCommand: string
+  terminal: TerminalChoice
+  /** command for terminal = custom; runs in the repository folder */
+  terminalCommand: string
+}
+
+export type ReviewSeverity = 'error' | 'warning' | 'info'
+export interface ReviewFinding {
+  path: string
+  /** line in the new version of the file; 0 = the file as a whole */
+  line: number
+  severity: ReviewSeverity
+  message: string
+  /** found by the local secret scan, not by Claude */
+  local?: boolean
+}
+export interface ReviewScope {
+  kind: 'staged' | 'unpushed'
+  /** for unpushed: the compared commits */
+  from?: string
+  to?: string
+}
+export type AiReviewResult =
+  | { summary: string; findings: ReviewFinding[]; scope: ReviewScope; truncated: boolean }
+  | { needKey: true; invalid: boolean; findings?: ReviewFinding[] }
+
+export type ExplainSpec =
+  | { kind: 'line'; path: string; line: number; hash: string; /** blame target; working tree when omitted */ rev?: string }
+  | { kind: 'commit'; hash: string }
+  | { kind: 'error'; message: string; action: string }
+
+export interface NewPullRequest {
+  title: string
+  body: string
+  base: string
+  draft: boolean
 }
 
 export type AiCommitResult =
@@ -106,6 +200,7 @@ export interface RefsInfo {
 export type DiffSource =
   | { kind: 'working'; path: string; staged: boolean; untracked: boolean }
   | { kind: 'commit'; hash: string; path: string }
+  | { kind: 'range'; from: string; to: string; path: string }
 
 export interface Tabs {
   tabs: RepoInfo[]
@@ -201,6 +296,8 @@ export interface GitHubInfo {
   current: PullRequest | null
   /** where "PR erstellen" leads; null on the default branch or without a pushed branch */
   compareUrl: string | null
+  /** the repository's default branch (main), for new pull requests */
+  defaultBranch: string | null
   /** checks of HEAD */
   checks: ChecksInfo | null
   error: string | null
@@ -215,6 +312,9 @@ export interface AppSettings {
   githubToken: 'stored' | 'gh' | 'none'
   /** global git identity ("" when not set) */
   identity: { name: string; email: string }
+  signing: SigningConfig
+  tools: ToolSettings
+  language: Language
 }
 
 export interface GitApi {
@@ -287,8 +387,36 @@ export interface GitApi {
   setZoom(value: number): Promise<Result<null>>
   /** writes user.name / user.email to the global git config */
   setGitIdentity(name: string, email: string): Promise<Result<null>>
-  pull(): Promise<Result<null>>
-  push(): Promise<Result<null>>
+  pull(mode?: PullMode): Promise<Result<null>>
+  /** force: --force-with-lease */
+  push(force?: boolean): Promise<Result<null>>
+  pushTags(name: string | null): Promise<Result<null>>
+  deleteRemoteTag(name: string): Promise<Result<null>>
+  deleteRemoteBranch(name: string): Promise<Result<null>>
+  openInEditor(path?: string): Promise<Result<null>>
+  openTerminal(): Promise<Result<null>>
+  showInFolder(path?: string): Promise<Result<null>>
+  setTools(t: ToolSettings): Promise<Result<null>>
+  ignore(pattern: string): Promise<Result<null>>
+  bisectStart(bad: string, good?: string): Promise<Result<null>>
+  bisectMark(what: 'good' | 'bad' | 'skip', hash?: string): Promise<Result<null>>
+  bisectReset(): Promise<Result<null>>
+  pickaxe(term: string, mode: PickaxeMode, all: boolean): Promise<Result<Commit[]>>
+  imagePair(src: DiffSource): Promise<Result<ImagePair>>
+  signatures(hashes: string[]): Promise<Result<Record<string, string>>>
+  signer(hash: string): Promise<Result<{ status: string; signer: string; key: string }>>
+  setSigning(c: SigningConfig): Promise<Result<null>>
+  cherryPickMany(hashes: string[]): Promise<Result<null>>
+  revertMany(hashes: string[]): Promise<Result<null>>
+  rangeFiles(from: string, to: string): Promise<Result<FileChange[]>>
+  sortCommits(hashes: string[]): Promise<Result<string[]>>
+  aiReview(kind: 'staged' | 'unpushed'): Promise<Result<AiReviewResult>>
+  aiExplain(spec: ExplainSpec): Promise<Result<AiTextResult>>
+  createPullRequest(pr: NewPullRequest): Promise<Result<PullRequest>>
+  lfs(): Promise<Result<LfsInfo | null>>
+  lfsTrack(pattern: string): Promise<Result<null>>
+  lfsPull(): Promise<Result<null>>
+  setLanguage(lang: Language): Promise<Result<null>>
   stash(message: string): Promise<Result<null>>
   stashApply(index: number, pop: boolean): Promise<Result<null>>
   stashDrop(index: number): Promise<Result<null>>
