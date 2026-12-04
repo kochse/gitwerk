@@ -329,6 +329,19 @@
     return () => window.removeEventListener('keydown', onKey)
   })
 
+  // Side panels can be hidden (⌘B left, ⌥⌘B right); remembered across starts.
+  let showLeft = $state(localStorage.getItem('gitwerk.showLeft') !== '0')
+  let showRight = $state(localStorage.getItem('gitwerk.showRight') !== '0')
+  function toggleLeft() {
+    showLeft = !showLeft
+    localStorage.setItem('gitwerk.showLeft', showLeft ? '1' : '0')
+  }
+  function toggleRight() {
+    showRight = !showRight
+    localStorage.setItem('gitwerk.showRight', showRight ? '1' : '0')
+  }
+  const mainCols = $derived(`${showLeft ? '230px ' : ''}minmax(0, 1fr)${showRight ? ' 440px' : ''}`)
+
   // ⌘K / Ctrl+K: command palette. Arrow keys / j k move through the history or the file list,
   // Enter opens the first file of a commit, S stages or unstages the selected file.
   const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen))
@@ -338,6 +351,12 @@
       if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         if (!prompt && !rebase && !split && !textOut) palette = !palette
+        return
+      }
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'b' && repo && !modalOpen) {
+        e.preventDefault()
+        if (e.altKey) toggleRight()
+        else toggleLeft()
         return
       }
       if (mod || e.altKey || !repo || modalOpen || conflict) return
@@ -831,6 +850,8 @@
     ]
     if (repo) {
       list.push(
+        { group: A, label: showLeft ? 'Linkes Panel ausblenden' : 'Linkes Panel einblenden', hint: isMac ? '⌘B' : 'Strg+B', run: toggleLeft },
+        { group: A, label: showRight ? 'Rechtes Panel ausblenden' : 'Rechtes Panel einblenden', hint: isMac ? '⌥⌘B' : 'Strg+Alt+B', run: toggleRight },
         { group: A, label: 'Fetch', hint: 'alle Remotes', run: fetchNow },
         { group: A, label: 'Pull', run: pullNow },
         { group: A, label: 'Push', run: pushNow },
@@ -1123,6 +1144,14 @@
       {#if busy}<span class="spin" title={busy}></span>{/if}
       <div class="spacer"></div>
       {@render progressPill()}
+      <span class="panel-toggles">
+        <button class="btn icon-only" class:on={showLeft} onclick={toggleLeft} title="Linkes Panel {showLeft ? 'ausblenden' : 'einblenden'} ({isMac ? '⌘' : 'Strg+'}B)" aria-label="Linkes Panel">
+          <svg width="16" height="14" viewBox="0 0 16 14"><rect x="0.75" y="0.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><rect x="2.5" y="2.5" width="4" height="9" rx="1" fill="currentColor" opacity={showLeft ? 1 : 0.25} /></svg>
+        </button>
+        <button class="btn icon-only" class:on={showRight} onclick={toggleRight} title="Rechtes Panel {showRight ? 'ausblenden' : 'einblenden'} ({isMac ? '⌥⌘' : 'Strg+Alt+'}B)" aria-label="Rechtes Panel">
+          <svg width="16" height="14" viewBox="0 0 16 14"><rect x="0.75" y="0.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><rect x="9.5" y="2.5" width="4" height="9" rx="1" fill="currentColor" opacity={showRight ? 1 : 0.25} /></svg>
+        </button>
+      </span>
       <button class="btn icon-only" onclick={() => (palette = true)} title="Befehlspalette ({isMac ? '⌘' : 'Strg+'}K)">⌘K</button>
       <button class="btn" disabled={!!busy || !status?.undo} onclick={undo} title={status?.undo ? `Rückgängig: ${status.undo} (${isMac ? '⌘' : 'Strg+'}Z)` : 'Nichts zum Rückgängigmachen'}>
         ↶ Rückgängig
@@ -1153,7 +1182,8 @@
       </div>
     {/if}
 
-    <div class="main">
+    <div class="main" style:grid-template-columns={mainCols}>
+      {#if showLeft}
       <Sidebar
         onReflog={() => (reflogOpen = true)}
         {refs}
@@ -1180,6 +1210,7 @@
         onPull={(pr) => openUrl(pr.url)}
         onPullMenu={pullMenu}
       />
+      {/if}
 
       <section class="hist">
         <div class="toolbar">
@@ -1240,6 +1271,7 @@
         {/if}
       </section>
 
+      {#if showRight}
       <section class="detail">
         <div class="tabs">
           <button class:on={tab === 'changes'} onclick={() => setTab('changes')}>
@@ -1287,6 +1319,7 @@
           {/if}
         {/if}
       </section>
+      {/if}
     </div>
 
     <div class="status">

@@ -142,7 +142,12 @@ select.btn { appearance: none; padding-right: 22px; background-image: linear-gra
 .st.U { background: var(--red-bg); color: var(--red) }
 .diff { flex: 1; overflow: auto; border-top: 1px solid var(--line); background: var(--bg); min-height: 0; user-select: text }
 .dh { position: sticky; top: 0; left: 0; z-index: 1; padding: 8px 12px; color: var(--dim); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; background: var(--panel); font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif; font-size: 13px }
+/* Narrow panes: the buttons wrap onto a second row and a long path is shortened, nothing sticks out. */
+.dh { flex-wrap: wrap; row-gap: 6px; box-sizing: border-box; max-width: 100%; overflow: hidden }
+.dh > * { flex: none; white-space: nowrap }
+.dh > .spacer { flex: 1 }
 .dh-title { color: var(--text); font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 12.5px }
+.dh > .dh-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left }
 .dh-sub { font-size: 11px; padding: 1px 7px; border-radius: 4px; background: var(--panel2); border: 1px solid var(--line) }
 .diff-overlay { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; background: var(--bg) }
 .diff-overlay .diff { border-top: 0 }
@@ -380,3 +385,8 @@ textarea.input { height: 58px; resize: none }
 .rl-lost { display: inline-block; font-size: 10.5px; padding: 0 6px; margin-right: 6px; border-radius: 8px; background: color-mix(in srgb, var(--yellow) 25%, transparent); color: var(--text-strong) }
 .rl-acts { display: flex; justify-content: flex-end; gap: 4px; opacity: 0 }
 .rl-row:hover .rl-acts, .rl-deleted .rl-acts { opacity: 1 }
+
+/* Show / hide the side panels */
+.panel-toggles { display: flex; gap: 4px }
+.panel-toggles .btn { color: var(--dim); display: inline-flex; align-items: center; justify-content: center }
+.panel-toggles .btn.on { color: var(--text) }
