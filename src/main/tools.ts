@@ -1,5 +1,8 @@
 import { shell } from 'electron'
 import { spawn } from 'node:child_process'
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { EditorChoice, TerminalChoice, ToolSettings } from '../shared/types'
 import { tr } from '../shared/i18n'
 
@@ -80,34 +83,58 @@ export async function openInEditor(t: ToolSettings, target: string, root: string
   }
 }
 
-/** Opens a terminal in the repository folder. */
-export async function openTerminal(t: ToolSettings, dir: string): Promise<void> {
+/** Quotes a word for a POSIX shell. */
+const shQuote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
+
+/**
+ * macOS terminals cannot be told what to run with `open -a`, but they all run a `.command`
+ * script: write one that changes into the folder and runs the command.
+ */
+function commandScript(dir: string, command: string[]): string {
+  const folder = join(tmpdir(), 'gitwerk-terminal')
+  mkdirSync(folder, { recursive: true })
+  const file = join(folder, `${command[0].replace(/\W/g, '') || 'run'}-${Date.now()}.command`)
+  writeFileSync(file, `#!/bin/sh\ncd ${shQuote(dir)} || exit 1\nrm -f ${shQuote(file)}\nexec ${command.map(shQuote).join(' ')}\n`)
+  chmodSync(file, 0o755)
+  return file
+}
+
+/**
+ * Opens a terminal in the repository folder; with `command` (e.g. `claude --resume <id>`)
+ * the terminal runs it there. With a custom terminal command the words are appended.
+ */
+export async function openTerminal(t: ToolSettings, dir: string, command?: string[]): Promise<void> {
+  const run = command?.length ? command : null
   if (t.terminal === 'custom') {
     const [cmd, ...args] = splitCommand(t.terminalCommand)
     if (!cmd) throw new Error(tr('Kein Terminal-Befehl eingestellt (Einstellungen → Werkzeuge).'))
-    return launch(cmd, args, dir).catch(() => {
+    return launch(cmd, [...args, ...(run ?? [])], dir).catch(() => {
       throw new Error(tr('Das Terminal „{cmd}“ ließ sich nicht starten.', { cmd }))
     })
   }
   if (process.platform === 'darwin') {
     const app = MAC_TERMINALS[t.terminal] ?? 'Terminal'
-    return launch('open', ['-a', app, dir])
+    return launch('open', ['-a', app, run ? commandScript(dir, run) : dir])
   }
   if (process.platform === 'win32') {
-    if (t.terminal === 'cmd') return launch('cmd.exe', ['/c', 'start', '""', '/D', dir, 'cmd.exe'], dir)
-    if (t.terminal === 'powershell') return launch('cmd.exe', ['/c', 'start', '""', '/D', dir, 'powershell.exe'], dir)
+    const line = run ? run.map((x) => (/[\s&()^]/.test(x) ? `"${x}"` : x)).join(' ') : ''
+    const cmdExe = run ? ['cmd.exe', '/k', line] : ['cmd.exe']
+    const ps = run ? ['powershell.exe', '-NoExit', '-Command', line] : ['powershell.exe']
+    if (t.terminal === 'cmd') return launch('cmd.exe', ['/c', 'start', '""', '/D', dir, ...cmdExe], dir)
+    if (t.terminal === 'powershell') return launch('cmd.exe', ['/c', 'start', '""', '/D', dir, ...ps], dir)
     // Windows Terminal, else PowerShell
-    return launch('wt.exe', ['-d', dir], dir).catch(() => launch('cmd.exe', ['/c', 'start', '""', '/D', dir, 'powershell.exe'], dir))
+    return launch('wt.exe', ['-d', dir, ...(run ? ['cmd.exe', '/k', line] : [])], dir).catch(() => launch('cmd.exe', ['/c', 'start', '""', '/D', dir, ...ps], dir))
   }
   // Linux: the usual terminal emulators, the first that starts wins
+  const r = run ?? []
   const tries: [string, string[]][] = [
-    ['x-terminal-emulator', []],
-    ['gnome-terminal', [`--working-directory=${dir}`]],
-    ['konsole', ['--workdir', dir]],
-    ['xfce4-terminal', [`--working-directory=${dir}`]],
-    ['kitty', ['--directory', dir]],
-    ['alacritty', ['--working-directory', dir]],
-    ['xterm', []],
+    ['x-terminal-emulator', run ? ['-e', ...r] : []],
+    ['gnome-terminal', [`--working-directory=${dir}`, ...(run ? ['--', ...r] : [])]],
+    ['konsole', ['--workdir', dir, ...(run ? ['-e', ...r] : [])]],
+    ['xfce4-terminal', [`--working-directory=${dir}`, ...(run ? ['-x', ...r] : [])]],
+    ['kitty', ['--directory', dir, ...r]],
+    ['alacritty', ['--working-directory', dir, ...(run ? ['-e', ...r] : [])]],
+    ['xterm', run ? ['-e', ...r] : []],
   ]
   for (const [cmd, args] of tries) {
     try {

@@ -303,10 +303,14 @@ export interface ShipEntry {
   time: number
 }
 
-/** A Claude Code /ship run for one repository, as the main process sees it. */
+/** What a Claude Code run does: /ship, /steward or fix the failed CI check. */
+export type ShipCommand = 'ship' | 'steward' | 'fixci'
+
+/** A Claude Code /ship (or /steward, CI fix) run for one repository, as the main process sees it. */
 export interface ShipState {
   path: string
   branch: string | null
+  command: ShipCommand
   running: boolean
   startedAt: number
   endedAt: number | null
@@ -317,6 +321,8 @@ export interface ShipState {
   outcome: 'success' | 'error' | 'stopped' | null
   costUsd: number | null
   sessionId: string | null
+  /** loaded after a restart: the run was still going when Gitwerk quit */
+  interrupted?: boolean
 }
 
 export interface BlameLine {
@@ -657,8 +663,12 @@ export interface GitApi {
   onCommand(cb: (name: string) => void): () => void
   /** a Claude Code /ship run changed (any repository) */
   onShip(cb: (s: ShipState) => void): () => void
-  /** starts `claude -p "/ship"` in the current repository */
-  shipStart(): Promise<Result<ShipState>>
+  /** starts `claude -p "/ship"` (or /steward, the CI fix) in the current repository */
+  shipStart(command?: ShipCommand): Promise<Result<ShipState>>
+  /** continues the last run with `claude -p --resume`, optionally with a message to Claude */
+  shipResume(message?: string): Promise<Result<ShipState>>
+  /** opens the terminal with `claude --resume <session>` in the repository folder */
+  shipResumeInTerminal(): Promise<Result<null>>
   shipStop(): Promise<Result<null>>
   /** the last /ship run of the current repository, if any */
   shipState(): Promise<Result<ShipState | null>>
