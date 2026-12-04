@@ -7,8 +7,6 @@
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
-    "postinstall": "node scripts/dev-app-name.mjs",
-    "predev": "node scripts/dev-app-name.mjs",
     "dev": "electron-vite dev",
     "start": "electron-vite preview",
     "build": "electron-vite build",
