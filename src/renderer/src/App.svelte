@@ -4,6 +4,8 @@
     AiSplitResult,
     BranchInfo,
     ChecksInfo,
+    DeletedBranch,
+    ReflogEntry,
     Commit,
     CommitDetails,
     DiffSource,
@@ -30,6 +32,7 @@
   import FileView from './components/FileView.svelte'
   import SplitModal from './components/SplitModal.svelte'
   import TextModal from './components/TextModal.svelte'
+  import ReflogModal from './components/ReflogModal.svelte'
   import History from './components/History.svelte'
   import Sidebar from './components/Sidebar.svelte'
   import DiffView from './components/DiffView.svelte'
@@ -39,7 +42,7 @@
   import PromptModal, { type PromptSpec } from './components/PromptModal.svelte'
   import ContextMenu, { type MenuItem, type MenuSpec } from './components/ContextMenu.svelte'
   import ConflictView from './components/ConflictView.svelte'
-  import { drag, type DragBranch } from './dnd.svelte'
+  import { drag, isCommit, type DragSource } from './dnd.svelte'
   import { cycleTheme, setTheme, theme, THEME_LABEL } from './theme.svelte'
   import type { FileKey } from './components/types'
 
@@ -81,6 +84,7 @@
   let fileView = $state.raw<{ path: string; mode: 'history' | 'blame' } | null>(null)
   let split = $state.raw<Extract<AiSplitResult, { commits: SplitCommit[] }> | null>(null)
   let splitting = $state(false)
+  let reflogOpen = $state(false)
   let textOut = $state.raw<{ title: string; text: string; hint?: string } | null>(null)
   let worktrees = $state.raw<Worktree[]>([])
   let submodules = $state.raw<Submodule[]>([])
@@ -99,7 +103,13 @@
   const current = $derived(status && !status.detached ? status.branch : null)
   const OP_LABEL = { merge: 'Merge', rebase: 'Rebase', 'cherry-pick': 'Cherry-Pick', revert: 'Revert' } as const
   const stageMode = $derived(
-    file?.src.kind === 'working' && !file.src.untracked ? (file.src.staged ? ('staged' as const) : ('unstaged' as const)) : null
+    file?.src.kind !== 'working'
+      ? null
+      : file.src.untracked
+        ? ('untracked' as const)
+        : file.src.staged
+          ? ('staged' as const)
+          : ('unstaged' as const)
   )
   const diffSubtitle = $derived(
     !file ? '' : file.key.kind === 'working' ? (file.key.staged ? 'Staged' : 'Arbeitsverzeichnis') : `Commit ${file.key.hash.slice(0, 7)}`
@@ -321,7 +331,7 @@
 
   // ⌘K / Ctrl+K: command palette. Arrow keys / j k move through the history or the file list,
   // Enter opens the first file of a commit, S stages or unstages the selected file.
-  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut))
+  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen))
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = isMac ? e.metaKey : e.ctrlKey
@@ -366,10 +376,10 @@
     scrollTo = { hash: next.hash, n: (scrollTo?.n ?? 0) + 1, nearest: true }
   }
 
-  // While a branch is dragged, a hint follows the cursor
+  // While a branch or commit is dragged, a hint follows the cursor
   $effect(() => {
     const move = (e: DragEvent) => {
-      if (!drag.branch) return
+      if (!drag.branch && !drag.commit) return
       drag.x = e.clientX
       drag.y = e.clientY
     }
@@ -491,6 +501,44 @@
     scrollTo = { hash, n: (scrollTo?.n ?? 0) + 1 }
   }
 
+  // ---- Zeitmaschine (reflog) ----
+  const reflogActions = {
+    load: () => unwrap(api.reflog()),
+    onRestore: (b: DeletedBranch) => {
+      reflogOpen = false
+      run('Branch…', () => unwrap(api.createBranch(b.name, false, b.hash)), `Branch ${b.name} wiederhergestellt`)
+    },
+    onBranch: (e: ReflogEntry) => {
+      reflogOpen = false
+      prompt = {
+        title: `Branch auf ${e.hash.slice(0, 7)} erstellen`,
+        placeholder: 'z. B. rettung/alter-stand',
+        okLabel: 'Erstellen',
+        checkbox: 'Direkt auschecken',
+        onSubmit: (name, co) => run('Branch…', () => unwrap(api.createBranch(name, co, e.hash)), `Branch ${name} erstellt`),
+      }
+    },
+    onCheckout: (e: ReflogEntry) => {
+      reflogOpen = false
+      run('Checkout…', () => unwrap(api.checkoutCommit(e.hash)), `${e.hash.slice(0, 7)} ausgecheckt`)
+    },
+    onReset: async (e: ReflogEntry) => {
+      const target = current ? `„${current}“` : 'HEAD'
+      const ok = await api.confirm(
+        `${target} auf ${e.hash.slice(0, 7)} zurücksetzen?`,
+        'Nicht committete Änderungen gehen verloren (reset --hard). Mit „Rückgängig“ lässt sich der Branch zurückholen.',
+        'Zurücksetzen'
+      )
+      if (!ok) return
+      reflogOpen = false
+      run('Reset…', () => unwrap(api.reset(e.hash, 'hard')), `Auf ${e.hash.slice(0, 7)} zurückgesetzt`)
+    },
+    onShow: (hash: string) => {
+      reflogOpen = false
+      selectAndShow(hash)
+    },
+  }
+
   function selectAndShow(hash: string) {
     onSelectCommit(hash)
     scrollTo = { hash, n: (scrollTo?.n ?? 0) + 1 }
@@ -576,7 +624,9 @@
       const ok = await api.confirm(`${what} verwerfen?`, 'Die Änderungen gehen verloren.', 'Verwerfen')
       if (!ok) return
     }
-    run('Übernehme…', () => unwrap(api.applyPatch(patch, mode)))
+    const ok = await run('Übernehme…', () => unwrap(api.applyPatch(patch, mode)))
+    // Staging lines of a new file makes git track it: the rest is now a normal unstaged change.
+    if (ok && file?.src.kind === 'working' && file.src.untracked) file = { ...file, src: { ...file.src, untracked: false } }
   }
 
   const resolve = (path: string, side: 'ours' | 'theirs') =>
@@ -786,6 +836,7 @@
         { group: A, label: 'Push', run: pushNow },
         { group: A, label: 'Neuer Branch…', run: newBranch },
         { group: A, label: 'Änderungen stashen…', run: stash },
+        { group: A, label: 'Zeitmaschine (Reflog)', hint: 'verlorene Commits und gelöschte Branches', run: () => (reflogOpen = true) },
         { group: A, label: 'Rückgängig', hint: status?.undo ?? 'nichts', run: () => status?.undo && undo() },
         { group: A, label: 'Änderungen in Commits aufteilen (KI)', run: aiSplit },
         { group: A, label: 'Änderungen anzeigen', run: () => setTab('changes') },
@@ -954,7 +1005,23 @@
   }
 
   // Dropping branch A onto branch B offers what GitKraken offers.
-  function branchDrop(src: DragBranch, target: string, e: DragEvent) {
+  function branchDrop(src: DragSource, target: string, e: DragEvent) {
+    if (isCommit(src)) {
+      const short = src.hash.slice(0, 7)
+      menu = {
+        x: e.clientX,
+        y: e.clientY,
+        items: [
+          { heading: `${short} → ${target}` },
+          {
+            label: `Commit ${short} in „${target}“ übernehmen (Cherry-pick)`,
+            disabled: rewriting,
+            action: () => run('Cherry-Pick…', () => unwrap(api.cherryPickTo(src.hash, target)), `${short} in ${target} übernommen`),
+          },
+        ],
+      }
+      return
+    }
     const items: MenuItem[] = [
       { heading: `${src.name} → ${target}` },
       {
@@ -1088,6 +1155,7 @@
 
     <div class="main">
       <Sidebar
+        onReflog={() => (reflogOpen = true)}
         {refs}
         {changeCount}
         {tab}
@@ -1236,7 +1304,15 @@
   {#if prompt}
     <PromptModal spec={prompt} onClose={() => (prompt = null)} />
   {/if}
-  {#if drag.branch && (drag.x || drag.y)}
+  {#if drag.commit && (drag.x || drag.y)}
+    <div class="drag-hint" class:ok={!!drag.over} style:left="{drag.x + 18}px" style:top="{drag.y + 16}px">
+      {#if drag.over}
+        <div><b>{drag.commit.hash.slice(0, 7)}</b> → <b>{drag.over}</b></div><span>Loslassen: Cherry-pick</span>
+      {:else}
+        <b>{drag.commit.hash.slice(0, 7)}</b><span>Auf einen lokalen Branch ziehen zum Cherry-picken</span>
+      {/if}
+    </div>
+  {:else if drag.branch && (drag.x || drag.y)}
     <div class="drag-hint" class:ok={!!drag.over} style:left="{drag.x + 18}px" style:top="{drag.y + 16}px">
       {#if drag.over}
         <div><b>{drag.branch.name}</b> → <b>{drag.over}</b></div><span>Loslassen: mergen{drag.branch.remote ? '' : ' oder rebasen'}</span>
@@ -1257,6 +1333,9 @@
   {/if}
   {#if split}
     <SplitModal commits={split.commits} items={split.items} truncated={split.truncated} onSubmit={applySplit} onClose={() => (split = null)} />
+  {/if}
+  {#if reflogOpen}
+    <ReflogModal {...reflogActions} onClose={() => (reflogOpen = false)} />
   {/if}
   {#if textOut}
     <TextModal title={textOut.title} text={textOut.text} hint={textOut.hint} onCopy={(t) => copy(t, 'Text')} onClose={() => (textOut = null)} />

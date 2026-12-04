@@ -9,8 +9,8 @@
     subtitle?: string
     diff: string | null
     loading: boolean
-    /** Enables hunk/line staging: 'unstaged' = working tree, 'staged' = index */
-    stageMode?: 'unstaged' | 'staged' | null
+    /** Enables hunk/line staging: 'unstaged' = working tree, 'staged' = index, 'untracked' = new file (stage only) */
+    stageMode?: 'unstaged' | 'staged' | 'untracked' | null
     onPatch?: (patch: string, mode: PatchMode, what: string) => void
     onClose?: () => void
     /** opens history / blame of the file */
@@ -66,7 +66,33 @@
     anchor = null
   })
 
+  // Drag-select: press on a line and move over others with the button held.
+  // A plain click (no movement) still goes through toggle().
+  let dragSel: 'add' | 'remove' | null = null
+  let dragStart: number | null = null
+  let moved = false
+  function down(idx: number, e: MouseEvent) {
+    if (e.button !== 0 || e.shiftKey) return
+    e.preventDefault() // no text selection while dragging
+    dragSel = sel.has(idx) ? 'remove' : 'add'
+    dragStart = idx
+    moved = false
+  }
+  function mark(idx: number) {
+    if (dragSel === 'add') sel.add(idx)
+    else sel.delete(idx)
+  }
+  function enter(idx: number, e: MouseEvent) {
+    if (!dragSel || !(e.buttons & 1)) return (dragSel = dragStart = null)
+    if (dragStart !== null) mark(dragStart) // the first line counts once the mouse moves on
+    dragStart = null
+    moved = true
+    mark(idx)
+    anchor = idx
+  }
+
   function toggle(idx: number, e: MouseEvent) {
+    if (moved) return void (moved = false) // the end of a drag, already handled
     if (e.shiftKey && anchor !== null) {
       const from = lines.findIndex((l) => l.idx === anchor)
       const to = lines.findIndex((l) => l.idx === idx)
@@ -110,8 +136,8 @@
     <div class="selbar">
       <span>{plural(sel.size)} ausgewählt</span>
       <span class="spacer"></span>
-      {#if stageMode === 'unstaged'}
-        <button class="btn small danger" onclick={() => apply(sel, 'discard', plural(sel.size))}>Zeilen verwerfen</button>
+      {#if stageMode === 'unstaged' || stageMode === 'untracked'}
+        {#if stageMode === 'unstaged'}<button class="btn small danger" onclick={() => apply(sel, 'discard', plural(sel.size))}>Zeilen verwerfen</button>{/if}
         <button class="btn small primary" onclick={() => apply(sel, 'stage', plural(sel.size))}>Zeilen stagen</button>
       {:else}
         <button class="btn small primary" onclick={() => apply(sel, 'unstage', plural(sel.size))}>Zeilen unstagen</button>
@@ -127,8 +153,8 @@
   {/snippet}
   {#snippet hunkActs(l: DiffLine)}
     <span class="hunk-acts">
-      {#if stageMode === 'unstaged'}
-        <button class="btn small danger" onclick={() => apply(hunkLines(lines, l.hunk), 'discard', 'Hunk')}>Hunk verwerfen</button>
+      {#if stageMode === 'unstaged' || stageMode === 'untracked'}
+        {#if stageMode === 'unstaged'}<button class="btn small danger" onclick={() => apply(hunkLines(lines, l.hunk), 'discard', 'Hunk')}>Hunk verwerfen</button>{/if}
         <button class="btn small" onclick={() => apply(hunkLines(lines, l.hunk), 'stage', 'Hunk')}>Hunk stagen</button>
       {:else}
         <button class="btn small" onclick={() => apply(hunkLines(lines, l.hunk), 'unstage', 'Hunk')}>Hunk unstagen</button>
@@ -143,7 +169,7 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div class="sx-cell dl {l.kind === 'ctx' ? '' : l.kind}" class:pickable={pick} class:picked={pick && sel.has(l.idx)}
-        onclick={(e) => pick && toggle(l.idx, e)}>
+        onclick={(e) => pick && toggle(l.idx, e)} onmousedown={(e) => pick && down(l.idx, e)} onmouseenter={(e) => pick && enter(l.idx, e)}>
         <span class="ln">{side === 'a' ? (l.a ?? '') : (l.b ?? '')}</span>
         {@render text(l)}
       </div>
@@ -174,7 +200,8 @@
       {:else if canStage && (l.kind === 'add' || l.kind === 'del')}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div class="dl {l.kind} pickable" class:picked={sel.has(l.idx)} onclick={(e) => toggle(l.idx, e)} title="Klicken zum Auswählen, Shift-Klick für einen Bereich">
+        <div class="dl {l.kind} pickable" class:picked={sel.has(l.idx)} onclick={(e) => toggle(l.idx, e)}
+          onmousedown={(e) => down(l.idx, e)} onmouseenter={(e) => enter(l.idx, e)} title="Klicken zum Auswählen, ziehen oder Shift-Klick für einen Bereich">
           <span class="ln">{l.a ?? ''}</span>
           <span class="ln">{l.b ?? ''}</span>
           {@render text(l)}

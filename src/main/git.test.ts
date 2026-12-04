@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { Repo } from './git.ts'
 import { buildHunkPatch, itemIds, parsePatch } from '../shared/patch.ts'
+import { buildPatch } from '../renderer/src/diff.ts'
 
 const dirs: string[] = []
 after(() => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))))
@@ -286,5 +287,72 @@ describe('splitting changes', () => {
     assert.match(t.log, /add b/)
     assert.match(t.stat, /b\.txt/)
     assert.match(t.diff, /\+b/)
+  })
+})
+
+describe('new features: untracked lines, cherry-pick by drag, reflog', () => {
+  test('stages chosen lines of an untracked file', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    await writeFile(join(dir, 'new.txt'), 'one\ntwo\nthree\nfour\n')
+    const diff = await repo.diff({ kind: 'working', path: 'new.txt', staged: false, untracked: true })
+    const raw = diff.split('\n')
+    const pick = new Set([raw.indexOf('+one'), raw.indexOf('+three')])
+    const patch = buildPatch(diff, pick, false)
+    assert.ok(patch)
+    await repo.applyPatch(patch, 'stage')
+    assert.equal(sh(dir, 'show', ':new.txt'), 'one\nthree\n')
+    assert.equal(await readFile(join(dir, 'new.txt'), 'utf8'), 'one\ntwo\nthree\nfour\n')
+    // the rest is now a normal unstaged change
+    assert.match(sh(dir, 'diff', '--', 'new.txt'), /^\+two$/m)
+  })
+
+  test('a failed new-file patch leaves the file untracked', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    await writeFile(join(dir, 'n.txt'), 'x\n')
+    const bad = 'diff --git a/n.txt b/n.txt\nnew file\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1,1 @@\n garbage\n'
+    await assert.rejects(repo.applyPatch(bad, 'stage'))
+    assert.equal(sh(dir, 'status', '--porcelain'), '?? n.txt\n')
+  })
+
+  test('cherryPickTo applies a commit on another branch', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    sh(dir, 'checkout', '-q', '-b', 'feature')
+    await writeFile(join(dir, 'f.txt'), 'f\n')
+    sh(dir, 'add', '-A')
+    sh(dir, 'commit', '-q', '-m', 'feature work')
+    const hash = sh(dir, 'rev-parse', 'HEAD').trim()
+    await repo.cherryPickTo(hash, 'main')
+    assert.equal(sh(dir, 'branch', '--show-current').trim(), 'main')
+    assert.deepEqual(subjects(dir), ['feature work', 'init'])
+  })
+
+  test('reflog finds lost commits and deleted branches', async () => {
+    const { dir, repo } = await makeRepo([
+      { msg: 'init', files: { 'a.txt': 'a\n' } },
+      { msg: 'second', files: { 'a.txt': 'b\n' } },
+    ])
+    const lost = sh(dir, 'rev-parse', 'HEAD').trim()
+    sh(dir, 'reset', '-q', '--hard', 'HEAD~1')
+    sh(dir, 'checkout', '-q', '-b', 'temp')
+    await writeFile(join(dir, 't.txt'), 't\n')
+    sh(dir, 'add', '-A')
+    sh(dir, 'commit', '-q', '-m', 'temp work')
+    const tempTip = sh(dir, 'rev-parse', 'HEAD').trim()
+    sh(dir, 'checkout', '-q', 'main')
+    sh(dir, 'branch', '-q', '-D', 'temp')
+
+    const info = await repo.reflog()
+    assert.equal(info.entries[0].action, 'checkout')
+    assert.equal(info.entries[0].selector, 'HEAD@{0}')
+    assert.ok(info.entries[0].date > 0)
+    const second = info.entries.find((e) => e.hash === lost)
+    assert.ok(second?.lost, 'reset commit is unreachable')
+    assert.ok(info.entries.filter((e) => e.lost).every((e) => e.hash === lost || e.hash === tempTip))
+    assert.deepEqual(info.deleted.map((b) => [b.name, b.hash]), [['temp', tempTip]])
+  })
+
+  test('reflog of an empty repository is empty', async () => {
+    const { repo } = await makeRepo()
+    assert.deepEqual(await repo.reflog(), { entries: [], deleted: [] })
   })
 })

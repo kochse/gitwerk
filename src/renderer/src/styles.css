@@ -363,3 +363,20 @@ textarea.input { height: 58px; resize: none }
 .dl .wd { border-radius: 3px }
 .dl.add .wd { background: var(--add-picked); color: var(--text-strong) }
 .dl.del .wd { background: var(--del-picked); color: var(--text-strong) }
+
+/* Zeitmaschine (reflog) */
+.modal.reflog { width: min(880px, 94vw); height: 80vh; max-height: 80vh }
+.rl-sec { display: flex; align-items: center; gap: 10px; padding: 0 2px }
+.rl-filter { margin-left: auto; display: flex; align-items: center; gap: 5px; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--dim); font-size: 12px }
+.rl-list { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px }
+.rl-list.rl-deleted { flex: none; max-height: 140px }
+.rl-row { display: grid; grid-template-columns: 96px 64px minmax(0, 1fr) 92px 290px; gap: 10px; align-items: center; padding: 5px 10px; border-bottom: 1px solid var(--row-line); font-size: 12.5px }
+.rl-row:last-child { border-bottom: 0 }
+.rl-row:hover { background: var(--row-hover) }
+.rl-row.lost { background: color-mix(in srgb, var(--yellow) 8%, transparent) }
+.rl-action { font-weight: 600; color: var(--text-strong) }
+.rl-branch { font-weight: 600; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.rl-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.rl-lost { display: inline-block; font-size: 10.5px; padding: 0 6px; margin-right: 6px; border-radius: 8px; background: color-mix(in srgb, var(--yellow) 25%, transparent); color: var(--text-strong) }
+.rl-acts { display: flex; justify-content: flex-end; gap: 4px; opacity: 0 }
+.rl-row:hover .rl-acts, .rl-deleted .rl-acts { opacity: 1 }

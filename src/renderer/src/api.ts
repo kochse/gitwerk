@@ -51,6 +51,8 @@ export const api: GitApi = {
   rebase: call('rebase'),
   mergeInto: call('mergeInto'),
   rebaseOnto: call('rebaseOnto'),
+  cherryPickTo: call('cherryPickTo'),
+  reflog: call('reflog'),
   abortOperation: call('abortOperation'),
   continueOperation: call('continueOperation'),
   resolveConflict: call('resolveConflict'),

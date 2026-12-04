@@ -26,6 +26,8 @@ let repo: Repo | null = null
 let watcher: FSWatcher | null = null
 let changeTimer: ReturnType<typeof setTimeout> | null = null
 
+// Tests can point the app at a separate settings folder.
+if (process.env.GITWERK_USER_DATA) app.setPath('userData', process.env.GITWERK_USER_DATA)
 const dataDir = app.getPath('userData')
 const recentFile = join(dataDir, 'recent.json')
 const settingsFile = join(dataDir, 'settings.json')
@@ -453,6 +455,17 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
         await r.restore(before)
       }
     }),
+  reflog: () => needRepo().reflog(),
+  cherryPickTo: (hash: string, target: string) =>
+    record('Cherry-Pick', async (r, before) => {
+      const t = arg(target, 'Branch')
+      const old = await r.refSha(`refs/heads/${t}`)
+      await r.cherryPickTo(arg(hash, 'Commit'), t)
+      return async (r) => {
+        await r.reset(old, 'keep')
+        await r.restore(before)
+      }
+    }),
   rebaseOnto: (branch: string, onto: string) =>
     record('Rebase', async (r, before) => {
       const b = arg(branch, 'Branch')
@@ -704,6 +717,8 @@ function createWindow(title: string) {
 
 async function start() {
   await app.whenReady()
+  // The packaged app gets its icon from build/ via electron-builder; in development set it by hand.
+  if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(join(app.getAppPath(), 'build/icon.png'))
   zoom = (await readJson<{ zoom?: number }>(settingsFile, {})).zoom ?? 1
 
   // A repository can be passed on the command line or via GITWERK_OPEN;

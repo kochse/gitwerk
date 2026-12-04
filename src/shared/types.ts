@@ -46,6 +46,35 @@ export interface Commit {
   subject: string
 }
 
+/** One movement of HEAD from `git reflog` */
+export interface ReflogEntry {
+  hash: string
+  /** HEAD@{n} */
+  selector: string
+  /** commit, checkout, reset, rebase (finish), merge feature … */
+  action: string
+  message: string
+  /** when HEAD moved (ms) */
+  date: number
+  /** subject of the commit HEAD moved to */
+  subject: string
+  /** no branch or tag contains the commit any more */
+  lost: boolean
+}
+
+/** A branch that no longer exists, found from "checkout: moving from X to Y" */
+export interface DeletedBranch {
+  name: string
+  /** where it pointed when it was last left */
+  hash: string
+  date: number
+}
+
+export interface ReflogInfo {
+  entries: ReflogEntry[]
+  deleted: DeletedBranch[]
+}
+
 export interface CommitDetails extends Commit {
   body: string
   files: FileChange[]
@@ -203,6 +232,9 @@ export interface GitApi {
   rebase(onto: string): Promise<Result<null>>
   mergeInto(source: string, target: string): Promise<Result<null>>
   rebaseOnto(branch: string, onto: string): Promise<Result<null>>
+  /** cherry-picks `hash` onto `target`, switching to it first */
+  cherryPickTo(hash: string, target: string): Promise<Result<null>>
+  reflog(): Promise<Result<ReflogInfo>>
   abortOperation(): Promise<Result<null>>
   continueOperation(): Promise<Result<null>>
   resolveConflict(path: string, side: 'ours' | 'theirs'): Promise<Result<null>>

@@ -3,7 +3,7 @@
   import type { Commit } from '../../../shared/types'
   import { layoutGraph, LANE_COLORS, type Segment } from '../graph'
   import { matchesCommit, relTime } from '../util'
-  import { canDrop, drag, dragLeave, dragOver, endDrag, startDrag, takeDrop, type DragBranch } from '../dnd.svelte'
+  import { canDrop, drag, dragLeave, dragOver, endDrag, startCommitDrag, startDrag, takeDrop, type DragBranch, type DragSource } from '../dnd.svelte'
 
   interface Props {
     commits: Commit[]
@@ -15,7 +15,7 @@
     localBranches: Set<string>
     remoteBranches: Set<string>
     onContext: (c: Commit, e: MouseEvent) => void
-    onBranchDrop: (source: DragBranch, target: string, e: DragEvent) => void
+    onBranchDrop: (source: DragSource, target: string, e: DragEvent) => void
   }
   let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop }: Props = $props()
 
@@ -97,8 +97,11 @@
     {#each visible as { c, g, index } (c.hash)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <div class="crow" class:sel={c.hash === selected} style:top="{index * ROW}px" style:--gw="{gw}px" onclick={() => onSelect(c.hash)}
+      <div class="crow" class:sel={c.hash === selected} class:dragging={drag.commit?.hash === c.hash} style:top="{index * ROW}px" style:--gw="{gw}px" onclick={() => onSelect(c.hash)}
         oncontextmenu={(e) => onContext(c, e)}
+        draggable="true"
+        ondragstart={(e) => startCommitDrag(e, { hash: c.hash, subject: c.subject })}
+        ondragend={endDrag}
       >
         <div>
           {#if showGraph}
