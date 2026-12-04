@@ -80,7 +80,7 @@
     let firstChange = -1
     for (const l of lines.slice(at + 1)) {
       if (l.startsWith('@@') || l.startsWith('diff ')) break
-      if (l.startsWith('\\')) continue
+      if (l === '' || l.startsWith('\\')) continue
       const kind = l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : 'ctx'
       if (kind !== 'ctx' && firstChange === -1) firstChange = out.length
       out.push({ kind, text: l.slice(1) })
@@ -339,7 +339,7 @@
     <div class="peek">
       <div class="peek-head"><span>{peek.path.split('/').pop()}</span><span class="dim">{tr('ab Zeile {n}', { n: peek.line })}</span></div>
       {#each peek.lines as l, i (i)}
-        <div class="peek-line {l.kind}"><span class="peek-sign">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>{#each tokenize(l.text, peek.lang) as t, j (j)}<span class={t.kind ? `sy-${t.kind}` : undefined}>{t.text}</span>{/each}</div>
+        <div class="peek-line peek-{l.kind}"><span class="peek-sign">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>{#each tokenize(l.text, peek.lang) as t, j (j)}<span class={t.kind ? `sy-${t.kind}` : undefined}>{t.text}</span>{/each}</div>
       {/each}
     </div>
   {/if}

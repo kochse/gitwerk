@@ -11,6 +11,7 @@
     "build": "electron-vite build",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
     "dist": "electron-vite build && electron-builder --publish never",
+    "install:mac": "bash scripts/install-mac.sh",
     "test": "node --test \"src/**/*.test.ts\"",
     "test:e2e": "electron-vite build && playwright test",
     "release": "electron-vite build && electron-builder --publish always"

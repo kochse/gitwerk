@@ -139,3 +139,25 @@ test('discard the changes of a file and delete a new file', async ({ start }) =>
   expect(git(repo, 'status', '--porcelain')).toBe('')
   await expect(page.locator('.toast:not(.ok)')).toHaveCount(0)
 })
+
+test('hover preview: shows the first changed lines as plain rows, not as floating menus', async ({ start }) => {
+  const repo = makeRepo('peek', (d) => {
+    write(d, 'app.txt', 'eins\nzwei\nDREI\nvier\n')
+    git(d, 'add', 'app.txt')
+  })
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+  const peek = page.locator('.peek')
+  // the list may re-render right after opening; hover again until the preview shows
+  await expect(async () => {
+    await page.mouse.move(0, 0)
+    await fileRow(page, 'app.txt', true).hover()
+    await expect(peek).toContainText('ab Zeile 1', { timeout: 1500 })
+  }).toPass({ timeout: 15000 })
+  const lines = peek.locator('.peek-line')
+  await expect(lines).toHaveCount(5)
+  await expect(lines.nth(2)).toHaveText('−drei')
+  await expect(lines.nth(3)).toHaveText('+DREI')
+  // context rows used to get the context menu's .ctx styles (fixed position, shadow)
+  for (const pos of await lines.evaluateAll((els) => els.map((e) => getComputedStyle(e).position))) expect(pos).toBe('static')
+})

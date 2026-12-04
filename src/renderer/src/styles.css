@@ -207,7 +207,7 @@ textarea.input { height: 58px; resize: none }
 .toast.ok { background: var(--add-bg); border-color: var(--ok-line); color: var(--ok-fg) }
 
 /* context menu */
-.ctx { position: fixed; z-index: 30; min-width: 220px; max-width: 420px; background: var(--popup); border: 1px solid var(--popup-line); border-radius: 8px; padding: 4px; box-shadow: 0 12px 40px var(--shadow); display: flex; flex-direction: column }
+.ctx[role="menu"] { position: fixed; z-index: 30; min-width: 220px; max-width: 420px; background: var(--popup); border: 1px solid var(--popup-line); border-radius: 8px; padding: 4px; box-shadow: 0 12px 40px var(--shadow); display: flex; flex-direction: column }
 .ctx-item { text-align: left; background: none; border: 0; padding: 5px 10px; border-radius: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .ctx-item:hover:not(:disabled) { background: var(--acc); color: var(--on-acc) }
 .ctx-item:disabled { opacity: .4 }
@@ -699,7 +699,7 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
 @keyframes slide-left { from { opacity: 0; transform: translateX(16px) } to { opacity: 1; transform: none } }
 .backdrop { animation: fade-in .12s ease-out }
 .modal { animation: pop-in .16s cubic-bezier(.2, .8, .3, 1) }
-.ctx { animation: fade-in .08s ease-out }
+.ctx[role="menu"] { animation: fade-in .08s ease-out }
 .toast { animation: slide-left .2s cubic-bezier(.2, .8, .3, 1) }
 .log-panel { animation: pop-in .14s ease-out }
 .opbar, .bisectbar, .selbar { animation: slide-down .16s ease-out }
@@ -839,8 +839,8 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
 .peek { margin: 10px 2px 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: hidden; font: 11.5px/1.65 'SF Mono', Menlo, Consolas, monospace; box-shadow: var(--card-shadow); animation: pop-in .12s ease-out }
 .peek-head { display: flex; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid var(--line); font: 500 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif }
 .peek-line { padding: 0 10px; white-space: pre; overflow: hidden; text-overflow: ellipsis; color: var(--dim) }
-.peek-line.add { background: var(--add-bg); color: var(--text) }
-.peek-line.del { background: var(--del-bg); color: var(--text) }
+.peek-line.peek-add { background: var(--add-bg); color: var(--text) }
+.peek-line.peek-del { background: var(--del-bg); color: var(--text) }
 .peek-sign { display: inline-block; width: 14px; color: var(--dim) }
 .commitbox { margin: 8px 14px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: 0 4px 18px rgba(0, 0, 0, .12); padding: 12px; gap: 6px }
 :root[data-theme="light"] .commitbox { box-shadow: 0 4px 18px rgba(16, 24, 40, .07) }
