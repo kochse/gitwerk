@@ -580,6 +580,9 @@ textarea.input { height: 58px; resize: none }
 :root[data-vibrancy] body { background: transparent }
 :root[data-vibrancy] .titlebar { background: color-mix(in srgb, var(--chrome) 80%, transparent) }
 :root[data-vibrancy] .side { background: color-mix(in srgb, var(--chrome) 72%, transparent) }
+/* dark: the glass lightens too much over a bright desktop – only a hint of it shows through */
+:root[data-vibrancy][data-theme="dark"] .titlebar { background: color-mix(in srgb, var(--chrome) 94%, transparent) }
+:root[data-vibrancy][data-theme="dark"] .side { background: color-mix(in srgb, var(--chrome) 92%, transparent) }
 :root[data-vibrancy] .main > :not(.side), :root[data-vibrancy] .welcome, :root[data-vibrancy] .status, :root[data-vibrancy] .opbar { background-color: var(--bg) }
 :root[data-vibrancy] .main > .detail { background-color: var(--panel) }
 :root[data-vibrancy] .status { background-color: var(--panel) }
