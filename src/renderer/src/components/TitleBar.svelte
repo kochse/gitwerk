@@ -105,10 +105,6 @@
 </div>
 
 <style>
-  .ship-split { display: flex; border-radius: var(--radius); box-shadow: var(--card-shadow) }
-  .ship-split .btn { box-shadow: none }
-  .ship-btn { border-radius: var(--radius) 0 0 var(--radius) }
-  .ship-more { border-radius: 0 var(--radius) var(--radius) 0; border-left: 0; padding: 0 9px; color: var(--dim) }
   .ship-btn.running { border-color: var(--acc); color: var(--acc) }
   .ship-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--acc); display: inline-block; margin-right: 6px; animation: ship-pulse 1.4s ease-in-out infinite }
   @keyframes ship-pulse { 50% { opacity: .3 } }

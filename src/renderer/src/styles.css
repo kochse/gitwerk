@@ -743,6 +743,11 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
 .cmdbar:hover { border-color: var(--line-strong); color: var(--text) }
 .cmd-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .cmdbar kbd { flex: none; font-family: inherit }
+/* split buttons in the title bar (Ship ▾, Synchronisieren ▾): one card, two halves */
+.titlebar .ship-split { display: flex; border-radius: var(--radius); box-shadow: var(--card-shadow) }
+.titlebar .ship-split .btn { box-shadow: none }
+.titlebar .ship-split .ship-btn { border-radius: var(--radius) 0 0 var(--radius) }
+.titlebar .ship-split .ship-more { border-radius: 0 var(--radius) var(--radius) 0; border-left: 0; padding: 0 9px; color: var(--dim) }
 .sync { display: flex; border-radius: var(--radius); box-shadow: var(--card-shadow) }
 .titlebar .sync .btn { box-shadow: none }
 .sync .sync-main { border-radius: var(--radius) 0 0 var(--radius) }
