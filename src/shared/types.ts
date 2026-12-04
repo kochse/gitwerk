@@ -1,4 +1,7 @@
-export type Result<T> = { ok: true; data: T } | { ok: false; error: string }
+import type { ErrorCode } from './errors'
+
+/** A failed call carries a German message; `code` says which way out the window can offer, `detail` is git's own text. */
+export type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: ErrorCode; detail?: string }
 
 export interface RepoInfo {
   path: string
@@ -203,6 +206,17 @@ export interface GitHubInfo {
   error: string | null
 }
 
+export interface AppSettings {
+  /** text size, 1 = 100 % */
+  zoom: number
+  /** an Anthropic API key is stored */
+  aiKey: boolean
+  /** GitHub token: stored in Gitwerk, from the gh CLI, or none */
+  githubToken: 'stored' | 'gh' | 'none'
+  /** global git identity ("" when not set) */
+  identity: { name: string; email: string }
+}
+
 export interface GitApi {
   openDialog(): Promise<Result<RepoInfo | null>>
   open(path: string): Promise<Result<RepoInfo>>
@@ -269,6 +283,10 @@ export interface GitApi {
   githubChecks(sha: string): Promise<Result<ChecksInfo | null>>
   setGithubToken(token: string): Promise<Result<null>>
   openUrl(url: string): Promise<Result<null>>
+  appSettings(): Promise<Result<AppSettings>>
+  setZoom(value: number): Promise<Result<null>>
+  /** writes user.name / user.email to the global git config */
+  setGitIdentity(name: string, email: string): Promise<Result<null>>
   pull(): Promise<Result<null>>
   push(): Promise<Result<null>>
   stash(message: string): Promise<Result<null>>
@@ -277,5 +295,6 @@ export interface GitApi {
   confirm(message: string, detail: string, okLabel: string): Promise<boolean>
   onChanged(cb: () => void): () => void
   onProgress(cb: (p: RemoteProgress) => void): () => void
+  onCommand(cb: (name: string) => void): () => void
   platform: string
 }

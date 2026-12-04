@@ -390,3 +390,40 @@ textarea.input { height: 58px; resize: none }
 .panel-toggles { display: flex; gap: 4px }
 .panel-toggles .btn { color: var(--dim); display: inline-flex; align-items: center; justify-content: center }
 .panel-toggles .btn.on { color: var(--text) }
+
+/* Einstellungen */
+.modal.settings { width: min(760px, 94vw); height: min(560px, 86vh); flex-direction: row; gap: 0; padding: 0; overflow: hidden }
+.st-nav { width: 180px; flex: none; display: flex; flex-direction: column; gap: 2px; padding: 18px 10px; background: var(--panel2); border-right: 1px solid var(--line) }
+.st-nav h2 { padding: 0 8px 12px }
+.st-tab { text-align: left; background: none; border: 0; border-radius: 6px; padding: 6px 10px; color: var(--text) }
+.st-tab:hover { background: var(--hover) }
+.st-tab.on { background: var(--sel); color: var(--text-strong); font-weight: 600 }
+.st-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 18px 22px; overflow-y: auto }
+.st-body h3 { font-size: 13px; color: var(--text-strong); margin-top: 6px }
+.st-body h3:first-child { margin-top: 0 }
+.st-body .seg button { padding: 5px 14px; font-size: 12.5px }
+.st-row { display: flex; align-items: center; gap: 8px }
+.st-val { min-width: 54px; text-align: center; font-variant-numeric: tabular-nums }
+.st-hint { font-size: 12px; margin: -4px 0 0 }
+.st-row .st-hint { margin: 0 0 0 6px }
+.st-check { display: flex; align-items: center; gap: 7px }
+.st-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim) }
+.st-field .input { color: var(--text); font-size: 13px }
+.st-status { font-size: 12.5px; color: var(--dim) }
+.st-status.ok { color: var(--ok-fg) }
+.st-warn { font-size: 12px; color: var(--err-fg); background: var(--del-bg); border: 1px solid var(--err-line); border-radius: 6px; padding: 6px 10px; margin: 0 }
+.st-foot { padding-top: 6px }
+
+/* Fehlermeldungen mit Ausweg */
+.toast-acts { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap }
+.toast-acts .btn { font-size: 12px }
+.toast details { margin-top: 6px; opacity: .8 }
+.toast details summary { cursor: pointer; font-size: 11px }
+.toast details pre { margin: 4px 0 0; font-size: 11px; white-space: pre-wrap; max-height: 120px; overflow-y: auto }
+.toast { position: relative; padding-right: 28px }
+.toast-x { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; border: 0; background: none; color: inherit; opacity: .6; border-radius: 4px; line-height: 1; padding: 0 }
+.toast-x:hover { opacity: 1; background: var(--hover) }
+.toast { white-space: normal }
+.toast-text { white-space: pre-wrap }
+.st-body .seg { align-self: flex-start }
+.st-body select.btn { padding-right: 22px }

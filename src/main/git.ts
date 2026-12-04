@@ -827,3 +827,30 @@ function parseNameStatusZ(out: string): FileChange[] {
   }
   return files
 }
+
+// ---- global identity ---------------------------------------------------------
+
+/**
+ * Which config file the identity is read from and written to: the global one, or
+ * GITWERK_GIT_CONFIG (tests must never touch the user's ~/.gitconfig; simple-git does
+ * not pass GIT_CONFIG_GLOBAL on to git, so that variable cannot be used).
+ */
+const identityScope = () => (process.env.GITWERK_GIT_CONFIG ? ['--file', process.env.GITWERK_GIT_CONFIG] : ['--global'])
+
+/** user.name / user.email from the global git config ("" if not set). */
+export async function globalIdentity(): Promise<{ name: string; email: string }> {
+  const g = simpleGit()
+  const get = (key: string) => g.raw(['config', ...identityScope(), '--get', key]).then((o) => o.trim(), () => '')
+  const [name, email] = await Promise.all([get('user.name'), get('user.email')])
+  return { name, email }
+}
+
+export async function setGlobalIdentity(name: string, email: string): Promise<void> {
+  const n = name.trim()
+  const e = email.trim()
+  if (!n || /[\n<>]/.test(n)) throw new Error('Bitte einen Namen ohne Zeilenumbrüche und spitze Klammern eingeben.')
+  if (!/^[^\s@<>]+@[^\s@<>]+$/.test(e)) throw new Error('Bitte eine gültige E-Mail-Adresse eingeben.')
+  const g = simpleGit()
+  await g.raw(['config', ...identityScope(), 'user.name', n])
+  await g.raw(['config', ...identityScope(), 'user.email', e])
+}

@@ -2,12 +2,14 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'ele
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
-import { Repo, type RemoteOpts, type Snap } from './git'
-import { generateCommitMessage, proposeSplit, resolveConflict, setStoredKey, summarize } from './ai'
+import { globalIdentity, Repo, setGlobalIdentity, type RemoteOpts, type Snap } from './git'
+import { generateCommitMessage, getStoredKey, proposeSplit, resolveConflict, setStoredKey, summarize } from './ai'
 import * as github from './github'
 import { CHANNEL, type GitMethod, type ThemeMode } from '../shared/rpc'
 import { buildHunkPatch, itemIds, parsePatch, type FilePatch } from '../shared/patch'
+import { explainError } from '../shared/errors'
 import type {
+  AppSettings,
   DiffSource,
   FileChange,
   GitHubInfo,
@@ -71,9 +73,9 @@ function setZoom(value: number) {
 
 // ---- helpers ---------------------------------------------------------------
 
-function cleanError(e: unknown): string {
-  const msg = e instanceof Error ? e.message : String(e)
-  return msg.replace(/^fatal: /gm, '').replace(/^error: /gm, '').trim() || 'Unbekannter Fehler'
+function failure(e: unknown): Result<never> {
+  const { message, code, detail } = explainError(e instanceof Error ? e.message : String(e))
+  return { ok: false, error: message, ...(code ? { code } : {}), ...(detail ? { detail } : {}) }
 }
 
 /** Rejects user input that git would read as an option. */
@@ -326,7 +328,7 @@ async function githubInfo(): Promise<GitHubInfo | null> {
     if (base.current) base.compareUrl = null
     if (head && status.tracking) base.checks = await github.checks(gh.owner, gh.repo, head)
   } catch (e) {
-    base.error = cleanError(e)
+    base.error = explainError(e instanceof Error ? e.message : String(e)).message
   }
   return base
 }
@@ -596,6 +598,12 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   },
   setGithubToken: async (token: string) => (await github.setToken(String(token ?? '')), null),
   openUrl: async (url: string) => (await openUrl(String(url)), null),
+  appSettings: async (): Promise<AppSettings> => {
+    const [key, gh, identity] = await Promise.all([getStoredKey().catch(() => null), github.tokenSource(), globalIdentity()])
+    return { zoom, aiKey: !!key, githubToken: gh, identity }
+  },
+  setZoom: async (value: number) => (setZoom(Number(value) || 1), null),
+  setGitIdentity: async (name: string, email: string) => (await setGlobalIdentity(String(name ?? ''), String(email ?? '')), null),
   stash: async (msg: string) => (await needRepo().stash(String(msg ?? '')), null),
   stashApply: async (i: number, pop: boolean) => (await needRepo().stashApply(Number(i), !!pop), null),
   stashDrop: async (i: number) => (await needRepo().stashDrop(Number(i)), null),
@@ -627,7 +635,7 @@ ipcMain.handle(CHANNEL.invoke, async (event, method: GitMethod, args: unknown) =
   try {
     return { ok: true, data: await fn(...list) }
   } catch (e) {
-    return { ok: false, error: cleanError(e) }
+    return failure(e)
   }
 })
 
@@ -638,10 +646,43 @@ const sendTheme = (mode: ThemeMode) => win?.webContents.send(CHANNEL.theme, mode
 function buildMenu() {
   const isMac = process.platform === 'darwin'
   const template: Electron.MenuItemConstructorOptions[] = [
-    ...(isMac ? [{ role: 'appMenu' as const }] : []),
+    ...(isMac
+      ? [
+          {
+            role: 'appMenu' as const,
+            submenu: [
+              { role: 'about' as const },
+              { type: 'separator' as const },
+              { label: 'Einstellungen…', accelerator: 'CommandOrControl+,', click: () => win?.webContents.send(CHANNEL.command, 'settings') },
+              { type: 'separator' as const },
+              { role: 'services' as const },
+              { type: 'separator' as const },
+              { role: 'hide' as const },
+              { role: 'hideOthers' as const },
+              { role: 'unhide' as const },
+              { type: 'separator' as const },
+              { role: 'quit' as const },
+            ],
+          },
+        ]
+      : []),
     {
       label: 'Bearbeiten',
-      submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }],
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+        ...(isMac
+          ? []
+          : [
+              { type: 'separator' as const },
+              { label: 'Einstellungen…', accelerator: 'Ctrl+,', click: () => win?.webContents.send(CHANNEL.command, 'settings') },
+            ]),
+      ],
     },
     {
       label: 'Darstellung',

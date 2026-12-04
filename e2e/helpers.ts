@@ -54,6 +54,8 @@ function gitEnv(): NodeJS.ProcessEnv {
   return {
     ...env,
     GIT_CONFIG_GLOBAL: join(root(), 'gitconfig'),
+    // simple-git does not pass GIT_CONFIG_GLOBAL on; the settings dialog reads/writes this file instead
+    GITWERK_GIT_CONFIG: join(root(), 'gitconfig'),
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_TERMINAL_PROMPT: '0',
     LANG: 'C',

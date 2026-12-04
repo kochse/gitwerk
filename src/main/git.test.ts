@@ -5,9 +5,10 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { Repo } from './git.ts'
+import { globalIdentity, Repo, setGlobalIdentity } from './git.ts'
 import { buildHunkPatch, itemIds, parsePatch } from '../shared/patch.ts'
 import { buildPatch } from '../renderer/src/diff.ts'
+import { explainError } from '../shared/errors.ts'
 
 const dirs: string[] = []
 after(() => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))))
@@ -354,5 +355,42 @@ describe('new features: untracked lines, cherry-pick by drag, reflog', () => {
   test('reflog of an empty repository is empty', async () => {
     const { repo } = await makeRepo()
     assert.deepEqual(await repo.reflog(), { entries: [], deleted: [] })
+  })
+})
+
+describe('German error messages from real git output', () => {
+  test('checkout over local changes is recognised', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    sh(dir, 'checkout', '-q', '-b', 'other')
+    await writeFile(join(dir, 'a.txt'), 'other\n')
+    sh(dir, 'commit', '-q', '-am', 'other')
+    sh(dir, 'checkout', '-q', 'main')
+    await writeFile(join(dir, 'a.txt'), 'local\n')
+    const err = await repo.checkout('other', false).then(() => null, (e: Error) => e)
+    assert.ok(err)
+    const e = explainError(err.message)
+    assert.equal(e.code, 'local-changes')
+    assert.match(e.message, /Betroffen: a\.txt/)
+  })
+})
+
+describe('git identity (settings)', () => {
+  test('reads and writes name/email in the configured file, rejects bad input', async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'gitwerk-id-')))
+    dirs.push(dir)
+    const file = join(dir, 'gitconfig')
+    const before = process.env.GITWERK_GIT_CONFIG
+    process.env.GITWERK_GIT_CONFIG = file // never the real ~/.gitconfig
+    try {
+      assert.deepEqual(await globalIdentity(), { name: '', email: '' })
+      await setGlobalIdentity('  Erika Muster ', 'erika@example.com ')
+      assert.deepEqual(await globalIdentity(), { name: 'Erika Muster', email: 'erika@example.com' })
+      await assert.rejects(setGlobalIdentity('Erika', 'keine-mail'), /E-Mail/)
+      await assert.rejects(setGlobalIdentity('', 'erika@example.com'), /Namen/)
+      assert.match(await readFile(file, 'utf8'), /name = Erika Muster/)
+    } finally {
+      if (before === undefined) delete process.env.GITWERK_GIT_CONFIG
+      else process.env.GITWERK_GIT_CONFIG = before
+    }
   })
 })

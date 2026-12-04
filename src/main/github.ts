@@ -30,6 +30,17 @@ function fromGhCli(): Promise<string | null> {
   )
 }
 
+/** Where requests get their token from. */
+export async function tokenSource(): Promise<'stored' | 'gh' | 'none'> {
+  try {
+    if (safeStorage.isEncryptionAvailable() && safeStorage.decryptString(await readFile(tokenFile()))) return 'stored'
+  } catch {
+    // no stored token
+  }
+  if (ghToken === undefined) ghToken = await fromGhCli()
+  return ghToken ? 'gh' : 'none'
+}
+
 async function token(): Promise<string | null> {
   try {
     if (safeStorage.isEncryptionAvailable()) {

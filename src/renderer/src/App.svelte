@@ -26,13 +26,14 @@
     Worktree,
   } from '../../shared/types'
   import { api } from './api'
-  import { matchesCommit, unwrap } from './util'
+  import { GitError, matchesCommit, unwrap } from './util'
   import CommandPalette, { type Command } from './components/CommandPalette.svelte'
   import RebaseModal from './components/RebaseModal.svelte'
   import FileView from './components/FileView.svelte'
   import SplitModal from './components/SplitModal.svelte'
   import TextModal from './components/TextModal.svelte'
   import ReflogModal from './components/ReflogModal.svelte'
+  import SettingsModal, { type SettingsSection } from './components/SettingsModal.svelte'
   import History from './components/History.svelte'
   import Sidebar from './components/Sidebar.svelte'
   import DiffView from './components/DiffView.svelte'
@@ -44,6 +45,7 @@
   import ConflictView from './components/ConflictView.svelte'
   import { drag, isCommit, type DragSource } from './dnd.svelte'
   import { cycleTheme, setTheme, theme, THEME_LABEL } from './theme.svelte'
+  import { every, prefs, setPref } from './prefs.svelte'
   import type { FileKey } from './components/types'
 
   const LOG_LIMIT = 5000
@@ -53,6 +55,10 @@
     id: number
     text: string
     ok?: boolean
+    /** ways out, e.g. "Änderungen stashen" */
+    actions?: { label: string; run: () => void }[]
+    /** git's own output */
+    detail?: string
   }
 
   let repo = $state<RepoInfo | null>(null)
@@ -85,14 +91,13 @@
   let split = $state.raw<Extract<AiSplitResult, { commits: SplitCommit[] }> | null>(null)
   let splitting = $state(false)
   let reflogOpen = $state(false)
+  let settings = $state<SettingsSection | null>(null)
   let textOut = $state.raw<{ title: string; text: string; hint?: string } | null>(null)
   let worktrees = $state.raw<Worktree[]>([])
   let submodules = $state.raw<Submodule[]>([])
   let gh = $state.raw<GitHubInfo | null>(null)
   let selChecks = $state.raw<ChecksInfo | null>(null)
-  const AUTO_FETCH_KEY = 'gitwerk.autoFetch'
-  const AUTO_FETCH_MS = 5 * 60 * 1000
-  let autoFetch = $state(localStorage.getItem(AUTO_FETCH_KEY) !== '0')
+  const autoFetch = $derived(prefs.autoFetch)
 
   const isMac = api.platform === 'darwin'
   const changeCount = $derived(status ? status.staged.length + status.unstaged.length + status.conflicted.length : 0)
@@ -115,10 +120,43 @@
     !file ? '' : file.key.kind === 'working' ? (file.key.staged ? 'Staged' : 'Arbeitsverzeichnis') : `Commit ${file.key.hash.slice(0, 7)}`
   )
 
-  function toast(text: string, ok = false) {
+  function toast(text: string, ok = false, extra: Pick<Toast, 'actions' | 'detail'> = {}) {
     const id = ++toastId
-    toasts.push({ id, text, ok })
-    setTimeout(() => (toasts = toasts.filter((t) => t.id !== id)), ok ? 2500 : 7000)
+    toasts.push({ id, text, ok, ...extra })
+    setTimeout(() => closeToast(id), ok ? 2500 : extra.actions?.length ? 15000 : 8000)
+  }
+  const closeToast = (id: number) => (toasts = toasts.filter((t) => t.id !== id))
+
+  /** Shows an error with the way out its code allows; `retry` repeats the failed action. */
+  function showError(e: unknown, retry?: () => void) {
+    const err = e as GitError
+    const actions: { label: string; run: () => void }[] = []
+    switch (err.code) {
+      case 'local-changes':
+      case 'untracked-overwritten':
+        actions.push({ label: 'Änderungen stashen…', run: stash })
+        break
+      case 'push-rejected':
+        actions.push({ label: 'Pull', run: pullNow })
+        break
+      case 'no-ff':
+        if (status?.tracking) {
+          const onto = status.tracking
+          actions.push({ label: `Auf „${onto}“ rebasen`, run: () => run('Rebase…', () => unwrap(api.rebase(onto)), `Auf ${onto} rebased`) })
+        }
+        break
+      case 'identity':
+        actions.push({ label: 'Einstellungen öffnen', run: () => (settings = 'git') })
+        break
+      case 'auth':
+        actions.push({ label: 'GitHub-Token festlegen', run: () => (settings = 'github') })
+        break
+      case 'network':
+      case 'locked':
+        if (retry) actions.push({ label: 'Erneut versuchen', run: retry })
+        break
+    }
+    toast(err.message, false, { actions, detail: err.detail })
   }
 
   async function refresh() {
@@ -150,7 +188,7 @@
       if (success) toast(success, true)
       return true
     } catch (e) {
-      toast((e as Error).message)
+      showError(e, () => run(label, fn, success))
       return false
     } finally {
       busy = null
@@ -170,6 +208,9 @@
       .then((t) => (tabsInfo = t))
       .catch(() => {})
   })
+
+  // Menu commands from the main process (Gitwerk → Einstellungen…, ⌘,)
+  $effect(() => api.onCommand((name) => name === 'settings' && (settings = 'general')))
 
   // Progress of fetch, pull, push, clone
   $effect(() => api.onProgress((p) => (progress = p)))
@@ -225,7 +266,7 @@
   $effect(() => {
     if (!repo || !autoFetch) return
     const first = setTimeout(backgroundFetch, 15_000)
-    const t = setInterval(backgroundFetch, AUTO_FETCH_MS)
+    const t = setInterval(backgroundFetch, prefs.fetchMinutes * 60 * 1000)
     return () => {
       clearTimeout(first)
       clearInterval(t)
@@ -233,9 +274,8 @@
   })
 
   function toggleAutoFetch() {
-    autoFetch = !autoFetch
-    localStorage.setItem(AUTO_FETCH_KEY, autoFetch ? '1' : '0')
-    toast(autoFetch ? 'Automatischer Fetch an (alle 5 Minuten)' : 'Automatischer Fetch aus', true)
+    setPref('autoFetch', !prefs.autoFetch)
+    toast(prefs.autoFetch ? `Automatischer Fetch an (${every(prefs.fetchMinutes)})` : 'Automatischer Fetch aus', true)
   }
 
   // Recent list for the start page
@@ -344,7 +384,7 @@
 
   // ⌘K / Ctrl+K: command palette. Arrow keys / j k move through the history or the file list,
   // Enter opens the first file of a commit, S stages or unstages the selected file.
-  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen))
+  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen || settings))
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = isMac ? e.metaKey : e.ctrlKey
@@ -817,22 +857,6 @@
     ])
   }
 
-  function setGithubToken() {
-    prompt = {
-      title: 'GitHub-Token',
-      hint: 'Für private Repositories und mehr Anfragen. Ohne Token nutzt Gitwerk „gh auth token“, falls die GitHub CLI angemeldet ist. Leer speichern, um ihn zu entfernen.',
-      placeholder: 'github_pat_…',
-      okLabel: 'Speichern',
-      secret: true,
-      allowEmpty: true,
-      onSubmit: (t) =>
-        run('Speichere…', async () => {
-          await unwrap(api.setGithubToken(t))
-          loadGithub()
-        }, t ? 'GitHub-Token gespeichert' : 'GitHub-Token entfernt'),
-    }
-  }
-
   // ---- network actions with progress ---------------------------------------------
 
   const fetchNow = () => run('Fetch…', async () => (await unwrap(api.fetch()), loadGithub()), 'Fetch abgeschlossen')
@@ -857,6 +881,7 @@
         { group: A, label: 'Push', run: pushNow },
         { group: A, label: 'Neuer Branch…', run: newBranch },
         { group: A, label: 'Änderungen stashen…', run: stash },
+        { group: A, label: 'Einstellungen…', hint: isMac ? '⌘,' : 'Strg+,', run: () => (settings = 'general') },
         { group: A, label: 'Zeitmaschine (Reflog)', hint: 'verlorene Commits und gelöschte Branches', run: () => (reflogOpen = true) },
         { group: A, label: 'Rückgängig', hint: status?.undo ?? 'nichts', run: () => status?.undo && undo() },
         { group: A, label: 'Änderungen in Commits aufteilen (KI)', run: aiSplit },
@@ -871,7 +896,7 @@
         list.push({ group: A, label: 'Repository auf GitHub öffnen', run: () => openUrl(gh!.url) })
         if (gh.current) list.push({ group: A, label: `Pull Request #${gh.current.number} öffnen`, run: () => openUrl(gh!.current!.url) })
         if (gh.compareUrl) list.push({ group: A, label: 'Pull Request erstellen', run: () => openUrl(gh!.compareUrl!) })
-        list.push({ group: A, label: 'GitHub-Token festlegen…', run: setGithubToken })
+        list.push({ group: A, label: 'GitHub-Token festlegen…', run: () => (settings = 'github') })
       }
     }
     list.push(
@@ -1327,8 +1352,9 @@
       {#if status?.tracking}<span>↑{status.ahead} ↓{status.behind} gegenüber {status.tracking}</span>{/if}
       {#if status}<span>{status.staged.length} staged · {status.unstaged.length} geändert</span>{/if}
       <div class="spacer"></div>
-      <button class="theme-btn" onclick={toggleAutoFetch} title="Automatischer Fetch alle 5 Minuten – klicken zum Umschalten">{autoFetch ? '⟳ Auto-Fetch' : '⟳ aus'}</button>
+      <button class="theme-btn" onclick={toggleAutoFetch} title="Automatischer Fetch {every(prefs.fetchMinutes)} – klicken zum Umschalten">{autoFetch ? '⟳ Auto-Fetch' : '⟳ aus'}</button>
       <button class="theme-btn" onclick={cycleTheme} title="Erscheinungsbild wechseln (System → Hell → Dunkel)">◐ {THEME_LABEL[theme.mode]}</button>
+      <button class="theme-btn" onclick={() => (settings = 'general')} title="Einstellungen ({isMac ? '⌘,' : 'Strg+,'})">⚙ Einstellungen</button>
       <span>{commits.length >= LOG_LIMIT ? `${LOG_LIMIT}+ Commits` : `${commits.length} Commits`}</span>
       <span title={repo.path}>{repo.path}</span>
     </div>
@@ -1367,6 +1393,9 @@
   {#if split}
     <SplitModal commits={split.commits} items={split.items} truncated={split.truncated} onSubmit={applySplit} onClose={() => (split = null)} />
   {/if}
+  {#if settings}
+    <SettingsModal section={settings} {toast} onGithubChanged={loadGithub} onClose={() => (settings = null)} />
+  {/if}
   {#if reflogOpen}
     <ReflogModal {...reflogActions} onClose={() => (reflogOpen = false)} />
   {/if}
@@ -1375,7 +1404,20 @@
   {/if}
   <div class="toasts">
     {#each toasts as t (t.id)}
-      <div class="toast" class:ok={t.ok}>{t.text}</div>
+      <div class="toast" class:ok={t.ok}>
+        <button class="toast-x" title="Schließen" onclick={() => closeToast(t.id)}>×</button>
+        <div class="toast-text">{t.text}</div>
+        {#if t.actions?.length}
+          <div class="toast-acts">
+            {#each t.actions as a (a.label)}
+              <button class="btn small" onclick={() => (closeToast(t.id), a.run())}>{a.label}</button>
+            {/each}
+          </div>
+        {/if}
+        {#if t.detail}
+          <details><summary>Meldung von Git</summary><pre>{t.detail}</pre></details>
+        {/if}
+      </div>
     {/each}
   </div>
 </div>

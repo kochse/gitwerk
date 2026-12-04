@@ -84,7 +84,11 @@ export const api: GitApi = {
   githubChecks: call('githubChecks'),
   setGithubToken: call('setGithubToken'),
   openUrl: call('openUrl'),
+  appSettings: call('appSettings'),
+  setZoom: call('setZoom'),
+  setGitIdentity: call('setGitIdentity'),
   onProgress: (cb) => bridge.onProgress(cb),
+  onCommand: (cb) => bridge.onCommand(cb),
   onChanged: (cb) => bridge.onChanged(cb),
   platform: bridge.platform,
 }

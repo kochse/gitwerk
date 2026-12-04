@@ -2,6 +2,7 @@
   import { untrack } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import type { PatchMode } from '../../../shared/types'
+  import { changeDiffSize, DIFF_SIZE_MAX, DIFF_SIZE_MIN, prefs, setPref } from '../prefs.svelte'
   import { buildPatch, hunkLines, pairLines, parseDiff, sideBySide, wordDiff, type DiffLine, type Span } from '../diff'
 
   interface Props {
@@ -19,26 +20,12 @@
   let { title, subtitle, diff, loading, stageMode = null, onPatch, onClose, onFileView }: Props = $props()
 
   const MAX_LINES = 5000
-  const SIZE_KEY = 'gitwerk.diffFontSize'
-  const MIN_SIZE = 10
-  const MAX_SIZE = 24
-
-  function loadSize(): number {
-    const n = Number(localStorage.getItem(SIZE_KEY))
-    return n >= MIN_SIZE && n <= MAX_SIZE ? n : 13
-  }
-
-  let size = $state(loadSize())
-  const SPLIT_KEY = 'gitwerk.diffSplit'
-  let split = $state(localStorage.getItem(SPLIT_KEY) === '1')
-  function toggleSplit() {
-    split = !split
-    localStorage.setItem(SPLIT_KEY, split ? '1' : '0')
-  }
-  function changeSize(delta: number) {
-    size = Math.min(MAX_SIZE, Math.max(MIN_SIZE, size + delta))
-    localStorage.setItem(SIZE_KEY, String(size))
-  }
+  const MIN_SIZE = DIFF_SIZE_MIN
+  const MAX_SIZE = DIFF_SIZE_MAX
+  const size = $derived(prefs.diffSize)
+  const split = $derived(prefs.diffSplit)
+  const toggleSplit = () => setPref('diffSplit', !prefs.diffSplit)
+  const changeSize = changeDiffSize
 
   const lines = $derived(diff ? parseDiff(diff) : [])
   const shown = $derived(lines.slice(0, MAX_LINES))
@@ -51,7 +38,7 @@
   function spans(l: DiffLine): Span[] {
     const body = l.text.slice(1)
     const other = pairs.get(l.idx)
-    if (other === undefined || body.length > 1000) return [{ text: body, changed: false }]
+    if (other === undefined || body.length > 1000 || !prefs.wordDiff) return [{ text: body, changed: false }]
     const o = byIdx.get(other)!.text.slice(1)
     const [a, b] = l.kind === 'del' ? wordDiff(body, o) : wordDiff(o, body)
     return l.kind === 'del' ? a : b
