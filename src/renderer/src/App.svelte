@@ -37,7 +37,7 @@
     BlameLine,
   } from '../../shared/types'
   import { api } from './api'
-  import { fullDate, GitError, initials, matchesCommit, personColor, relTime, unwrap } from './util'
+  import { GitError, matchesCommit, unwrap } from './util'
   import CommandPalette, { type Command } from './components/CommandPalette.svelte'
   import RebaseModal from './components/RebaseModal.svelte'
   import FileView from './components/FileView.svelte'
@@ -62,6 +62,18 @@
   import ReviewPanel from './components/ReviewPanel.svelte'
   import PrModal from './components/PrModal.svelte'
   import MultiPanel from './components/MultiPanel.svelte'
+  import TabStrip from './components/TabStrip.svelte'
+  import TitleBar from './components/TitleBar.svelte'
+  import ProgressPill from './components/ProgressPill.svelte'
+  import WelcomeScreen from './components/WelcomeScreen.svelte'
+  import OpBar from './components/OpBar.svelte'
+  import BisectBar from './components/BisectBar.svelte'
+  import HistoryHeader from './components/HistoryHeader.svelte'
+  import StatusBar from './components/StatusBar.svelte'
+  import LogPanel from './components/LogPanel.svelte'
+  import Toasts from './components/Toasts.svelte'
+  import DragHint from './components/DragHint.svelte'
+  import { showLog, toast } from './notify.svelte'
   import { drag, isCommit, type DragSource } from './dnd.svelte'
   import { setTheme, theme, THEME_LABEL } from './theme.svelte'
   import { every, prefs, setPref } from './prefs.svelte'
@@ -70,20 +82,9 @@
   const LOG_LIMIT = 5000
   const EMPTY_REFS: RefsInfo = { branches: [], tags: [], remotes: [], stashes: [] }
 
-  interface Toast {
-    id: number
-    text: string
-    ok?: boolean
-    /** ways out, e.g. "Änderungen stashen" */
-    actions?: { label: string; run: () => void }[]
-    /** git's own output */
-    detail?: string
-  }
-
   let repo = $state<RepoInfo | null>(null)
   let recent = $state<string[]>([])
   let recentInfo = $state.raw<RepoSummary[]>([])
-  let dropping = $state(false)
   let status = $state<StatusInfo | null>(null)
   let commits = $state.raw<Commit[]>([])
   let refs = $state.raw<RefsInfo>(EMPTY_REFS)
@@ -97,17 +98,11 @@
   let diff = $state<string | null>(null)
   let diffLoading = $state(false)
   let busy = $state<string | null>(null)
-  let toasts = $state<Toast[]>([])
-  /** every message of this session, newest first, for the 🔔 panel in the status bar */
-  let log = $state<(Toast & { time: number })[]>([])
-  let unread = $state(0)
-  let logOpen = $state(false)
   let shortcuts = $state(false)
   let prompt = $state.raw<PromptSpec | null>(null)
   let menu = $state.raw<MenuSpec | null>(null)
   let conflict = $state<string | null>(null) // conflicted file open in the editor
   let tick = $state(0) // bumps whenever the working tree was re-read
-  let toastId = 0
 
   let tabsInfo = $state.raw<Tabs>({ tabs: [], active: null })
   let progress = $state.raw<RemoteProgress>(null)
@@ -186,15 +181,6 @@
       (r.scope.kind === 'unpushed' && k.kind === 'range' && k.from === r.scope.from && k.to === r.scope.to)
     return fits ? r.findings.filter((f) => f.path === k.path) : []
   })
-
-  function toast(text: string, ok = false, extra: Pick<Toast, 'actions' | 'detail'> = {}) {
-    const id = ++toastId
-    toasts.push({ id, text, ok, ...extra })
-    log = [{ id, text, ok, detail: extra.detail, time: Date.now() }, ...log].slice(0, 100)
-    if (!logOpen) unread++
-    setTimeout(() => closeToast(id), extra.actions?.length ? 15000 : ok ? 2500 : 8000)
-  }
-  const closeToast = (id: number) => (toasts = toasts.filter((t) => t.id !== id))
 
   /** Shows an error with the way out its code allows; `retry` repeats the failed action, `label` names it. */
   function showError(e: unknown, retry?: () => void, label?: string) {
@@ -394,7 +380,6 @@
   /** A folder dropped on the start page opens as a repository. */
   function dropFolder(e: DragEvent) {
     e.preventDefault()
-    dropping = false
     const f = e.dataTransfer?.files[0]
     const path = f ? api.pathOf(f) : ''
     if (path) openRepo(() => unwrap(api.open(path)))
@@ -1411,7 +1396,6 @@
   const bisectMark = (what: 'good' | 'bad' | 'skip', hash?: string) =>
     run(tr('Bisect…'), () => unwrap(api.bisectMark(what, hash)), tr('{p0} als {p1} markiert', { p0: hash ? hash.slice(0, 7) : tr('Commit'), p1: MARK[what] }))
   const bisectReset = () => run(tr('Bisect…'), () => unwrap(api.bisectReset()), tr('Bisect beendet'))
-  const bisectCount = $derived(bisect ? bisect.candidates.filter((c) => !bisect.skipped.includes(c)).length : 0)
 
   // ---- code search (pickaxe) -------------------------------------------------------------
 
@@ -1700,7 +1684,7 @@
         { group: A, label: 'Nur gestagte Änderungen stashen…', run: stashStagedOnly },
         { group: A, label: tr('Einstellungen…'), hint: isMac ? '⌘,' : tr('Strg+,'), run: () => (settings = 'general') },
         { group: A, label: tr('Tastenkürzel'), hint: '?', run: () => (shortcuts = true) },
-        { group: A, label: tr('Meldungen anzeigen'), run: () => ((logOpen = true), (unread = 0)) },
+        { group: A, label: tr('Meldungen anzeigen'), run: () => showLog(true) },
         { group: A, label: prefs.density === 'compact' ? tr('Normale Zeilenhöhe') : tr('Kompakte Zeilen'), run: () => setPref('density', prefs.density === 'compact' ? 'comfortable' : 'compact') },
         { group: A, label: 'Repository-Einstellungen & Remotes…', hint: 'Autor, Signierung, Remotes', run: () => (configOpen = true) },
         { group: A, label: tr('Zeitmaschine (Reflog)'), hint: tr('verlorene Commits und gelöschte Branches'), run: () => (reflogOpen = true) },
@@ -1753,12 +1737,6 @@
 
   const copy = (text: string, what: string) => run(tr('Kopiere…'), () => unwrap(api.copy(text)), `${what} kopiert`)
   const rewriting = $derived(!!status?.operation)
-
-  /** "…/parent/repo" for the status bar; the full path is in the tooltip */
-  function shortPath(p: string): string {
-    const parts = p.split(/[\\/]/).filter(Boolean)
-    return parts.length <= 2 ? p : `…/${parts.slice(-2).join('/')}`
-  }
 
   /** ⚙ in the status bar: settings, appearance, row height and shortcuts in one place */
   function gearMenu(e: MouseEvent) {
@@ -2032,50 +2010,17 @@
 </script>
 
 {#snippet tabStrip()}
-  <div class="rtabs">
-    {#each tabsInfo.tabs as t (t.path)}
-      {#if t.path === repo?.path}
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="rtab on crumb" title={t.path} oncontextmenu={(e) => tabMenu(t, e)} onauxclick={(e) => e.button === 1 && closeTab(t.path)}>
-          <button class="crumb-part" onclick={repoMenu} title={tr('{path}\nRepository-Menü', { path: t.path })}>
-            <span class="repo-ic" style:background={`var(--lane${personColor(t.path)})`}>{t.name[0]?.toUpperCase() ?? '?'}</span>
-            <span class="rtab-name">{t.name}</span><span class="chev">▾</span>
-          </button>
-          <button class="crumb-part crumb-branch" class:detached={status?.detached} onclick={branchSwitchMenu}
-            title={status?.tracking ? tr('verfolgt {tracking}', { tracking: status.tracking }) : tr('kein Upstream')}>
-            ⎇ {status?.detached ? tr('detached HEAD') : (status?.branch ?? '…')}<span class="chev">▾</span>
-          </button>
-          <button class="rtab-x" title={tr('Tab schließen')} onclick={(e) => { e.stopPropagation(); closeTab(t.path) }}>×</button>
-        </div>
-      {:else}
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <div class="rtab" class:on={t.path === repo?.path} title={t.path} onclick={() => switchTab(t.path)}
-        onauxclick={(e) => e.button === 1 && closeTab(t.path)} oncontextmenu={(e) => tabMenu(t, e)}>
-        <span class="rtab-name">{t.name}</span>
-        <button class="rtab-x" title={tr('Tab schließen')} onclick={(e) => { e.stopPropagation(); closeTab(t.path) }}>×</button>
-      </div>
-      {/if}
-    {/each}
-    <button class="rtab-add" class:on={!repo} title={tr('Weiteres Repository öffnen')} onclick={newTab}>＋</button>
-  </div>
-{/snippet}
-
-{#snippet progressPill()}
-  {#if progress}
-    <div class="progress" title={progress.stage || progress.label}>
-      <span class="progress-label">{progress.label}{#if progress.stage} · {progress.stage}{/if}{#if progress.percent !== null} {progress.percent} %{/if}</span>
-      <span class="progress-bar"><span class:indet={progress.percent === null} style:width="{progress.percent ?? 30}%"></span></span>
-      <button class="iconbtn" title={tr('Abbrechen')} onclick={() => api.cancelRemote()}>✕</button>
-    </div>
-  {/if}
-{/snippet}
-
-{#snippet statusRight()}
-  <button class="theme-btn bell" class:has={unread > 0} onclick={() => ((logOpen = !logOpen), (unread = 0))} title={tr('Meldungen')} aria-label={tr('Meldungen')}>
-    🔔{#if unread > 0}<span class="badge">{unread}</span>{/if}
-  </button>
-  <button class="theme-btn" onclick={gearMenu} title={tr('Einstellungen und Darstellung')} aria-label={tr('Einstellungen und Darstellung')}>⚙</button>
+  <TabStrip
+    tabs={tabsInfo.tabs}
+    active={repo?.path ?? null}
+    {status}
+    onSwitch={switchTab}
+    onClose={closeTab}
+    onNew={newTab}
+    onTabMenu={tabMenu}
+    onRepoMenu={repoMenu}
+    onBranchMenu={branchSwitchMenu}
+  />
 {/snippet}
 
 <div class="app">
@@ -2083,125 +2028,59 @@
     <div class="titlebar" class:mac={isMac}>
       {#if tabsInfo.tabs.length > 0}{@render tabStrip()}{/if}
       <div class="spacer"></div>
-      {@render progressPill()}
+      <ProgressPill {progress} onCancel={() => api.cancelRemote()} />
     </div>
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="welcome" class:dropping ondragover={(e) => (e.preventDefault(), (dropping = true))} ondragleave={(e) => e.target === e.currentTarget && (dropping = false)} ondrop={dropFolder}>
-      <div class="card">
-        <h1>Git<span>werk</span></h1>
-        <p class="dim">{tr('Öffne ein lokales Repository oder klone eines.')}</p>
-        <div class="row">
-          <button class="btn primary" onclick={() => openRepo(() => unwrap(api.openDialog()))}>{tr('Repository öffnen…')}</button>
-          <button class="btn" onclick={initRepo}>Neues Repo…</button>
-          <button class="btn" onclick={clone}>{tr('Klonen…')}</button>
-          {#if busy}<span class="spin"></span>{/if}
-        </div>
-        <p class="dim kbd-hint">{tr('Ordner hierher ziehen zum Öffnen · {p0}K öffnet die Befehlspalette', { p0: isMac ? '⌘' : tr('Strg+') })}</p>
-        {#if recent.length > 0}
-          <div class="sec" style="padding: 8px 2px 4px">{tr('Zuletzt geöffnet')}</div>
-          <div class="recent">
-            {#each recent as p (p)}
-              {@const info = recentInfo.find((r) => r.path === p)}
-              <button class="recent-card" class:missing={info?.missing} disabled={info?.missing} onclick={() => openRepo(() => unwrap(api.open(p)))} title={p}>
-                <span class="rc-avatar" style:background={`var(--lane${personColor(p)})`}>{p.split(/[\\/]/).pop()?.[0]?.toUpperCase() ?? '?'}</span>
-                <span class="rc-main">
-                  <span class="rc-name">{p.split(/[\\/]/).pop()}
-                    {#if info && !info.missing}
-                      <span class="rc-branch">⎇ {info.branch ?? tr('detached HEAD')}</span>
-                      {#if info.changes}<span class="rc-badge mod" title={tr('Geänderte Dateien')}>● {info.changes}</span>{/if}
-                      {#if info.ahead}<span class="rc-badge" title={tr('Noch nicht gepusht')}>↑{info.ahead}</span>{/if}
-                      {#if info.behind}<span class="rc-badge" title={tr('Auf dem Remote neu')}>↓{info.behind}</span>{/if}
-                    {/if}
-                  </span>
-                  {#if info?.missing}
-                    <small>{tr('Nicht gefunden – verschoben oder gelöscht?')} · {p}</small>
-                  {:else if info?.subject}
-                    <small>{info.subject} · {relTime(info.date ?? 0)}</small>
-                  {:else}
-                    <small>{p}</small>
-                  {/if}
-                </span>
-              </button>
-            {/each}
-          </div>
-        {/if}
-      </div>
-    </div>
+    <WelcomeScreen
+      {recent}
+      {recentInfo}
+      busy={!!busy}
+      {isMac}
+      onOpenDialog={() => openRepo(() => unwrap(api.openDialog()))}
+      onInit={initRepo}
+      onClone={clone}
+      onOpen={(p) => openRepo(() => unwrap(api.open(p)))}
+      onDrop={dropFolder}
+    />
   {:else}
-    <div class="titlebar" class:mac={isMac}>
-      {@render tabStrip()}
-      {#if gh?.current}
-        <button class="chip gh-chip" onclick={() => openUrl(gh!.current!.url)} title={tr('{title}\nAuf GitHub öffnen', { title: gh.current.title })}>⇄ #{gh.current.number}</button>
-      {:else if canCreatePr}
-        <button class="chip gh-chip" onclick={() => (prOpen = true)} title={tr('Pull Request für diesen Branch auf GitHub erstellen')}>{tr('⇄ PR erstellen')}</button>
-      {/if}
-      {#if gh?.error}<span class="gh-err" title={gh.error}>{tr('GitHub ⚠')}</span>{/if}
-      <div class="spacer"></div>
-      <button class="cmdbar" onclick={() => (palette = true)} title={tr('Befehlspalette ({p0}K)', { p0: isMac ? '⌘' : tr('Strg+') })}>
-        <span class="cmd-ico">⌕</span><span class="cmd-text">{tr('Suchen, Branch wechseln oder Befehl ausführen…')}</span><kbd>{isMac ? '⌘K' : tr('Strg+K')}</kbd>
-      </button>
-      <div class="spacer"></div>
-      {#if busy}<span class="spin" title={busy}></span>{/if}
-      {@render progressPill()}
-      <button class="btn icon-only ghost" disabled={!!busy || !status?.undo} onclick={undo} aria-label={tr('Rückgängig')}
-        title={status?.undo ? tr('Rückgängig: {undo} ({p0}Z)', { undo: status.undo, p0: isMac ? '⌘' : tr('Strg+') }) : tr('Nichts zum Rückgängigmachen')}>↶</button>
-      <button class="btn" disabled={!!busy} onclick={newBranch}>{tr('⑂ Branch')}</button>
-      <button class="btn" disabled={!!busy || changeCount === 0} onclick={stash}>{tr('⊟ Stash')}</button>
-      <span class="sync" class:due={syncDue}>
-        <button class="btn sync-main" disabled={!!busy || !hasRemote} onclick={syncNow} title={syncLabel}>
-          {tr('⇅ Synchronisieren')}
-          {#if status?.ahead}<span class="pill" title={tr('Noch nicht gepusht')}>↑{status.ahead}</span>{/if}
-          {#if status?.behind}<span class="pill" title={tr('Auf dem Remote neu')}>↓{status.behind}</span>{/if}
-          {#if hasRemote && status?.branch && !status.tracking && !status.detached}<span class="pill" title={tr('Noch nicht auf dem Remote')}>{tr('neu')}</span>{/if}
-        </button>
-        <button class="btn sync-more" disabled={!!busy} onclick={syncMenu} aria-label={tr('Fetch, Pull und Push')} title={tr('Fetch, Pull und Push einzeln')}>▾</button>
-      </span>
-      <button class="me" onclick={meMenu} title={identity.name ? `${identity.name} <${identity.email}>` : tr('Git-Identität')} aria-label={tr('Konto und Ansicht')}
-        style:background={`var(--lane${personColor(identity.email || identity.name || '?')})`}>{identity.name ? initials(identity.name) : '?'}</button>
-    </div>
+    <TitleBar
+      tabs={tabStrip}
+      {isMac}
+      {status}
+      {gh}
+      {canCreatePr}
+      {busy}
+      {progress}
+      {hasRemote}
+      {changeCount}
+      {syncDue}
+      {syncLabel}
+      {identity}
+      onOpenUrl={openUrl}
+      onCreatePr={() => (prOpen = true)}
+      onPalette={() => (palette = true)}
+      onCancelRemote={() => api.cancelRemote()}
+      onUndo={undo}
+      onNewBranch={newBranch}
+      onStash={stash}
+      onSync={syncNow}
+      onSyncMenu={syncMenu}
+      onMeMenu={meMenu}
+    />
 
     {#if status?.operation}
-      <div class="opbar">
-        <span class="op-ico">⚠</span>
-        <b>{tr('{p0} läuft', { p0: OP_LABEL[status.operation] })}</b>
-        {#if status.conflicted.length > 0}
-          <span>{tr('{p0} – in „Änderungen“ lösen', { p0: status.conflicted.length === 1 ? tr('1 Datei mit Konflikten') : tr('{n} Dateien mit Konflikten', { n: status.conflicted.length }) })}</span>
-        {:else}
-          <span>{tr('Alle Konflikte gelöst')}</span>
-        {/if}
-        <div class="spacer"></div>
-        <button class="btn" disabled={!!busy} onclick={abortOp}>{tr('Abbrechen')}</button>
-        <button class="btn primary" disabled={!!busy || status.conflicted.length > 0} onclick={continueOp}>{tr('Fortsetzen')}</button>
-      </div>
+      <OpBar operation={status.operation} conflicted={status.conflicted.length} busy={!!busy} onAbort={abortOp} onContinue={continueOp} />
     {/if}
 
     {#if bisect}
-      <div class="opbar bisectbar">
-        <span class="op-ico">⌖</span>
-        <b>{tr('Bisect')}</b>
-        {#if bisect.found}
-          {@const fc = commits.find((c) => c.hash === bisect.found)}
-          <span>{tr('Erster schlechter Commit:')} <button class="link mono" onclick={() => selectAndShow(bisect.found!)}>{bisect.found.slice(0, 7)}</button> {fc?.subject ?? ''}</span>
-          <div class="spacer"></div>
-          <button class="btn small" onclick={() => explainNow({ kind: 'commit', hash: bisect.found! }, tr('Was ist in {p0} passiert?', { p0: bisect.found!.slice(0, 7) }))}>{tr('✨ Erklären')}</button>
-          <button class="btn small primary" disabled={!!busy} onclick={bisectReset}>{tr('Bisect beenden')}</button>
-        {:else if !bisect.good.length}
-          <span>{tr('Markiere einen Commit, bei dem der Fehler noch nicht auftrat (Rechtsklick → „Als gut markieren“).')}</span>
-          <div class="spacer"></div>
-          <button class="btn small" disabled={!!busy} onclick={bisectReset}>{tr('Abbrechen')}</button>
-        {:else}
-          <span>
-            {tr('Teste den ausgecheckten Commit')}
-            {#if bisect.current}<button class="link mono" onclick={() => selectAndShow(bisect.current!)}>{bisect.current.slice(0, 7)}</button>{/if}
-            {tr('– noch {bisectCount} {p0}, etwa {steps} {p1}', { bisectCount, p0: bisectCount === 1 ? tr('Kandidat') : tr('Kandidaten'), steps: bisect.steps, p1: bisect.steps === 1 ? tr('Schritt') : tr('Schritte') })}
-          </span>
-          <div class="spacer"></div>
-          <button class="btn small good" disabled={!!busy} onclick={() => bisectMark('good')}>{tr('✓ Gut')}</button>
-          <button class="btn small bad" disabled={!!busy} onclick={() => bisectMark('bad')}>{tr('✕ Schlecht')}</button>
-          <button class="btn small" disabled={!!busy} onclick={() => bisectMark('skip')}>{tr('Überspringen')}</button>
-          <button class="btn small" disabled={!!busy} onclick={bisectReset}>{tr('Beenden')}</button>
-        {/if}
-      </div>
+      <BisectBar
+        {bisect}
+        foundSubject={commits.find((c) => c.hash === bisect.found)?.subject ?? ''}
+        busy={!!busy}
+        onShow={selectAndShow}
+        onExplain={(h) => explainNow({ kind: 'commit', hash: h }, tr('Was ist in {p0} passiert?', { p0: h.slice(0, 7) }))}
+        onMark={(what) => bisectMark(what)}
+        onReset={bisectReset}
+      />
     {/if}
 
     <div class="main" style:grid-template-columns={mainCols}>
@@ -2247,23 +2126,20 @@
       {/if}
 
       <section class="hist">
-        <div class="hbar">
-          <h1>{tr('Verlauf')}</h1>
-          <span class="hcount">{shownCommits.length >= LOG_LIMIT ? tr('{LOG_LIMIT}+ Commits', { LOG_LIMIT }) : shownCommits.length === 1 ? tr('1 Commit') : tr('{n} Commits', { n: shownCommits.length })}</span>
-          <button class="fchip on" onclick={branchFilterMenu}>⎇ {allBranches ? tr('Alle Branches') : tr('Nur {name}', { name: current ?? 'HEAD' })} ▾</button>
-          <button class="fchip" class:on={hideMerges} aria-pressed={hideMerges} onclick={() => (hideMerges = !hideMerges)}>{tr('Merges ausblenden')}</button>
-          <button class="fchip" class:on={onlyMine} aria-pressed={onlyMine} disabled={!identity.email && !identity.name} onclick={() => (onlyMine = !onlyMine)}
-            title={identity.email ? tr('Nur Commits von {email}', { email: identity.email }) : tr('Keine Git-Identität eingerichtet')}>{tr('Nur meine')}</button>
-          <div class="hsearch">
-            <input class="search" placeholder={searchMode === 'text' ? tr('⌕ Nachricht, Autor, Refs oder SHA…') : searchMode === 'string' ? tr('⌕ Text im Code: wann kam er rein oder raus?') : tr('⌕ Regulärer Ausdruck: geänderte Zeilen')} bind:value={filter} />
-            {#if pickaxeBusy}<span class="spin search-spin"></span>{:else if searchMode !== 'text' && pickaxeHits}<span class="dim search-count">{pickaxeHits.length} {tr('Treffer')}</span>{/if}
-            <select class="search-mode" bind:value={searchMode} title={tr('Suchart')} aria-label={tr('Suchart')}>
-              <option value="text">{tr('Nachricht')}</option>
-              <option value="string">{tr('Code (-S)')}</option>
-              <option value="regex">{tr('Code-Regex (-G)')}</option>
-            </select>
-          </div>
-        </div>
+        <HistoryHeader
+          count={shownCommits.length}
+          limit={LOG_LIMIT}
+          {allBranches}
+          {current}
+          {identity}
+          {pickaxeBusy}
+          hits={pickaxeHits?.length ?? null}
+          bind:hideMerges
+          bind:onlyMine
+          bind:filter
+          bind:searchMode
+          onBranchFilter={branchFilterMenu}
+        />
         <History
           commits={shownCommits}
           filter={searchMode === 'text' ? filter : ''}
@@ -2464,38 +2340,22 @@
       {/if}
     </div>
 
-    <div class="status">
-      <span>⎇ {status?.branch ?? '—'}</span>
-      {#if status?.tracking}<span>{tr('↑{ahead} ↓{behind} gegenüber {tracking}', { ahead: status.ahead, behind: status.behind, tracking: status.tracking })}</span>{/if}
-      <button class="theme-btn autofetch" class:on={autoFetch} onclick={toggleAutoFetch} title={tr('Automatischer Fetch {p0} – klicken zum Umschalten', { p0: every(prefs.fetchMinutes) })}>
-        <span class="af-dot"></span>{autoFetch ? tr('Auto-Fetch aktiv') : tr('Auto-Fetch aus')}
-      </button>
-      <div class="spacer"></div>
-      <button class="theme-btn path-btn" title={tr('{path}\nKlicken: im {app} zeigen', { path: repo.path, app: FOLDER_APP })} onclick={() => showFolder()}>{shortPath(repo.path)}</button>
-      {@render statusRight()}
-    </div>
+    <StatusBar
+      {status}
+      path={repo.path}
+      folderApp={FOLDER_APP}
+      {autoFetch}
+      fetchEvery={every(prefs.fetchMinutes)}
+      onToggleAutoFetch={toggleAutoFetch}
+      onShowFolder={() => showFolder()}
+      onGear={gearMenu}
+    />
   {/if}
 
   {#if prompt}
     <PromptModal spec={prompt} onClose={() => (prompt = null)} />
   {/if}
-  {#if drag.commit && (drag.x || drag.y)}
-    <div class="drag-hint" class:ok={!!drag.over} style:left="{drag.x + 18}px" style:top="{drag.y + 16}px">
-      {#if drag.over}
-        <div><b>{drag.commit.hash.slice(0, 7)}</b> → <b>{drag.over}</b></div><span>{tr('Loslassen: Cherry-pick')}</span>
-      {:else}
-        <b>{drag.commit.hash.slice(0, 7)}</b><span>{tr('Auf einen lokalen Branch ziehen zum Cherry-picken')}</span>
-      {/if}
-    </div>
-  {:else if drag.branch && (drag.x || drag.y)}
-    <div class="drag-hint" class:ok={!!drag.over} style:left="{drag.x + 18}px" style:top="{drag.y + 16}px">
-      {#if drag.over}
-        <div><b>{drag.branch.name}</b> → <b>{drag.over}</b></div><span>{tr('Loslassen: mergen{p0}', { p0: drag.branch.remote ? '' : tr(' oder rebasen') })}</span>
-      {:else}
-        <b>{drag.branch.name}</b><span>{tr('Auf einen lokalen Branch ziehen')}</span>
-      {/if}
-    </div>
-  {/if}
+  <DragHint />
   {#if menu}
     <ContextMenu spec={menu} onClose={() => (menu = null)} />
   {/if}
@@ -2533,35 +2393,7 @@
   {#if shortcuts}
     <ShortcutsModal {isMac} onClose={() => (shortcuts = false)} />
   {/if}
-  {#if logOpen}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div class="log-cover" onmousedown={() => (logOpen = false)}></div>
-    <div class="log-panel">
-      <div class="log-head">
-        <b>{tr('Meldungen')}</b>
-        <div class="spacer"></div>
-        {#if log.length}<button class="btn small" onclick={() => (log = [])}>{tr('Leeren')}</button>{/if}
-        <button class="iconbtn" title={tr('Schließen')} onclick={() => (logOpen = false)}>✕</button>
-      </div>
-      {#if log.length === 0}
-        <div class="empty">{tr('Noch keine Meldungen in dieser Sitzung')}</div>
-      {:else}
-        <div class="log-list">
-          {#each log as m (m.id)}
-            <div class="log-item" class:ok={m.ok}>
-              <span class="log-ico">{m.ok ? '✓' : '⚠'}</span>
-              <div class="log-body">
-                <div class="log-text">{m.text}</div>
-                {#if m.detail}<details><summary>{tr('Meldung von Git')}</summary><pre>{m.detail}</pre></details>{/if}
-              </div>
-              <span class="dim log-time" title={fullDate(m.time)}>{relTime(m.time)}</span>
-            </div>
-          {/each}
-        </div>
-      {/if}
-    </div>
-  {/if}
+  <LogPanel />
   {#if configOpen}
     <RepoConfigModal
       loadConfig={() => unwrap(api.repoConfig())}
@@ -2577,22 +2409,5 @@
       onClose={() => (configOpen = false)}
     />
   {/if}
-  <div class="toasts">
-    {#each toasts as t (t.id)}
-      <div class="toast" class:ok={t.ok}>
-        <button class="toast-x" title={tr('Schließen')} onclick={() => closeToast(t.id)}>×</button>
-        <div class="toast-text">{t.text}</div>
-        {#if t.actions?.length}
-          <div class="toast-acts">
-            {#each t.actions as a (a.label)}
-              <button class="btn small" onclick={() => (closeToast(t.id), a.run())}>{a.label}</button>
-            {/each}
-          </div>
-        {/if}
-        {#if t.detail}
-          <details><summary>{tr('Meldung von Git')}</summary><pre>{t.detail}</pre></details>
-        {/if}
-      </div>
-    {/each}
-  </div>
+  <Toasts />
 </div>
