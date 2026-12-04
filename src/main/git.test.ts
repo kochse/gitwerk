@@ -5,8 +5,10 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { Repo } from './git.ts'
+import { globalIdentity, Repo, setGlobalIdentity } from './git.ts'
 import { buildHunkPatch, itemIds, parsePatch } from '../shared/patch.ts'
+import { buildPatch } from '../renderer/src/diff.ts'
+import { explainError } from '../shared/errors.ts'
 
 const dirs: string[] = []
 after(() => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))))
@@ -384,17 +386,6 @@ describe('power git features', () => {
     assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'a-mod\n')
   })
 
-  test('reflog lists HEAD movements', async () => {
-    const { repo } = await makeRepo([
-      { msg: 'one', files: { 'a.txt': '1\n' } },
-      { msg: 'two', files: { 'a.txt': '2\n' } },
-    ])
-    const entries = await repo.reflog(10)
-    assert.ok(entries.length >= 2)
-    assert.equal(entries[0].ref, 'HEAD@{0}')
-    assert.match(entries[0].message, /two/)
-  })
-
   test('bisect finds the first bad commit', async () => {
     const { dir, repo } = await makeRepo([
       { msg: 'c1', files: { 'v.txt': '1\n' } },
@@ -501,3 +492,106 @@ describe('power git features', () => {
   })
 })
 
+describe('new features: untracked lines, cherry-pick by drag, reflog', () => {
+  test('stages chosen lines of an untracked file', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    await writeFile(join(dir, 'new.txt'), 'one\ntwo\nthree\nfour\n')
+    const diff = await repo.diff({ kind: 'working', path: 'new.txt', staged: false, untracked: true })
+    const raw = diff.split('\n')
+    const pick = new Set([raw.indexOf('+one'), raw.indexOf('+three')])
+    const patch = buildPatch(diff, pick, false)
+    assert.ok(patch)
+    await repo.applyPatch(patch, 'stage')
+    assert.equal(sh(dir, 'show', ':new.txt'), 'one\nthree\n')
+    assert.equal(await readFile(join(dir, 'new.txt'), 'utf8'), 'one\ntwo\nthree\nfour\n')
+    // the rest is now a normal unstaged change
+    assert.match(sh(dir, 'diff', '--', 'new.txt'), /^\+two$/m)
+  })
+
+  test('a failed new-file patch leaves the file untracked', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    await writeFile(join(dir, 'n.txt'), 'x\n')
+    const bad = 'diff --git a/n.txt b/n.txt\nnew file\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1,1 @@\n garbage\n'
+    await assert.rejects(repo.applyPatch(bad, 'stage'))
+    assert.equal(sh(dir, 'status', '--porcelain'), '?? n.txt\n')
+  })
+
+  test('cherryPickTo applies a commit on another branch', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    sh(dir, 'checkout', '-q', '-b', 'feature')
+    await writeFile(join(dir, 'f.txt'), 'f\n')
+    sh(dir, 'add', '-A')
+    sh(dir, 'commit', '-q', '-m', 'feature work')
+    const hash = sh(dir, 'rev-parse', 'HEAD').trim()
+    await repo.cherryPickTo(hash, 'main')
+    assert.equal(sh(dir, 'branch', '--show-current').trim(), 'main')
+    assert.deepEqual(subjects(dir), ['feature work', 'init'])
+  })
+
+  test('reflog finds lost commits and deleted branches', async () => {
+    const { dir, repo } = await makeRepo([
+      { msg: 'init', files: { 'a.txt': 'a\n' } },
+      { msg: 'second', files: { 'a.txt': 'b\n' } },
+    ])
+    const lost = sh(dir, 'rev-parse', 'HEAD').trim()
+    sh(dir, 'reset', '-q', '--hard', 'HEAD~1')
+    sh(dir, 'checkout', '-q', '-b', 'temp')
+    await writeFile(join(dir, 't.txt'), 't\n')
+    sh(dir, 'add', '-A')
+    sh(dir, 'commit', '-q', '-m', 'temp work')
+    const tempTip = sh(dir, 'rev-parse', 'HEAD').trim()
+    sh(dir, 'checkout', '-q', 'main')
+    sh(dir, 'branch', '-q', '-D', 'temp')
+
+    const info = await repo.reflog()
+    assert.equal(info.entries[0].action, 'checkout')
+    assert.equal(info.entries[0].selector, 'HEAD@{0}')
+    assert.ok(info.entries[0].date > 0)
+    const second = info.entries.find((e) => e.hash === lost)
+    assert.ok(second?.lost, 'reset commit is unreachable')
+    assert.ok(info.entries.filter((e) => e.lost).every((e) => e.hash === lost || e.hash === tempTip))
+    assert.deepEqual(info.deleted.map((b) => [b.name, b.hash]), [['temp', tempTip]])
+  })
+
+  test('reflog of an empty repository is empty', async () => {
+    const { repo } = await makeRepo()
+    assert.deepEqual(await repo.reflog(), { entries: [], deleted: [] })
+  })
+})
+
+describe('German error messages from real git output', () => {
+  test('checkout over local changes is recognised', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    sh(dir, 'checkout', '-q', '-b', 'other')
+    await writeFile(join(dir, 'a.txt'), 'other\n')
+    sh(dir, 'commit', '-q', '-am', 'other')
+    sh(dir, 'checkout', '-q', 'main')
+    await writeFile(join(dir, 'a.txt'), 'local\n')
+    const err = await repo.checkout('other', false).then(() => null, (e: Error) => e)
+    assert.ok(err)
+    const e = explainError(err.message)
+    assert.equal(e.code, 'local-changes')
+    assert.match(e.message, /Betroffen: a\.txt/)
+  })
+})
+
+describe('git identity (settings)', () => {
+  test('reads and writes name/email in the configured file, rejects bad input', async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'gitwerk-id-')))
+    dirs.push(dir)
+    const file = join(dir, 'gitconfig')
+    const before = process.env.GITWERK_GIT_CONFIG
+    process.env.GITWERK_GIT_CONFIG = file // never the real ~/.gitconfig
+    try {
+      assert.deepEqual(await globalIdentity(), { name: '', email: '' })
+      await setGlobalIdentity('  Erika Muster ', 'erika@example.com ')
+      assert.deepEqual(await globalIdentity(), { name: 'Erika Muster', email: 'erika@example.com' })
+      await assert.rejects(setGlobalIdentity('Erika', 'keine-mail'), /E-Mail/)
+      await assert.rejects(setGlobalIdentity('', 'erika@example.com'), /Namen/)
+      assert.match(await readFile(file, 'utf8'), /name = Erika Muster/)
+    } finally {
+      if (before === undefined) delete process.env.GITWERK_GIT_CONFIG
+      else process.env.GITWERK_GIT_CONFIG = before
+    }
+  })
+})

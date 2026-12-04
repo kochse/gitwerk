@@ -6,6 +6,9 @@ import type {
   BisectState,
   BlameLine,
   BranchInfo,
+  DeletedBranch,
+  ReflogEntry,
+  ReflogInfo,
   Commit,
   CommitDetails,
   CompareResult,
@@ -17,7 +20,6 @@ import type {
   PullMode,
   PushMode,
   RefsInfo,
-  ReflogEntry,
   RemoteInfo,
   RepoConfig,
   ResetMode,
@@ -484,7 +486,7 @@ export class Repo {
   }
 
   async cherryPick(hash: string): Promise<void> {
-    const args = ['cherry-pick']
+    const args = ['cherry-pick', '--allow-empty']
     if (await this.isMerge(hash)) args.push('-m', '1')
     await this.g.raw([...args, hash])
   }
@@ -509,6 +511,63 @@ export class Repo {
     const { branch } = await this.snap()
     if (branch !== target) await this.g.raw(['checkout', target])
     await this.merge(source, mode)
+  }
+
+  /** Applies commit `hash` on `target`, checking out `target` first if needed. */
+  async cherryPickTo(hash: string, target: string): Promise<void> {
+    const { branch } = await this.snap()
+    if (branch !== target) await this.g.raw(['checkout', target])
+    await this.cherryPick(hash)
+  }
+
+  // ---- reflog ----------------------------------------------------------------
+
+  /** Where HEAD has been, which of those commits no ref reaches any more, and deleted branches. */
+  async reflog(limit = 300): Promise<ReflogInfo> {
+    const out = await this.g
+      .raw(['reflog', 'show', `-n${limit}`, '--date=unix', '--format=%H%x1f%gd%x1f%gs%x1f%s%x1e', 'HEAD'])
+      .catch(() => '') // no commits yet
+    const entries: ReflogEntry[] = []
+    for (const rec of out.split('\x1e')) {
+      const [hash, sel, gs, subject] = rec.replace(/^\n/, '').split('\x1f')
+      if (!hash || gs === undefined) continue
+      const at = /\{(\d+)\}/.exec(sel)
+      const colon = gs.indexOf(': ')
+      entries.push({
+        hash,
+        selector: `HEAD@{${entries.length}}`,
+        action: colon === -1 ? gs : gs.slice(0, colon),
+        message: colon === -1 ? '' : gs.slice(colon + 2),
+        date: at ? Number(at[1]) * 1000 : 0,
+        subject: subject ?? '',
+        lost: false,
+      })
+    }
+    if (entries.length === 0) return { entries, deleted: [] }
+
+    const uniq = [...new Set(entries.map((e) => e.hash))]
+    const unreachable = new Set(
+      (await this.g.raw(['rev-list', ...uniq, '--not', '--all']).catch(() => '')).split('\n').filter(Boolean)
+    )
+    for (const e of entries) e.lost = unreachable.has(e.hash)
+
+    const refs = new Set(
+      (await this.g.raw(['for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes', 'refs/tags']))
+        .split('\n')
+        .filter(Boolean)
+    )
+    const deleted: DeletedBranch[] = []
+    const seen = new Set<string>()
+    entries.forEach((e, i) => {
+      const m = /^moving from (.+) to (.+)$/.exec(e.message)
+      if (e.action !== 'checkout' || !m) return
+      const name = m[1]
+      const older = entries[i + 1]
+      if (!older || seen.has(name) || refs.has(name) || /^[0-9a-f]{7,40}$/.test(name) || name.includes('~') || name.includes('^')) return
+      seen.add(name)
+      deleted.push({ name, hash: older.hash, date: e.date })
+    })
+    return { entries, deleted }
   }
 
   // ---- merge / rebase / cherry-pick in progress -----------------------------
@@ -805,6 +864,37 @@ export class Repo {
    * discard = working tree reverse.
    */
   async applyPatch(patch: string, mode: PatchMode): Promise<void> {
+    const added = mode === 'stage' ? await this.prepareNewFile(patch) : null
+    if (added) patch = added.patch
+    try {
+      await this.applyRaw(patch, mode)
+    } catch (e) {
+      if (added) await this.g.raw(['rm', '--cached', '-q', '--', added.path]).catch(() => {})
+      throw e
+    }
+  }
+
+  /**
+   * Some lines of a file git does not know yet: register it with `git add -N`
+   * (empty in the index) and turn the patch into a change of that empty file.
+   */
+  private async prepareNewFile(patch: string): Promise<{ path: string; patch: string } | null> {
+    const lines = patch.split('\n')
+    const minus = lines.findIndex((l) => l.startsWith('--- '))
+    if (minus === -1 || lines[minus] !== '--- /dev/null') return null
+    const plus = /^\+\+\+ b\/(.*)$/.exec(lines[minus + 1] ?? '')
+    if (!plus) return null
+    const path = plus[1]
+    const known = await this.g.raw(['ls-files', '--', path]).then((o) => o.trim() !== '')
+    if (known) return null
+    await this.g.raw(['add', '-N', '--', path])
+    const out = lines
+      .filter((l, i) => i > minus || !/^new file/.test(l))
+      .map((l) => (l === '--- /dev/null' ? `--- a/${path}` : l))
+    return { path, patch: out.join('\n') }
+  }
+
+  private async applyRaw(patch: string, mode: PatchMode): Promise<void> {
     const dir = await mkdtemp(join(tmpdir(), 'gitwerk-'))
     const file = join(dir, 'change.patch')
     try {
@@ -816,24 +906,6 @@ export class Repo {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
-  }
-
-  // ---- reflog ---------------------------------------------------------------
-
-  async reflog(limit = 200): Promise<ReflogEntry[]> {
-    if (!(await this.hasHead())) return []
-    const out = await this.g.raw(['reflog', `-n${limit}`, `--format=%H%x1f%gd%x1f%gs%x1f%at%x1e`]).catch(() => '')
-    return out
-      .split(RS)
-      .map((r) => r.replace(/^\n/, ''))
-      .filter(Boolean)
-      .map((r) => {
-        const [hash, ref, rawMsg, at] = r.split(US)
-        const idx = (rawMsg ?? '').indexOf(':')
-        const action = idx > 0 ? rawMsg.slice(0, idx).trim() : (rawMsg ?? '')
-        const message = idx > 0 ? rawMsg.slice(idx + 1).trim() : ''
-        return { hash: hash ?? '', ref: ref ?? '', action, message, date: Number(at) * 1000 }
-      })
   }
 
   // ---- bisect ---------------------------------------------------------------
@@ -1018,4 +1090,31 @@ function parseNameStatusZ(out: string): FileChange[] {
     }
   }
   return files
+}
+
+// ---- global identity ---------------------------------------------------------
+
+/**
+ * Which config file the identity is read from and written to: the global one, or
+ * GITWERK_GIT_CONFIG (tests must never touch the user's ~/.gitconfig; simple-git does
+ * not pass GIT_CONFIG_GLOBAL on to git, so that variable cannot be used).
+ */
+const identityScope = () => (process.env.GITWERK_GIT_CONFIG ? ['--file', process.env.GITWERK_GIT_CONFIG] : ['--global'])
+
+/** user.name / user.email from the global git config ("" if not set). */
+export async function globalIdentity(): Promise<{ name: string; email: string }> {
+  const g = simpleGit()
+  const get = (key: string) => g.raw(['config', ...identityScope(), '--get', key]).then((o) => o.trim(), () => '')
+  const [name, email] = await Promise.all([get('user.name'), get('user.email')])
+  return { name, email }
+}
+
+export async function setGlobalIdentity(name: string, email: string): Promise<void> {
+  const n = name.trim()
+  const e = email.trim()
+  if (!n || /[\n<>]/.test(n)) throw new Error('Bitte einen Namen ohne Zeilenumbrüche und spitze Klammern eingeben.')
+  if (!/^[^\s@<>]+@[^\s@<>]+$/.test(e)) throw new Error('Bitte eine gültige E-Mail-Adresse eingeben.')
+  const g = simpleGit()
+  await g.raw(['config', ...identityScope(), 'user.name', n])
+  await g.raw(['config', ...identityScope(), 'user.email', e])
 }

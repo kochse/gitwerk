@@ -1,4 +1,7 @@
-export type Result<T> = { ok: true; data: T } | { ok: false; error: string }
+import type { ErrorCode } from './errors'
+
+/** A failed call carries a German message; `code` says which way out the window can offer, `detail` is git's own text. */
+export type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: ErrorCode; detail?: string }
 
 export interface RepoInfo {
   path: string
@@ -50,14 +53,6 @@ export interface BisectState {
   steps: number | null
 }
 
-export interface ReflogEntry {
-  hash: string
-  ref: string
-  action: string
-  message: string
-  date: number
-}
-
 export interface RemoteInfo {
   name: string
   fetchUrl: string
@@ -87,6 +82,35 @@ export interface Commit {
   date: number
   refs: string[]
   subject: string
+}
+
+/** One movement of HEAD from `git reflog` */
+export interface ReflogEntry {
+  hash: string
+  /** HEAD@{n} */
+  selector: string
+  /** commit, checkout, reset, rebase (finish), merge feature … */
+  action: string
+  message: string
+  /** when HEAD moved (ms) */
+  date: number
+  /** subject of the commit HEAD moved to */
+  subject: string
+  /** no branch or tag contains the commit any more */
+  lost: boolean
+}
+
+/** A branch that no longer exists, found from "checkout: moving from X to Y" */
+export interface DeletedBranch {
+  name: string
+  /** where it pointed when it was last left */
+  hash: string
+  date: number
+}
+
+export interface ReflogInfo {
+  entries: ReflogEntry[]
+  deleted: DeletedBranch[]
 }
 
 export interface CommitDetails extends Commit {
@@ -232,6 +256,17 @@ export interface GitHubInfo {
   error: string | null
 }
 
+export interface AppSettings {
+  /** text size, 1 = 100 % */
+  zoom: number
+  /** an Anthropic API key is stored */
+  aiKey: boolean
+  /** GitHub token: stored in Gitwerk, from the gh CLI, or none */
+  githubToken: 'stored' | 'gh' | 'none'
+  /** global git identity ("" when not set) */
+  identity: { name: string; email: string }
+}
+
 export interface GitApi {
   openDialog(): Promise<Result<RepoInfo | null>>
   initDialog(): Promise<Result<RepoInfo | null>>
@@ -266,6 +301,9 @@ export interface GitApi {
   rebase(onto: string): Promise<Result<null>>
   mergeInto(source: string, target: string, mode?: MergeMode): Promise<Result<null>>
   rebaseOnto(branch: string, onto: string): Promise<Result<null>>
+  /** cherry-picks `hash` onto `target`, switching to it first */
+  cherryPickTo(hash: string, target: string): Promise<Result<null>>
+  reflog(): Promise<Result<ReflogInfo>>
   abortOperation(): Promise<Result<null>>
   continueOperation(): Promise<Result<null>>
   resolveConflict(path: string, side: 'ours' | 'theirs'): Promise<Result<null>>
@@ -300,6 +338,10 @@ export interface GitApi {
   githubChecks(sha: string): Promise<Result<ChecksInfo | null>>
   setGithubToken(token: string): Promise<Result<null>>
   openUrl(url: string): Promise<Result<null>>
+  appSettings(): Promise<Result<AppSettings>>
+  setZoom(value: number): Promise<Result<null>>
+  /** writes user.name / user.email to the global git config */
+  setGitIdentity(name: string, email: string): Promise<Result<null>>
   pull(mode?: PullMode): Promise<Result<null>>
   push(mode?: PushMode): Promise<Result<null>>
   stash(message: string, opts?: { paths?: string[]; stagedOnly?: boolean }): Promise<Result<null>>
@@ -307,7 +349,6 @@ export interface GitApi {
   stashDrop(index: number): Promise<Result<null>>
   stashDetails(index: number): Promise<Result<StashDetails>>
   stashBranch(index: number, name: string): Promise<Result<null>>
-  reflog(limit?: number): Promise<Result<ReflogEntry[]>>
   bisectStart(bad: string, good: string): Promise<Result<string>>
   bisectMark(mark: 'good' | 'bad' | 'skip'): Promise<Result<string>>
   bisectReset(): Promise<Result<null>>
@@ -326,5 +367,6 @@ export interface GitApi {
   confirm(message: string, detail: string, okLabel: string): Promise<boolean>
   onChanged(cb: () => void): () => void
   onProgress(cb: (p: RemoteProgress) => void): () => void
+  onCommand(cb: (name: string) => void): () => void
   platform: string
 }

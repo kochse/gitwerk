@@ -14,6 +14,7 @@ const bridge: Bridge = {
   onChanged: (cb) => on(CHANNEL.changed, () => cb()),
   onTheme: (cb) => on<[ThemeMode]>(CHANNEL.theme, (mode) => cb(mode)),
   onProgress: (cb) => on<[RemoteProgress]>(CHANNEL.progress, (p) => cb(p)),
+  onCommand: (cb) => on<[string]>(CHANNEL.command, (name) => cb(String(name))),
   platform: process.platform,
 }
 

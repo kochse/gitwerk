@@ -1,85 +1,118 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import type { ReflogEntry } from '../../../shared/types'
+  import type { DeletedBranch, ReflogEntry, ReflogInfo } from '../../../shared/types'
   import { relTime } from '../util'
 
   interface Props {
-    load: () => Promise<ReflogEntry[]>
-    onJump: (hash: string) => void
-    onCheckout: (hash: string) => void
-    onCreateBranch: (hash: string) => void
-    onReset: (hash: string) => void
-    onCopy: (hash: string) => void
+    load: () => Promise<ReflogInfo>
+    onRestore: (b: DeletedBranch) => void
+    onBranch: (e: ReflogEntry) => void
+    onCheckout: (e: ReflogEntry) => void
+    onReset: (e: ReflogEntry) => void
+    /** select the commit in the history (only for reachable commits) */
+    onShow: (hash: string) => void
     onClose: () => void
   }
-  let { load, onJump, onCheckout, onCreateBranch, onReset, onCopy, onClose }: Props = $props()
+  let { load, onRestore, onBranch, onCheckout, onReset, onShow, onClose }: Props = $props()
 
-  let entries = $state.raw<ReflogEntry[] | null>(null)
+  let info = $state.raw<ReflogInfo | null>(null)
   let error = $state<string | null>(null)
-  let query = $state('')
+  let onlyLost = $state(false)
 
-  onMount(() => {
+  $effect(() => {
     load()
-      .then((list) => (entries = list))
+      .then((i) => (info = i))
       .catch((e) => (error = (e as Error).message))
   })
 
-  const filtered = $derived.by(() => {
-    if (!entries) return []
-    const q = query.trim().toLowerCase()
-    if (!q) return entries
-    return entries.filter(
-      (e) =>
-        e.hash.toLowerCase().includes(q) ||
-        e.ref.toLowerCase().includes(q) ||
-        e.action.toLowerCase().includes(q) ||
-        e.message.toLowerCase().includes(q)
-    )
-  })
+  const shown = $derived(info ? (onlyLost ? info.entries.filter((e) => e.lost) : info.entries) : [])
+  const lostCount = $derived(info?.entries.filter((e) => e.lost).length ?? 0)
 
-  function onKey(e: KeyboardEvent) {
-    if (e.key === 'Escape') onClose()
+  const ACTION: Record<string, string> = {
+    commit: 'Commit',
+    'commit (initial)': 'Erster Commit',
+    'commit (amend)': 'Amend',
+    'commit (merge)': 'Merge-Commit',
+    checkout: 'Checkout',
+    reset: 'Reset',
+    merge: 'Merge',
+    pull: 'Pull',
+    'cherry-pick': 'Cherry-Pick',
+    revert: 'Revert',
+    branch: 'Branch',
   }
+  function label(a: string): string {
+    if (ACTION[a]) return ACTION[a]
+    if (a.startsWith('rebase')) return 'Rebase'
+    if (a.startsWith('merge ')) return 'Merge'
+    if (a.startsWith('pull')) return 'Pull'
+    return a
+  }
+
+  const date = (ms: number) => new Date(ms).toLocaleString('de-DE')
 </script>
 
+<svelte:window onkeydown={(e) => e.key === 'Escape' && onClose()} />
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="backdrop" onclick={onClose} onkeydown={onKey}>
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="modal wide reflog-modal" onclick={(e) => e.stopPropagation()}>
-    <div class="row" style="align-items: center">
-      <h3>Reflog</h3>
-      <span class="dim" style="font-size: 12px">Verlauf aller HEAD-Bewegungen</span>
-      <div class="spacer"></div>
-      <button class="btn small" onclick={onClose}>✕ Schließen</button>
-    </div>
+<!-- svelte-ignore a11y_click_events_have_key_events -->
+<div class="backdrop" onmousedown={onClose}>
+  <div class="modal wide reflog" onmousedown={(e) => e.stopPropagation()}>
+    <h2>Zeitmaschine</h2>
+    <p class="dim hint">
+      Jeder Stand, auf dem HEAD in letzter Zeit war (Reflog). Auch Commits, die nach Reset, Rebase oder Amend in keinem Branch mehr
+      stecken, lassen sich hier zurückholen.
+    </p>
 
-    <input class="input" placeholder="⌕ Reflog filtern (Aktion, Nachricht, SHA)…" bind:value={query} />
+    {#if error}
+      <div class="empty">{error}</div>
+    {:else if !info}
+      <div class="empty"><span class="spin"></span></div>
+    {:else}
+      {#if info.deleted.length > 0}
+        <div class="sec rl-sec">Gelöschte Branches</div>
+        <div class="rl-list rl-deleted">
+          {#each info.deleted as b (b.name)}
+            <div class="rl-row">
+              <span class="rl-branch">⑂ {b.name}</span>
+              <span class="mono dim">{b.hash.slice(0, 7)}</span>
+              <span class="dim rl-msg">Stand beim letzten Verlassen</span>
+              <span class="dim" title={date(b.date)}>{relTime(b.date)}</span>
+              <span class="rl-acts"><button class="btn small primary" onclick={() => onRestore(b)}>Wiederherstellen</button></span>
+            </div>
+          {/each}
+        </div>
+      {/if}
 
-    <div class="reflog-list">
-      {#if error}
-        <div class="empty">{error}</div>
-      {:else if !entries}
-        <div class="empty"><span class="spin"></span> Lade Reflog…</div>
-      {:else if filtered.length === 0}
-        <div class="empty">Keine Einträge</div>
-      {:else}
-        {#each filtered as e (`${e.ref}-${e.hash}`)}
-          <div class="reflog-row">
-            <span class="mono reflog-ref">{e.ref}</span>
+      <div class="sec rl-sec">
+        Verlauf von HEAD
+        <label class="rl-filter"><input type="checkbox" bind:checked={onlyLost} /> nur nicht erreichbare ({lostCount})</label>
+      </div>
+      <div class="rl-list">
+        {#each shown as e (e.selector)}
+          <div class="rl-row" class:lost={e.lost}>
+            <span class="rl-action">{label(e.action)}</span>
             <span class="mono dim">{e.hash.slice(0, 7)}</span>
-            <span class="reflog-act">{e.action}</span>
-            <span class="reflog-msg" title={e.message}>{e.message}</span>
-            <span class="dim reflog-date" title={new Date(e.date).toLocaleString('de-DE')}>{relTime(e.date)}</span>
-            <span class="acts">
-              <button class="iconbtn" title="Im Verlauf zeigen" onclick={() => { onJump(e.hash); onClose() }}>⌖</button>
-              <button class="iconbtn" title="Auschecken (detached)" onclick={() => { onCheckout(e.hash); onClose() }}>⎇</button>
-              <button class="iconbtn" title="Branch hier erstellen" onclick={() => { onCreateBranch(e.hash); onClose() }}>⑂</button>
-              <button class="iconbtn" title="Aktuellen Branch hierher zurücksetzen (mixed)" onclick={() => { onReset(e.hash); onClose() }}>↺</button>
-              <button class="iconbtn" title="SHA kopieren" onclick={() => onCopy(e.hash)}>⧉</button>
+            <span class="rl-msg" title="{e.action}: {e.message}{e.subject && e.subject !== e.message ? `\n${e.subject}` : ''}">
+              {#if e.lost}<span class="rl-lost" title="Kein Branch und kein Tag enthält diesen Commit mehr">nicht erreichbar</span>{/if}
+              {e.message || e.subject}
+            </span>
+            <span class="dim" title={date(e.date)}>{relTime(e.date)}</span>
+            <span class="rl-acts">
+              {#if !e.lost}<button class="iconbtn" title="Im Verlauf zeigen" onclick={() => onShow(e.hash)}>⌖</button>{/if}
+              <button class="iconbtn" title="Neuen Branch auf diesem Stand erstellen" onclick={() => onBranch(e)}>⑂ Branch</button>
+              <button class="iconbtn" title="Diesen Stand auschecken (detached HEAD)" onclick={() => onCheckout(e)}>Auschecken</button>
+              <button class="iconbtn" title="Aktuellen Branch auf diesen Stand zurücksetzen" onclick={() => onReset(e)}>Zurücksetzen</button>
             </span>
           </div>
+        {:else}
+          <div class="empty">{onlyLost ? 'Keine verlorenen Commits' : 'Noch kein Verlauf'}</div>
         {/each}
-      {/if}
+      </div>
+    {/if}
+
+    <div class="row">
+      <div class="spacer"></div>
+      <button class="btn" onclick={onClose}>Schließen</button>
     </div>
   </div>
 </div>

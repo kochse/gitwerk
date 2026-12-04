@@ -1,12 +1,13 @@
 <script lang="ts">
   import type { BranchInfo, PullRequest, RefsInfo, Submodule, Worktree } from '../../../shared/types'
-  import { canDrop, drag, dragLeave, dragOver, endDrag, startDrag, takeDrop, type DragBranch } from '../dnd.svelte'
+  import { canDrop, drag, dragLeave, dragOver, endDrag, startDrag, takeDrop, type DragBranch, type DragSource } from '../dnd.svelte'
 
   interface Props {
     refs: RefsInfo
     changeCount: number
     tab: 'changes' | 'commit'
     onTab: (t: 'changes' | 'commit') => void
+    onReflog: () => void
     onCheckout: (b: BranchInfo) => void
     onNewBranch: () => void
     onMerge: (b: BranchInfo) => void
@@ -18,7 +19,7 @@
     onStashMenu: (index: number, message: string, e: MouseEvent) => void
     onBranchMenu: (b: BranchInfo, e: MouseEvent) => void
     onTagMenu: (tag: string, e: MouseEvent) => void
-    onBranchDrop: (source: DragBranch, target: string, e: DragEvent) => void
+    onBranchDrop: (source: DragSource, target: string, e: DragEvent) => void
     onManageRemotes: () => void
     onRemoteMenu: (remote: string, e: MouseEvent) => void
     worktrees: Worktree[]
@@ -58,6 +59,9 @@
   </div>
   <div class="item" class:active={p.tab === 'commit'} onclick={() => p.onTab('commit')}>
     <span class="ico">≡</span>Commit-Details
+  </div>
+  <div class="item" onclick={p.onReflog} title="Reflog: verlorene Commits und gelöschte Branches zurückholen">
+    <span class="ico">⟲</span>Zeitmaschine
   </div>
 
   <div class="sec">Branches <button title="Neuer Branch" onclick={p.onNewBranch}>＋</button></div>

@@ -104,7 +104,21 @@ Dafür werden die jeweiligen Diffs, Dateinamen und Commit-Nachrichten an die Ant
 
 ```bash
 npm test             # Git-Schicht gegen temporäre Repositories, Diff- und Patch-Helfer (node --test)
+npm run test:e2e     # baut die App und klickt sie mit Playwright durch (Ende-zu-Ende-Tests in e2e/)
 ```
+
+Die Ende-zu-Ende-Tests starten die gebaute Electron-App über Playwright (`_electron.launch`) und decken
+Repository öffnen, Tabs (inkl. Wiederherstellen nach Neustart), Stagen/Unstagen, Zeilen-Staging (auch in
+neuen Dateien), Commit, Rückgängig, Branches, Drag & Drop (Merge-Menü, Cherry-pick), Zeitmaschine und
+Befehlspalette ab. Jeder Test arbeitet mit Wegwerf-Repositories aus `git init` in einem Temp-Ordner, einer
+eigenen Git-Konfiguration (`GIT_CONFIG_GLOBAL`) und einem eigenen Einstellungsordner (`GITWERK_USER_DATA`) –
+echte Repositories, Tabs und die Liste zuletzt geöffneter Repositories bleiben unberührt. Native Dialoge
+(Ordner wählen, Bestätigungen) beantworten die Tests im Main-Prozess; KI-Funktionen werden nicht aufgerufen.
+
+Das Fenster erscheint, ohne den Fokus zu nehmen; mit `GITWERK_E2E_SHOW=1` wird es normal gezeigt,
+mit `GITWERK_E2E_KEEP=1` bleiben die Temp-Repositories zum Nachsehen liegen. Einzelne Tests:
+`npx playwright test e2e/tabs.spec.ts` (nach `npm run build`). Bei Fehlern liegen Screenshots in
+`test-results/`.
 
 Ein Tag wie `v0.3.0` startet `.github/workflows/release.yml`: Installer für macOS, Windows und Linux werden
 gebaut und als GitHub-Release veröffentlicht. Die App sucht dort nach Updates (electron-updater) und

@@ -4,6 +4,8 @@
     AiSplitResult,
     BranchInfo,
     ChecksInfo,
+    DeletedBranch,
+    ReflogEntry,
     Commit,
     CommitDetails,
     DiffSource,
@@ -27,7 +29,7 @@
     Worktree,
   } from '../../shared/types'
   import { api } from './api'
-  import { matchesCommit, unwrap } from './util'
+  import { GitError, matchesCommit, unwrap } from './util'
   import CommandPalette, { type Command } from './components/CommandPalette.svelte'
   import RebaseModal from './components/RebaseModal.svelte'
   import FileView from './components/FileView.svelte'
@@ -37,6 +39,7 @@
   import CompareView from './components/CompareView.svelte'
   import StashView from './components/StashView.svelte'
   import RepoConfigModal from './components/RepoConfigModal.svelte'
+  import SettingsModal, { type SettingsSection } from './components/SettingsModal.svelte'
   import History from './components/History.svelte'
   import Sidebar from './components/Sidebar.svelte'
   import DiffView from './components/DiffView.svelte'
@@ -46,8 +49,9 @@
   import PromptModal, { type PromptSpec } from './components/PromptModal.svelte'
   import ContextMenu, { type MenuItem, type MenuSpec } from './components/ContextMenu.svelte'
   import ConflictView from './components/ConflictView.svelte'
-  import { drag, type DragBranch } from './dnd.svelte'
+  import { drag, isCommit, type DragSource } from './dnd.svelte'
   import { cycleTheme, setTheme, theme, THEME_LABEL } from './theme.svelte'
+  import { every, prefs, setPref } from './prefs.svelte'
   import type { FileKey } from './components/types'
 
   const LOG_LIMIT = 5000
@@ -57,6 +61,10 @@
     id: number
     text: string
     ok?: boolean
+    /** ways out, e.g. "Änderungen stashen" */
+    actions?: { label: string; run: () => void }[]
+    /** git's own output */
+    detail?: string
   }
 
   let repo = $state<RepoInfo | null>(null)
@@ -92,19 +100,18 @@
   let compareMark = $state<string | null>(null)
   let compareSpec = $state.raw<{ from: string; to: string; threeDot: boolean } | null>(null)
   let stashView = $state<number | null>(null)
-  let reflogOpen = $state(false)
   let configOpen = $state(false)
   let bisectBadMark = $state<string | null>(null)
   let split = $state.raw<Extract<AiSplitResult, { commits: SplitCommit[] }> | null>(null)
   let splitting = $state(false)
+  let reflogOpen = $state(false)
+  let settings = $state<SettingsSection | null>(null)
   let textOut = $state.raw<{ title: string; text: string; hint?: string } | null>(null)
   let worktrees = $state.raw<Worktree[]>([])
   let submodules = $state.raw<Submodule[]>([])
   let gh = $state.raw<GitHubInfo | null>(null)
   let selChecks = $state.raw<ChecksInfo | null>(null)
-  const AUTO_FETCH_KEY = 'gitwerk.autoFetch'
-  const AUTO_FETCH_MS = 5 * 60 * 1000
-  let autoFetch = $state(localStorage.getItem(AUTO_FETCH_KEY) !== '0')
+  const autoFetch = $derived(prefs.autoFetch)
 
   const displayedCommits = $derived(searchMode !== 'meta' && filter.trim() ? (codeHits ?? []) : commits)
 
@@ -117,16 +124,55 @@
   const current = $derived(status && !status.detached ? status.branch : null)
   const OP_LABEL = { merge: 'Merge', rebase: 'Rebase', 'cherry-pick': 'Cherry-Pick', revert: 'Revert' } as const
   const stageMode = $derived(
-    file?.src.kind === 'working' && !file.src.untracked ? (file.src.staged ? ('staged' as const) : ('unstaged' as const)) : null
+    file?.src.kind !== 'working'
+      ? null
+      : file.src.untracked
+        ? ('untracked' as const)
+        : file.src.staged
+          ? ('staged' as const)
+          : ('unstaged' as const)
   )
   const diffSubtitle = $derived(
     !file ? '' : file.key.kind === 'working' ? (file.key.staged ? 'Staged' : 'Arbeitsverzeichnis') : `Commit ${file.key.hash.slice(0, 7)}`
   )
 
-  function toast(text: string, ok = false) {
+  function toast(text: string, ok = false, extra: Pick<Toast, 'actions' | 'detail'> = {}) {
     const id = ++toastId
-    toasts.push({ id, text, ok })
-    setTimeout(() => (toasts = toasts.filter((t) => t.id !== id)), ok ? 2500 : 7000)
+    toasts.push({ id, text, ok, ...extra })
+    setTimeout(() => closeToast(id), ok ? 2500 : extra.actions?.length ? 15000 : 8000)
+  }
+  const closeToast = (id: number) => (toasts = toasts.filter((t) => t.id !== id))
+
+  /** Shows an error with the way out its code allows; `retry` repeats the failed action. */
+  function showError(e: unknown, retry?: () => void) {
+    const err = e as GitError
+    const actions: { label: string; run: () => void }[] = []
+    switch (err.code) {
+      case 'local-changes':
+      case 'untracked-overwritten':
+        actions.push({ label: 'Änderungen stashen…', run: stash })
+        break
+      case 'push-rejected':
+        actions.push({ label: 'Pull', run: pullNow })
+        break
+      case 'no-ff':
+        if (status?.tracking) {
+          const onto = status.tracking
+          actions.push({ label: `Auf „${onto}“ rebasen`, run: () => run('Rebase…', () => unwrap(api.rebase(onto)), `Auf ${onto} rebased`) })
+        }
+        break
+      case 'identity':
+        actions.push({ label: 'Einstellungen öffnen', run: () => (settings = 'git') })
+        break
+      case 'auth':
+        actions.push({ label: 'GitHub-Token festlegen', run: () => (settings = 'github') })
+        break
+      case 'network':
+      case 'locked':
+        if (retry) actions.push({ label: 'Erneut versuchen', run: retry })
+        break
+    }
+    toast(err.message, false, { actions, detail: err.detail })
   }
 
   async function refresh() {
@@ -158,7 +204,7 @@
       if (success) toast(success, true)
       return true
     } catch (e) {
-      toast((e as Error).message)
+      showError(e, () => run(label, fn, success))
       return false
     } finally {
       busy = null
@@ -178,6 +224,9 @@
       .then((t) => (tabsInfo = t))
       .catch(() => {})
   })
+
+  // Menu commands from the main process (Gitwerk → Einstellungen…, ⌘,)
+  $effect(() => api.onCommand((name) => name === 'settings' && (settings = 'general')))
 
   // Progress of fetch, pull, push, clone
   $effect(() => api.onProgress((p) => (progress = p)))
@@ -233,7 +282,7 @@
   $effect(() => {
     if (!repo || !autoFetch) return
     const first = setTimeout(backgroundFetch, 15_000)
-    const t = setInterval(backgroundFetch, AUTO_FETCH_MS)
+    const t = setInterval(backgroundFetch, prefs.fetchMinutes * 60 * 1000)
     return () => {
       clearTimeout(first)
       clearInterval(t)
@@ -241,9 +290,8 @@
   })
 
   function toggleAutoFetch() {
-    autoFetch = !autoFetch
-    localStorage.setItem(AUTO_FETCH_KEY, autoFetch ? '1' : '0')
-    toast(autoFetch ? 'Automatischer Fetch an (alle 5 Minuten)' : 'Automatischer Fetch aus', true)
+    setPref('autoFetch', !prefs.autoFetch)
+    toast(prefs.autoFetch ? `Automatischer Fetch an (${every(prefs.fetchMinutes)})` : 'Automatischer Fetch aus', true)
   }
 
   // Recent list for the start page
@@ -362,15 +410,34 @@
     return () => window.removeEventListener('keydown', onKey)
   })
 
+  // Side panels can be hidden (⌘B left, ⌥⌘B right); remembered across starts.
+  let showLeft = $state(localStorage.getItem('gitwerk.showLeft') !== '0')
+  let showRight = $state(localStorage.getItem('gitwerk.showRight') !== '0')
+  function toggleLeft() {
+    showLeft = !showLeft
+    localStorage.setItem('gitwerk.showLeft', showLeft ? '1' : '0')
+  }
+  function toggleRight() {
+    showRight = !showRight
+    localStorage.setItem('gitwerk.showRight', showRight ? '1' : '0')
+  }
+  const mainCols = $derived(`${showLeft ? '230px ' : ''}minmax(0, 1fr)${showRight ? ' 440px' : ''}`)
+
   // ⌘K / Ctrl+K: command palette. Arrow keys / j k move through the history or the file list,
   // Enter opens the first file of a commit, S stages or unstages the selected file.
-  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen || configOpen))
+  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen || configOpen || settings))
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = isMac ? e.metaKey : e.ctrlKey
       if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        if (!prompt && !rebase && !split && !textOut && !reflogOpen && !configOpen) palette = !palette
+        if (!prompt && !rebase && !split && !textOut && !reflogOpen && !configOpen && !settings) palette = !palette
+        return
+      }
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'b' && repo && !modalOpen) {
+        e.preventDefault()
+        if (e.altKey) toggleRight()
+        else toggleLeft()
         return
       }
       if (mod || e.altKey || !repo || modalOpen || conflict) return
@@ -409,10 +476,10 @@
     scrollTo = { hash: next.hash, n: (scrollTo?.n ?? 0) + 1, nearest: true }
   }
 
-  // While a branch is dragged, a hint follows the cursor
+  // While a branch or commit is dragged, a hint follows the cursor
   $effect(() => {
     const move = (e: DragEvent) => {
-      if (!drag.branch) return
+      if (!drag.branch && !drag.commit) return
       drag.x = e.clientX
       drag.y = e.clientY
     }
@@ -584,6 +651,44 @@
     scrollTo = { hash, n: (scrollTo?.n ?? 0) + 1 }
   }
 
+  // ---- Zeitmaschine (reflog) ----
+  const reflogActions = {
+    load: () => unwrap(api.reflog()),
+    onRestore: (b: DeletedBranch) => {
+      reflogOpen = false
+      run('Branch…', () => unwrap(api.createBranch(b.name, false, b.hash)), `Branch ${b.name} wiederhergestellt`)
+    },
+    onBranch: (e: ReflogEntry) => {
+      reflogOpen = false
+      prompt = {
+        title: `Branch auf ${e.hash.slice(0, 7)} erstellen`,
+        placeholder: 'z. B. rettung/alter-stand',
+        okLabel: 'Erstellen',
+        checkbox: 'Direkt auschecken',
+        onSubmit: (name, co) => run('Branch…', () => unwrap(api.createBranch(name, co, e.hash)), `Branch ${name} erstellt`),
+      }
+    },
+    onCheckout: (e: ReflogEntry) => {
+      reflogOpen = false
+      run('Checkout…', () => unwrap(api.checkoutCommit(e.hash)), `${e.hash.slice(0, 7)} ausgecheckt`)
+    },
+    onReset: async (e: ReflogEntry) => {
+      const target = current ? `„${current}“` : 'HEAD'
+      const ok = await api.confirm(
+        `${target} auf ${e.hash.slice(0, 7)} zurücksetzen?`,
+        'Nicht committete Änderungen gehen verloren (reset --hard). Mit „Rückgängig“ lässt sich der Branch zurückholen.',
+        'Zurücksetzen'
+      )
+      if (!ok) return
+      reflogOpen = false
+      run('Reset…', () => unwrap(api.reset(e.hash, 'hard')), `Auf ${e.hash.slice(0, 7)} zurückgesetzt`)
+    },
+    onShow: (hash: string) => {
+      reflogOpen = false
+      selectAndShow(hash)
+    },
+  }
+
   function selectAndShow(hash: string) {
     onSelectCommit(hash)
     scrollTo = { hash, n: (scrollTo?.n ?? 0) + 1 }
@@ -669,7 +774,9 @@
       const ok = await api.confirm(`${what} verwerfen?`, 'Die Änderungen gehen verloren.', 'Verwerfen')
       if (!ok) return
     }
-    run('Übernehme…', () => unwrap(api.applyPatch(patch, mode)))
+    const ok = await run('Übernehme…', () => unwrap(api.applyPatch(patch, mode)))
+    // Staging lines of a new file makes git track it: the rest is now a normal unstaged change.
+    if (ok && file?.src.kind === 'working' && file.src.untracked) file = { ...file, src: { ...file.src, untracked: false } }
   }
 
   const resolve = (path: string, side: 'ours' | 'theirs') =>
@@ -839,22 +946,6 @@
       ...(remoteName ? [{ label: 'Branch auschecken', action: () => checkout(remoteName) }] : []),
       { label: 'Link kopieren', action: () => copy(pr.url, 'Link') },
     ])
-  }
-
-  function setGithubToken() {
-    prompt = {
-      title: 'GitHub-Token',
-      hint: 'Für private Repositories und mehr Anfragen. Ohne Token nutzt Gitwerk „gh auth token“, falls die GitHub CLI angemeldet ist. Leer speichern, um ihn zu entfernen.',
-      placeholder: 'github_pat_…',
-      okLabel: 'Speichern',
-      secret: true,
-      allowEmpty: true,
-      onSubmit: (t) =>
-        run('Speichere…', async () => {
-          await unwrap(api.setGithubToken(t))
-          loadGithub()
-        }, t ? 'GitHub-Token gespeichert' : 'GitHub-Token entfernt'),
-    }
   }
 
   // ---- network actions with progress ---------------------------------------------
@@ -1048,6 +1139,8 @@
     ]
     if (repo) {
       list.push(
+        { group: A, label: showLeft ? 'Linkes Panel ausblenden' : 'Linkes Panel einblenden', hint: isMac ? '⌘B' : 'Strg+B', run: toggleLeft },
+        { group: A, label: showRight ? 'Rechtes Panel ausblenden' : 'Rechtes Panel einblenden', hint: isMac ? '⌥⌘B' : 'Strg+Alt+B', run: toggleRight },
         { group: A, label: 'Fetch', hint: 'alle Remotes', run: fetchNow },
         { group: A, label: 'Pull (Fast-Forward)', run: pullNow },
         { group: A, label: 'Pull (Rebase + Autostash)', run: () => pullWith('rebase') },
@@ -1058,8 +1151,9 @@
         { group: A, label: 'Neuer Branch…', run: newBranch },
         { group: A, label: 'Änderungen stashen…', run: stash },
         { group: A, label: 'Nur gestagte Änderungen stashen…', run: stashStagedOnly },
-        { group: A, label: 'Reflog anzeigen', hint: 'HEAD-Verlauf / Rettung', run: () => (reflogOpen = true) },
+        { group: A, label: 'Einstellungen…', hint: isMac ? '⌘,' : 'Strg+,', run: () => (settings = 'general') },
         { group: A, label: 'Repository-Einstellungen & Remotes…', hint: 'Autor, Signierung, Remotes', run: () => (configOpen = true) },
+        { group: A, label: 'Zeitmaschine (Reflog)', hint: 'verlorene Commits und gelöschte Branches', run: () => (reflogOpen = true) },
         { group: A, label: 'Patch-Datei anwenden (git apply)…', run: () => applyPatchFile(false) },
         { group: A, label: 'Patch-Datei als Commit importieren (git am)…', run: () => applyPatchFile(true) },
         { group: A, label: 'Rückgängig', hint: status?.undo ?? 'nichts', run: () => status?.undo && undo() },
@@ -1083,7 +1177,7 @@
         list.push({ group: A, label: 'Repository auf GitHub öffnen', run: () => openUrl(gh!.url) })
         if (gh.current) list.push({ group: A, label: `Pull Request #${gh.current.number} öffnen`, run: () => openUrl(gh!.current!.url) })
         if (gh.compareUrl) list.push({ group: A, label: 'Pull Request erstellen', run: () => openUrl(gh!.compareUrl!) })
-        list.push({ group: A, label: 'GitHub-Token festlegen…', run: setGithubToken })
+        list.push({ group: A, label: 'GitHub-Token festlegen…', run: () => (settings = 'github') })
       }
     }
     list.push(
@@ -1302,7 +1396,23 @@
   }
 
   // Dropping branch A onto branch B offers what GitKraken offers.
-  function branchDrop(src: DragBranch, target: string, e: DragEvent) {
+  function branchDrop(src: DragSource, target: string, e: DragEvent) {
+    if (isCommit(src)) {
+      const short = src.hash.slice(0, 7)
+      menu = {
+        x: e.clientX,
+        y: e.clientY,
+        items: [
+          { heading: `${short} → ${target}` },
+          {
+            label: `Commit ${short} in „${target}“ übernehmen (Cherry-pick)`,
+            disabled: rewriting,
+            action: () => run('Cherry-Pick…', () => unwrap(api.cherryPickTo(src.hash, target)), `${short} in ${target} übernommen`),
+          },
+        ],
+      }
+      return
+    }
     const items: MenuItem[] = [
       { heading: `${src.name} → ${target}` },
       {
@@ -1415,6 +1525,14 @@
       {#if busy}<span class="spin" title={busy}></span>{/if}
       <div class="spacer"></div>
       {@render progressPill()}
+      <span class="panel-toggles">
+        <button class="btn icon-only" class:on={showLeft} onclick={toggleLeft} title="Linkes Panel {showLeft ? 'ausblenden' : 'einblenden'} ({isMac ? '⌘' : 'Strg+'}B)" aria-label="Linkes Panel">
+          <svg width="16" height="14" viewBox="0 0 16 14"><rect x="0.75" y="0.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><rect x="2.5" y="2.5" width="4" height="9" rx="1" fill="currentColor" opacity={showLeft ? 1 : 0.25} /></svg>
+        </button>
+        <button class="btn icon-only" class:on={showRight} onclick={toggleRight} title="Rechtes Panel {showRight ? 'ausblenden' : 'einblenden'} ({isMac ? '⌥⌘' : 'Strg+Alt+'}B)" aria-label="Rechtes Panel">
+          <svg width="16" height="14" viewBox="0 0 16 14"><rect x="0.75" y="0.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><rect x="9.5" y="2.5" width="4" height="9" rx="1" fill="currentColor" opacity={showRight ? 1 : 0.25} /></svg>
+        </button>
+      </span>
       <button class="btn icon-only" onclick={() => (palette = true)} title="Befehlspalette ({isMac ? '⌘' : 'Strg+'}K)">⌘K</button>
       <button class="btn" disabled={!!busy || !status?.undo} onclick={undo} title={status?.undo ? `Rückgängig: ${status.undo} (${isMac ? '⌘' : 'Strg+'}Z)` : 'Nichts zum Rückgängigmachen'}>
         ↶ Rückgängig
@@ -1470,8 +1588,10 @@
       </div>
     {/if}
 
-    <div class="main">
+    <div class="main" style:grid-template-columns={mainCols}>
+      {#if showLeft}
       <Sidebar
+        onReflog={() => (reflogOpen = true)}
         {refs}
         {changeCount}
         {tab}
@@ -1500,6 +1620,7 @@
         onPull={(pr) => openUrl(pr.url)}
         onPullMenu={pullMenu}
       />
+      {/if}
 
       <section class="hist">
         <div class="toolbar">
@@ -1600,6 +1721,7 @@
         {/if}
       </section>
 
+      {#if showRight}
       <section class="detail">
         <div class="tabs">
           <button class:on={tab === 'changes'} onclick={() => setTab('changes')}>
@@ -1653,6 +1775,7 @@
           {/if}
         {/if}
       </section>
+      {/if}
     </div>
 
     <div class="status">
@@ -1660,8 +1783,9 @@
       {#if status?.tracking}<span>↑{status.ahead} ↓{status.behind} gegenüber {status.tracking}</span>{/if}
       {#if status}<span>{status.staged.length} staged · {status.unstaged.length} geändert</span>{/if}
       <div class="spacer"></div>
-      <button class="theme-btn" onclick={toggleAutoFetch} title="Automatischer Fetch alle 5 Minuten – klicken zum Umschalten">{autoFetch ? '⟳ Auto-Fetch' : '⟳ aus'}</button>
+      <button class="theme-btn" onclick={toggleAutoFetch} title="Automatischer Fetch {every(prefs.fetchMinutes)} – klicken zum Umschalten">{autoFetch ? '⟳ Auto-Fetch' : '⟳ aus'}</button>
       <button class="theme-btn" onclick={cycleTheme} title="Erscheinungsbild wechseln (System → Hell → Dunkel)">◐ {THEME_LABEL[theme.mode]}</button>
+      <button class="theme-btn" onclick={() => (settings = 'general')} title="Einstellungen ({isMac ? '⌘,' : 'Strg+,'})">⚙ Einstellungen</button>
       <span>{commits.length >= LOG_LIMIT ? `${LOG_LIMIT}+ Commits` : `${commits.length} Commits`}</span>
       <span title={repo.path}>{repo.path}</span>
     </div>
@@ -1670,7 +1794,15 @@
   {#if prompt}
     <PromptModal spec={prompt} onClose={() => (prompt = null)} />
   {/if}
-  {#if drag.branch && (drag.x || drag.y)}
+  {#if drag.commit && (drag.x || drag.y)}
+    <div class="drag-hint" class:ok={!!drag.over} style:left="{drag.x + 18}px" style:top="{drag.y + 16}px">
+      {#if drag.over}
+        <div><b>{drag.commit.hash.slice(0, 7)}</b> → <b>{drag.over}</b></div><span>Loslassen: Cherry-pick</span>
+      {:else}
+        <b>{drag.commit.hash.slice(0, 7)}</b><span>Auf einen lokalen Branch ziehen zum Cherry-picken</span>
+      {/if}
+    </div>
+  {:else if drag.branch && (drag.x || drag.y)}
     <div class="drag-hint" class:ok={!!drag.over} style:left="{drag.x + 18}px" style:top="{drag.y + 16}px">
       {#if drag.over}
         <div><b>{drag.branch.name}</b> → <b>{drag.over}</b></div><span>Loslassen: mergen{drag.branch.remote ? '' : ' oder rebasen'}</span>
@@ -1692,26 +1824,14 @@
   {#if split}
     <SplitModal commits={split.commits} items={split.items} truncated={split.truncated} onSubmit={applySplit} onClose={() => (split = null)} />
   {/if}
-  {#if textOut}
-    <TextModal title={textOut.title} text={textOut.text} hint={textOut.hint} onCopy={(t) => copy(t, 'Text')} onClose={() => (textOut = null)} />
+  {#if settings}
+    <SettingsModal section={settings} {toast} onGithubChanged={loadGithub} onClose={() => (settings = null)} />
   {/if}
   {#if reflogOpen}
-    <ReflogModal
-      load={() => unwrap(api.reflog(200))}
-      onJump={selectAndShow}
-      onCheckout={(h) => run('Checkout…', () => unwrap(api.checkoutCommit(h)), `${h.slice(0, 7)} ausgecheckt`)}
-      onCreateBranch={(h) =>
-        (prompt = {
-          title: `Neuer Branch bei ${h.slice(0, 7)}`,
-          placeholder: 'z. B. recovery/branch',
-          okLabel: 'Erstellen',
-          checkbox: 'Direkt auschecken',
-          onSubmit: (name, co) => run('Branch…', () => unwrap(api.createBranch(name, co, h)), `Branch ${name} erstellt`),
-        })}
-      onReset={(h) => run('Reset…', () => unwrap(api.reset(h, 'mixed')), `Auf ${h.slice(0, 7)} zurückgesetzt`)}
-      onCopy={(h) => copy(h, 'SHA')}
-      onClose={() => (reflogOpen = false)}
-    />
+    <ReflogModal {...reflogActions} onClose={() => (reflogOpen = false)} />
+  {/if}
+  {#if textOut}
+    <TextModal title={textOut.title} text={textOut.text} hint={textOut.hint} onCopy={(t) => copy(t, 'Text')} onClose={() => (textOut = null)} />
   {/if}
   {#if configOpen}
     <RepoConfigModal
@@ -1730,7 +1850,20 @@
   {/if}
   <div class="toasts">
     {#each toasts as t (t.id)}
-      <div class="toast" class:ok={t.ok}>{t.text}</div>
+      <div class="toast" class:ok={t.ok}>
+        <button class="toast-x" title="Schließen" onclick={() => closeToast(t.id)}>×</button>
+        <div class="toast-text">{t.text}</div>
+        {#if t.actions?.length}
+          <div class="toast-acts">
+            {#each t.actions as a (a.label)}
+              <button class="btn small" onclick={() => (closeToast(t.id), a.run())}>{a.label}</button>
+            {/each}
+          </div>
+        {/if}
+        {#if t.detail}
+          <details><summary>Meldung von Git</summary><pre>{t.detail}</pre></details>
+        {/if}
+      </div>
     {/each}
   </div>
 </div>

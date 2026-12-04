@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#2b3a8f"/>
+      <stop offset="0.55" stop-color="#1a1f5c"/>
+      <stop offset="1" stop-color="#0d0f2e"/>
+    </linearGradient>
+    <radialGradient id="shine" cx="0.3" cy="0.12" r="0.75">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="main" gradientUnits="userSpaceOnUse" x1="0" y1="820" x2="0" y2="220">
+      <stop offset="0" stop-color="#3d8bff"/>
+      <stop offset="1" stop-color="#8fd0ff"/>
+    </linearGradient>
+    <linearGradient id="feat" gradientUnits="userSpaceOnUse" x1="0" y1="730" x2="0" y2="420">
+      <stop offset="0" stop-color="#22c97c"/>
+      <stop offset="1" stop-color="#9ef2c2"/>
+    </linearGradient>
+    <linearGradient id="fix" gradientUnits="userSpaceOnUse" x1="0" y1="570" x2="0" y2="330">
+      <stop offset="0" stop-color="#a45bff"/>
+      <stop offset="1" stop-color="#ddb4ff"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="18" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+    <clipPath id="sq"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+  </defs>
+
+  <!-- tile -->
+  <g filter="url(#shadow)">
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  </g>
+  <g clip-path="url(#sq)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#shine)"/>
+    <!-- faint grid, like a workshop blueprint -->
+    <g stroke="#ffffff" stroke-opacity="0.05" stroke-width="2">
+      <path d="M100 300H924M100 500H924M100 700H924M300 100V924M500 100V924M700 100V924"/>
+    </g>
+  </g>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="184" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="3"/>
+
+  <!-- commit graph: main in the middle, a merged feature branch on the right, an open one on the left -->
+  <g fill="none" stroke-linecap="round" filter="url(#glow)">
+    <path d="M512 730 C512 660, 706 680, 706 610 L706 530 C706 460, 512 490, 512 430" stroke="url(#feat)" stroke-width="44"/>
+    <path d="M512 590 C512 530, 318 545, 318 480 L318 356" stroke="url(#fix)" stroke-width="40"/>
+    <path d="M512 816 L512 232" stroke="url(#main)" stroke-width="50"/>
+  </g>
+
+  <!-- commits -->
+  <g filter="url(#glow)">
+    <circle cx="512" cy="796" r="42" fill="#4d9bff"/>
+    <circle cx="706" cy="600" r="40" fill="#3fdc92"/>
+    <circle cx="318" cy="460" r="36" fill="#b77aff"/>
+    <circle cx="318" cy="356" r="36" fill="#cf9fff"/>
+    <!-- merge commit: ring -->
+    <circle cx="512" cy="430" r="50" fill="#18205a" stroke="#9ad2ff" stroke-width="22"/>
+  </g>
+  <!-- HEAD: the newest commit glows brightest -->
+  <circle cx="512" cy="228" r="52" fill="#ffffff" filter="url(#glow)"/>
+  <circle cx="512" cy="228" r="27" fill="#6fb8ff"/>
+</svg>

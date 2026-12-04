@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Gitwerk</title>
+<style>
+  :root{
+    --bg:#0f1115;--panel:#161920;--panel2:#1c2029;--line:#262b36;--text:#d7dce5;--dim:#7d8696;
+    --acc:#6ea8fe;--green:#4fc28b;--red:#ef6b73;--yellow:#e6b450;--purple:#b48cf2;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,sans-serif;background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direction:column;overflow:hidden}
+  .mono{font-family:"SF Mono",Menlo,monospace;font-size:12px}
+  /* titlebar */
+  .titlebar{height:44px;display:flex;align-items:center;gap:14px;padding:0 14px 0 84px;border-bottom:1px solid var(--line);background:var(--panel)}
+  .lights{position:absolute;left:14px;top:15px;display:flex;gap:8px}
+  .lights i{width:12px;height:12px;border-radius:50%;display:block}
+  .repo{font-weight:600;display:flex;align-items:center;gap:8px}
+  .chip{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:3px 9px;display:flex;align-items:center;gap:6px;color:var(--text)}
+  .chip .dot{width:7px;height:7px;border-radius:50%;background:var(--green)}
+  .spacer{flex:1}
+  .btn{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 11px;color:var(--text);display:flex;gap:6px;align-items:center}
+  .btn b{color:var(--acc);font-weight:600}
+  .btn.primary{background:var(--acc);color:#0b1220;border-color:var(--acc);font-weight:600}
+  /* layout */
+  .main{flex:1;display:grid;grid-template-columns:230px 1fr 420px;min-height:0}
+  .side{background:var(--panel);border-right:1px solid var(--line);padding:12px 8px;overflow:auto}
+  .sec{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.06em;padding:10px 8px 6px;display:flex;justify-content:space-between}
+  .item{padding:5px 8px;border-radius:6px;display:flex;align-items:center;gap:8px;color:var(--text)}
+  .item.active{background:#22304a;color:#fff}
+  .item .n{margin-left:auto;color:var(--dim);font-size:11px}
+  .ico{width:14px;text-align:center;color:var(--dim)}
+  /* history */
+  .hist{display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--line)}
+  .toolbar{display:flex;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
+  .search{flex:1;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 10px;color:var(--dim)}
+  table{width:100%;border-collapse:collapse}
+  th{text-align:left;color:var(--dim);font-weight:500;font-size:11px;padding:6px 10px;border-bottom:1px solid var(--line)}
+  td{padding:0 10px;height:30px;border-bottom:1px solid #1a1e26;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  tr.sel td{background:#1d2a40}
+  .graph{width:90px;padding:0}
+  .ref{display:inline-block;font-size:11px;padding:0 6px;border-radius:4px;margin-right:6px;line-height:17px}
+  .ref.head{background:#1f3b2d;color:var(--green)}
+  .ref.remote{background:#2b2540;color:var(--purple)}
+  .ref.tag{background:#3a3220;color:var(--yellow)}
+  .dim{color:var(--dim)}
+  /* detail */
+  .detail{display:flex;flex-direction:column;min-width:0;background:var(--panel)}
+  .tabs{display:flex;border-bottom:1px solid var(--line)}
+  .tabs div{padding:10px 14px;color:var(--dim)}
+  .tabs .on{color:var(--text);box-shadow:inset 0 -2px var(--acc)}
+  .tabs .badge{background:var(--acc);color:#0b1220;border-radius:9px;padding:0 6px;font-size:11px;margin-left:5px;font-weight:600}
+  .files{padding:6px 8px}
+  .f{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:5px}
+  .f.on{background:#22304a}
+  .st{width:16px;height:16px;border-radius:4px;font-size:10px;font-weight:700;display:grid;place-items:center}
+  .st.M{background:#3a3220;color:var(--yellow)} .st.A{background:#1f3b2d;color:var(--green)} .st.D{background:#3d2126;color:var(--red)}
+  .f .p{color:var(--dim)}
+  .diff{flex:1;overflow:hidden;border-top:1px solid var(--line);background:var(--bg)}
+  .dh{padding:8px 12px;color:var(--dim);border-bottom:1px solid var(--line);display:flex;justify-content:space-between}
+  .dl{display:flex;white-space:pre}
+  .dl span{width:34px;text-align:right;padding-right:8px;color:#4b5363;flex:none}
+  .dl.h{color:var(--acc);background:#141a26;padding:2px 0}
+  .dl.add{background:#13261d;color:#a6e3bf} .dl.del{background:#2b1619;color:#f3a9ae}
+  .commitbox{border-top:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:8px}
+  .input{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:8px 10px}
+  .input.area{height:54px;color:var(--dim)}
+  .row{display:flex;gap:8px;align-items:center}
+  .status{height:26px;display:flex;align-items:center;gap:16px;padding:0 14px;border-top:1px solid var(--line);background:var(--panel);color:var(--dim);font-size:11.5px}
+</style>
+</head>
+<body>
+<div class="titlebar">
+  <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+  <div class="repo">📁 gitwerk-demo</div>
+  <div class="chip"><span class="dot"></span>⎇ feature/login-flow</div>
+  <div class="spacer"></div>
+  <div class="btn">↓ Fetch</div>
+  <div class="btn">⇣ Pull <b>2</b></div>
+  <div class="btn">⇡ Push <b>3</b></div>
+  <div class="btn">⑂ Branch</div>
+  <div class="btn">⊟ Stash</div>
+</div>
+
+<div class="main">
+  <aside class="side">
+    <div class="sec">Workspace</div>
+    <div class="item active"><span class="ico">◉</span>Änderungen<span class="n">4</span></div>
+    <div class="item"><span class="ico">≡</span>Verlauf</div>
+    <div class="sec">Branches <span>+</span></div>
+    <div class="item active" style="background:transparent;color:var(--green)"><span class="ico" style="color:var(--green)">●</span>feature/login-flow</div>
+    <div class="item"><span class="ico">○</span>main</div>
+    <div class="item"><span class="ico">○</span>develop</div>
+    <div class="item"><span class="ico">○</span>fix/avatar-cache</div>
+    <div class="sec">Remotes</div>
+    <div class="item"><span class="ico">☁</span>origin<span class="n">6</span></div>
+    <div class="sec">Tags</div>
+    <div class="item"><span class="ico">⌂</span>v1.4.0</div>
+    <div class="item"><span class="ico">⌂</span>v1.3.2</div>
+    <div class="sec">Stashes</div>
+    <div class="item"><span class="ico">⊟</span>WIP: settings page</div>
+  </aside>
+
+  <section class="hist">
+    <div class="toolbar"><div class="search">⌕ Commits, Autoren oder SHA suchen…</div><div class="btn">Alle Branches ▾</div></div>
+    <table>
+      <thead><tr><th class="graph">Graph</th><th>Nachricht</th><th>Autor</th><th>Datum</th><th>SHA</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
+
+  <section class="detail">
+    <div class="tabs"><div class="on">Änderungen<span class="badge">4</span></div><div>Commit-Details</div></div>
+    <div class="files">
+      <div class="sec" style="padding-top:4px">Staged (2) <span>− alle</span></div>
+      <div class="f on"><div class="st M">M</div>src/auth/login.ts<span class="p">+18 −4</span></div>
+      <div class="f"><div class="st A">A</div>src/auth/session.ts<span class="p">+42</span></div>
+      <div class="sec">Unstaged (2) <span>+ alle</span></div>
+      <div class="f"><div class="st M">M</div>README.md<span class="p">+3 −1</span></div>
+      <div class="f"><div class="st D">D</div>src/legacy/oldAuth.js<span class="p">−67</span></div>
+    </div>
+    <div class="diff mono">
+      <div class="dh"><span>src/auth/login.ts</span><span>Unified ▾</span></div>
+      <div class="dl h"><span></span>@@ -12,9 +12,23 @@ export async function login(</div>
+      <div class="dl"><span>12</span>  const res = await api.post('/login', creds);</div>
+      <div class="dl del"><span>13</span>- if (!res.ok) throw new Error('fail');</div>
+      <div class="dl add"><span>13</span>+ if (!res.ok) {</div>
+      <div class="dl add"><span>14</span>+   throw new AuthError(res.status, await res.text());</div>
+      <div class="dl add"><span>15</span>+ }</div>
+      <div class="dl"><span>16</span>  const { token } = await res.json();</div>
+      <div class="dl del"><span>17</span>- localStorage.setItem('t', token);</div>
+      <div class="dl add"><span>17</span>+ await session.store(token, { ttl: '7d' });</div>
+      <div class="dl add"><span>18</span>+ events.emit('login', session.user);</div>
+      <div class="dl"><span>19</span>  return token;</div>
+    </div>
+    <div class="commitbox">
+      <div class="input">Login: Fehlerbehandlung & Session-Speicher</div>
+      <div class="input area">Beschreibung (optional)…</div>
+      <div class="row"><label class="dim">☐ Amend</label><div class="spacer"></div><div class="btn primary">Commit auf feature/login-flow</div></div>
+    </div>
+  </section>
+</div>
+
+<div class="status"><span>⎇ feature/login-flow</span><span>↑3 ↓2 gegenüber origin</span><span>2 staged · 2 geändert</span><div class="spacer"></div><span>git 2.47</span></div>
+
+<script>
+const C=['#6ea8fe','#4fc28b','#b48cf2','#e6b450'];
+const data=[
+ [0,'',  'Session-Store mit TTL hinzugefügt','Sebastian K.','vor 12 Min','a3f9c21',['head:feature/login-flow']],
+ [0,'',  'AuthError-Klasse eingeführt','Sebastian K.','vor 40 Min','9be1d04',[]],
+ [0,'',  'Login-Formular validiert Eingaben','Lena M.','vor 2 Std','71c0e8a',['remote:origin/feature/login-flow']],
+ [1,'m', 'Merge branch \'fix/avatar-cache\' into develop','Jonas R.','gestern','5d22b9f',['remote:origin/develop']],
+ [2,'',  'Avatar-Cache invalidiert bei Profiländerung','Jonas R.','gestern','c84e117',[]],
+ [1,'',  'Dependencies aktualisiert','Lena M.','vor 2 Tagen','e03a5c6',['remote:origin/main','head:main']],
+ [1,'',  'Release 1.4.0','Sebastian K.','vor 3 Tagen','0f71d2b',['tag:v1.4.0']],
+ [1,'',  'Dark-Mode für Einstellungen','Lena M.','vor 4 Tagen','b6d98a3',[]],
+ [3,'',  'Telemetrie optional gemacht','Jonas R.','vor 5 Tagen','4ac1e90',[]],
+ [1,'m', 'Merge pull request #42','Sebastian K.','vor 6 Tagen','8e3f7c5',[]],
+ [1,'',  'Onboarding-Texte überarbeitet','Lena M.','vor 1 Woche','2b9d0f8',['tag:v1.3.2']],
+ [1,'',  'CI: Node 26 Matrix','Jonas R.','vor 1 Woche','d17a6e4',[]],
+];
+const lanesActive=[[0,1],[0,1],[0,1],[0,1,2],[1,2],[1],[1,3],[1,3],[1,3],[1,3],[1],[1]];
+const tb=document.getElementById('rows');
+data.forEach((d,i)=>{
+  const [lane,kind,msg,author,date,sha,refs]=d;
+  const x=l=>14+l*18;
+  let svg=`<svg width="90" height="30">`;
+  lanesActive[i].forEach(l=>{svg+=`<line x1="${x(l)}" y1="0" x2="${x(l)}" y2="30" stroke="${C[l]}" stroke-width="2"/>`});
+  if(i===2) svg+=`<path d="M${x(0)} 15 C ${x(0)} 30, ${x(1)} 20, ${x(1)} 30" stroke="${C[0]}" stroke-width="2" fill="none"/>`;
+  if(i===3) svg+=`<path d="M${x(1)} 15 C ${x(1)} 26, ${x(2)} 18, ${x(2)} 30" stroke="${C[2]}" stroke-width="2" fill="none"/>`;
+  if(i===5) svg+=`<path d="M${x(2)} 0 C ${x(2)} 10, ${x(1)} 6, ${x(1)} 15" stroke="${C[2]}" stroke-width="2" fill="none"/>`;
+  if(i===9) svg+=`<path d="M${x(1)} 15 C ${x(1)} 26, ${x(3)} 18, ${x(3)} 30" stroke="${C[3]}" stroke-width="2" fill="none"/>`;
+  svg+= kind==='m' ? `<circle cx="${x(lane)}" cy="15" r="5" fill="#0f1115" stroke="${C[lane]}" stroke-width="2"/>`
+                   : `<circle cx="${x(lane)}" cy="15" r="4.5" fill="${C[lane]}"/>`;
+  svg+=`</svg>`;
+  const r=refs.map(s=>{const [t,n]=s.split(':');return `<span class="ref ${t}">${n}</span>`}).join('');
+  tb.insertAdjacentHTML('beforeend',`<tr class="${i===0?'sel':''}"><td class="graph">${svg}</td><td>${r}${msg}</td><td class="dim">${author}</td><td class="dim">${date}</td><td class="mono dim">${sha}</td></tr>`);
+});
+</script>
+</body>
+</html>

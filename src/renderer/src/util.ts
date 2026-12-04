@@ -1,8 +1,20 @@
 import type { Commit, Result } from '../../shared/types'
+import type { ErrorCode } from '../../shared/errors'
+
+/** An error from the main process, with the way out it allows (see shared/errors). */
+export class GitError extends Error {
+  constructor(
+    message: string,
+    readonly code?: ErrorCode,
+    readonly detail?: string
+  ) {
+    super(message)
+  }
+}
 
 export async function unwrap<T>(p: Promise<Result<T>>): Promise<T> {
   const r = await p
-  if (!r.ok) throw new Error(r.error)
+  if (!r.ok) throw new GitError(r.error, r.code, r.detail)
   return r.data
 }
 
