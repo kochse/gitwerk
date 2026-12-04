@@ -363,3 +363,50 @@ textarea.input { height: 58px; resize: none }
 .dl .wd { border-radius: 3px }
 .dl.add .wd { background: var(--add-picked); color: var(--text-strong) }
 .dl.del .wd { background: var(--del-picked); color: var(--text-strong) }
+
+/* split buttons (Pull / Push) */
+.btn-split { display: inline-flex; align-items: stretch }
+.btn-split > .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: 0 }
+.btn-split > .split-caret { border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 5px 6px; font-size: 11px }
+
+/* bisect */
+.bisect-bar { background: var(--sel-soft); border-color: var(--sel-line); color: var(--text-strong) }
+.bisect-btn-good { color: var(--green); border-color: var(--ok-line) }
+.bisect-btn-bad { color: var(--red); border-color: var(--err-line) }
+.crow.bisect-cur { background: var(--yellow-bg) }
+.ref.bisect-bad { background: var(--red-bg); color: var(--red) }
+.ref.bisect-good { background: var(--green-bg); color: var(--green) }
+.ref.bisect-skip { background: var(--yellow-bg); color: var(--yellow) }
+
+/* commit signature */
+.sig-badge { font-weight: 500 }
+.sig-badge.sig-ok { color: var(--green) }
+.sig-badge.sig-bad { color: var(--red) }
+
+/* compare & stash split overlay */
+.compare-view { display: flex; flex-direction: column; height: 100%; overflow: hidden }
+.split-overlay { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr); overflow: hidden }
+.split-files { border-right: 1px solid var(--line); overflow: auto; padding: 4px 6px; background: var(--panel) }
+.split-diff { min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column }
+.split-diff .diff { flex: 1; min-height: 0 }
+
+/* reflog modal */
+.modal.wide { width: min(760px, 92vw); max-height: 82vh; display: flex; flex-direction: column; gap: 10px }
+.reflog-list { flex: 1; min-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg) }
+.reflog-row { display: grid; grid-template-columns: 76px 64px 100px minmax(0, 1fr) 82px auto; gap: 8px; align-items: center; padding: 5px 10px; border-bottom: 1px solid var(--row-line); font-size: 12px }
+.reflog-row:hover { background: var(--row-hover) }
+.reflog-ref { color: var(--acc) }
+.reflog-act { color: var(--yellow); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.reflog-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.reflog-date { text-align: right; font-size: 11px }
+.reflog-row .acts { display: flex; gap: 2px; opacity: .25 }
+.reflog-row:hover .acts { opacity: 1 }
+
+/* repo config & remotes modal */
+.cfg-form { display: flex; flex-direction: column; gap: 10px }
+.cfg-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px }
+.cfg-remotes { display: flex; flex-direction: column; gap: 6px }
+.remote-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg) }
+.remote-info { display: flex; flex-direction: column; min-width: 0; flex: 1 }
+.remote-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px }
+

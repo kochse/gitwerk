@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import type { Commit } from '../../../shared/types'
+  import type { BisectState, Commit } from '../../../shared/types'
   import { layoutGraph, LANE_COLORS, type Segment } from '../graph'
   import { matchesCommit, relTime } from '../util'
   import { canDrop, drag, dragLeave, dragOver, endDrag, startDrag, takeDrop, type DragBranch } from '../dnd.svelte'
@@ -8,6 +8,9 @@
   interface Props {
     commits: Commit[]
     filter: string
+    /** True when commits are already filtered on the git side (code/regex search). */
+    serverFiltered?: boolean
+    bisect?: BisectState | null
     selected: string | null
     /** Scroll target; `n` makes repeated jumps to the same commit work; `nearest` only scrolls if it is out of view. */
     scrollTo: { hash: string; n: number; nearest?: boolean } | null
@@ -17,7 +20,7 @@
     onContext: (c: Commit, e: MouseEvent) => void
     onBranchDrop: (source: DragBranch, target: string, e: DragEvent) => void
   }
-  let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop }: Props = $props()
+  let { commits, filter, serverFiltered = false, bisect = null, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop }: Props = $props()
 
   const ROW = 28
   const LANE_W = 14
@@ -28,11 +31,15 @@
   const q = $derived(filter.trim().toLowerCase())
   const rows = $derived.by(() => {
     const all = commits.map((c, i) => ({ c, g: graph.rows[i] }))
-    if (!q) return all
+    if (!q || serverFiltered) return all
     return all.filter(({ c }) => matchesCommit(c, q))
   })
-  const showGraph = $derived(!q)
+  const showGraph = $derived(!q && !serverFiltered)
   const gw = $derived(showGraph ? Math.max(56, Math.min(PAD * 2 + (graph.width - 1) * LANE_W, 220)) : 0)
+
+  const badSet = $derived(new Set(bisect?.bad ?? []))
+  const goodSet = $derived(new Set(bisect?.good ?? []))
+  const skipSet = $derived(new Set(bisect?.skipped ?? []))
 
   // Only the rows in view (plus a margin) are rendered.
   let scroller: HTMLDivElement
@@ -91,13 +98,13 @@
 </div>
 <div class="scroller" bind:this={scroller} bind:clientHeight={height} onscroll={() => (scrollTop = scroller.scrollTop)}>
   {#if rows.length === 0}
-    <div class="empty">{q ? 'Keine Treffer' : 'Noch keine Commits'}</div>
+    <div class="empty">{q || serverFiltered ? 'Keine Treffer' : 'Noch keine Commits'}</div>
   {/if}
   <div style="height: {rows.length * ROW}px; position: relative">
     {#each visible as { c, g, index } (c.hash)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <div class="crow" class:sel={c.hash === selected} style:top="{index * ROW}px" style:--gw="{gw}px" onclick={() => onSelect(c.hash)}
+      <div class="crow" class:sel={c.hash === selected} class:bisect-cur={bisect?.current === c.hash} style:top="{index * ROW}px" style:--gw="{gw}px" onclick={() => onSelect(c.hash)}
         oncontextmenu={(e) => onContext(c, e)}
       >
         <div>
@@ -115,6 +122,9 @@
           {/if}
         </div>
         <div title={c.subject}>
+          {#if badSet.has(c.hash)}<span class="ref bisect-bad">bad</span>{/if}
+          {#if goodSet.has(c.hash)}<span class="ref bisect-good">good</span>{/if}
+          {#if skipSet.has(c.hash)}<span class="ref bisect-skip">skip</span>{/if}
           {#each c.refs as r (r)}
             {@const l = refLabel(r)}
             {#if l.branch}

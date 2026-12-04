@@ -24,6 +24,8 @@ export interface StatusInfo {
   conflicted: string[]
   /** Merge, rebase, cherry-pick or revert waiting for conflicts to be resolved */
   operation: Operation
+  /** Active git bisect session, if any */
+  bisect: BisectState | null
   /** Label of the action "Rückgängig" would undo */
   undo: string | null
 }
@@ -35,6 +37,47 @@ export type AiCommitResult =
 export type Operation = 'merge' | 'rebase' | 'cherry-pick' | 'revert' | null
 export type ResetMode = 'soft' | 'mixed' | 'hard'
 export type PatchMode = 'stage' | 'unstage' | 'discard'
+export type PullMode = 'ff-only' | 'rebase' | 'merge'
+export type PushMode = 'normal' | 'force-with-lease' | 'tags'
+export type MergeMode = 'default' | 'no-ff' | 'squash'
+
+export interface BisectState {
+  current: string | null
+  bad: string[]
+  good: string[]
+  skipped: string[]
+  remaining: number | null
+  steps: number | null
+}
+
+export interface ReflogEntry {
+  hash: string
+  ref: string
+  action: string
+  message: string
+  date: number
+}
+
+export interface RemoteInfo {
+  name: string
+  fetchUrl: string
+  pushUrl: string
+}
+
+export interface RepoConfig {
+  userName: string
+  userEmail: string
+  gpgSign: boolean
+  signingKey: string
+  gpgFormat: string
+}
+
+export interface CommitSignature {
+  /** G = good, B = bad, U = good/unknown validity, X = expired, Y = expired key, R = revoked, E = missing key, N = none */
+  status: string
+  signer: string
+  key: string
+}
 
 export interface Commit {
   hash: string
@@ -49,6 +92,7 @@ export interface Commit {
 export interface CommitDetails extends Commit {
   body: string
   files: FileChange[]
+  signature?: CommitSignature | null
 }
 
 export interface BranchInfo {
@@ -64,6 +108,18 @@ export interface StashInfo {
   hash: string
 }
 
+export interface StashDetails extends StashInfo {
+  files: FileChange[]
+}
+
+export interface CompareResult {
+  from: string
+  to: string
+  threeDot: boolean
+  files: FileChange[]
+  commits: Commit[]
+}
+
 export interface RefsInfo {
   branches: BranchInfo[]
   tags: string[]
@@ -74,6 +130,8 @@ export interface RefsInfo {
 export type DiffSource =
   | { kind: 'working'; path: string; staged: boolean; untracked: boolean }
   | { kind: 'commit'; hash: string; path: string }
+  | { kind: 'stash'; index: number; path: string }
+  | { kind: 'compare'; from: string; to: string; threeDot: boolean; path: string }
 
 export interface Tabs {
   tabs: RepoInfo[]
@@ -176,6 +234,7 @@ export interface GitHubInfo {
 
 export interface GitApi {
   openDialog(): Promise<Result<RepoInfo | null>>
+  initDialog(): Promise<Result<RepoInfo | null>>
   open(path: string): Promise<Result<RepoInfo>>
   clone(url: string): Promise<Result<RepoInfo | null>>
   recent(): Promise<Result<string[]>>
@@ -183,13 +242,14 @@ export interface GitApi {
   close(): Promise<Result<null>>
   status(): Promise<Result<StatusInfo>>
   log(opts: { all: boolean; limit: number }): Promise<Result<Commit[]>>
+  searchCode(query: string, regex: boolean, limit?: number): Promise<Result<Commit[]>>
   refs(): Promise<Result<RefsInfo>>
   diff(src: DiffSource): Promise<Result<string>>
   commitDetails(hash: string): Promise<Result<CommitDetails>>
   stage(paths: string[]): Promise<Result<null>>
   unstage(paths: string[]): Promise<Result<null>>
   discard(file: FileChange): Promise<Result<null>>
-  commit(message: string, amend: boolean): Promise<Result<null>>
+  commit(message: string, amend: boolean, sign?: boolean): Promise<Result<null>>
   lastMessage(): Promise<Result<string>>
   checkout(branch: string, remote: boolean): Promise<Result<null>>
   createBranch(name: string, checkout: boolean, at?: string): Promise<Result<null>>
@@ -197,11 +257,14 @@ export interface GitApi {
   checkoutCommit(hash: string): Promise<Result<null>>
   createTag(name: string, at: string, message: string): Promise<Result<null>>
   deleteTag(name: string): Promise<Result<null>>
+  pushTag(name: string, remote?: string): Promise<Result<null>>
+  deleteRemoteTag(name: string, remote?: string): Promise<Result<null>>
+  deleteRemoteBranch(remote: string, branch: string): Promise<Result<null>>
   cherryPick(hash: string): Promise<Result<null>>
   revert(hash: string): Promise<Result<null>>
   reset(hash: string, mode: ResetMode): Promise<Result<null>>
   rebase(onto: string): Promise<Result<null>>
-  mergeInto(source: string, target: string): Promise<Result<null>>
+  mergeInto(source: string, target: string, mode?: MergeMode): Promise<Result<null>>
   rebaseOnto(branch: string, onto: string): Promise<Result<null>>
   abortOperation(): Promise<Result<null>>
   continueOperation(): Promise<Result<null>>
@@ -214,7 +277,7 @@ export interface GitApi {
   setAiKey(key: string): Promise<Result<null>>
   copy(text: string): Promise<Result<null>>
   deleteBranch(name: string): Promise<Result<null>>
-  merge(branch: string): Promise<Result<null>>
+  merge(branch: string, mode?: MergeMode): Promise<Result<null>>
   /** quiet: no progress events (automatic fetch in the background) */
   fetch(quiet?: boolean): Promise<Result<null>>
   cancelRemote(): Promise<Result<null>>
@@ -237,11 +300,29 @@ export interface GitApi {
   githubChecks(sha: string): Promise<Result<ChecksInfo | null>>
   setGithubToken(token: string): Promise<Result<null>>
   openUrl(url: string): Promise<Result<null>>
-  pull(): Promise<Result<null>>
-  push(): Promise<Result<null>>
-  stash(message: string): Promise<Result<null>>
+  pull(mode?: PullMode): Promise<Result<null>>
+  push(mode?: PushMode): Promise<Result<null>>
+  stash(message: string, opts?: { paths?: string[]; stagedOnly?: boolean }): Promise<Result<null>>
   stashApply(index: number, pop: boolean): Promise<Result<null>>
   stashDrop(index: number): Promise<Result<null>>
+  stashDetails(index: number): Promise<Result<StashDetails>>
+  stashBranch(index: number, name: string): Promise<Result<null>>
+  reflog(limit?: number): Promise<Result<ReflogEntry[]>>
+  bisectStart(bad: string, good: string): Promise<Result<string>>
+  bisectMark(mark: 'good' | 'bad' | 'skip'): Promise<Result<string>>
+  bisectReset(): Promise<Result<null>>
+  compare(from: string, to: string, threeDot?: boolean): Promise<Result<CompareResult>>
+  restoreFileFrom(ref: string, path: string): Promise<Result<null>>
+  addToGitignore(pattern: string): Promise<Result<null>>
+  remoteList(): Promise<Result<RemoteInfo[]>>
+  remoteAdd(name: string, url: string): Promise<Result<null>>
+  remoteSetUrl(name: string, url: string): Promise<Result<null>>
+  remoteRename(oldName: string, newName: string): Promise<Result<null>>
+  remoteRemove(name: string): Promise<Result<null>>
+  repoConfig(): Promise<Result<RepoConfig>>
+  setRepoConfig(cfg: Partial<RepoConfig>): Promise<Result<null>>
+  exportPatchDialog(hash: string): Promise<Result<string | null>>
+  applyPatchFileDialog(asCommit: boolean): Promise<Result<string | null>>
   confirm(message: string, detail: string, okLabel: string): Promise<boolean>
   onChanged(cb: () => void): () => void
   onProgress(cb: (p: RemoteProgress) => void): () => void
