@@ -1,0 +1,123 @@
+import { test, expect } from './fixtures'
+import { commitRow, fileRow, git, gitMaybe, hoverClick, makeRepo, toast, waitForRepo, write } from './helpers'
+
+/** app.txt modified in two places, neu.txt untracked. */
+function repoWithChanges(name: string) {
+  return makeRepo(name, (d) => {
+    write(d, 'app.txt', 'eins\nZWEI\ndrei\nvier\n')
+    write(d, 'neu.txt', 'alpha\nbeta\ngamma\n')
+  })
+}
+
+const staged = (repo: string) => git(repo, 'diff', '--cached', '--name-only').split('\n').filter(Boolean)
+
+test('stage and unstage a file', async ({ start }) => {
+  const repo = repoWithChanges('stage')
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+  await expect(page.locator('.files .sec', { hasText: 'Unstaged' })).toContainText('Unstaged (2)')
+
+  await hoverClick(fileRow(page, 'app.txt', false), 'Stage')
+  await expect(fileRow(page, 'app.txt', true)).toBeVisible()
+  await expect(page.locator('.files .sec', { hasText: 'Staged' }).first()).toContainText('Staged (1)')
+  expect(staged(repo)).toEqual(['app.txt'])
+
+  await hoverClick(fileRow(page, 'app.txt', true), 'Unstage')
+  await expect(fileRow(page, 'app.txt', false)).toBeVisible()
+  expect(staged(repo)).toEqual([])
+
+  // "＋ alle" stages everything, including the untracked file
+  await page.locator('.files .sec', { hasText: 'Unstaged' }).getByRole('button', { name: '＋ alle' }).click()
+  await expect(fileRow(page, 'neu.txt', true)).toBeVisible()
+  await expect.poll(() => staged(repo)).toEqual(['app.txt', 'neu.txt'])
+})
+
+test('stage single lines of a modified and of an untracked file', async ({ start }) => {
+  const repo = repoWithChanges('zeilen')
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+
+  // modified file: only the added line "vier"
+  await fileRow(page, 'app.txt', false).click()
+  const diff = page.locator('.diff')
+  await expect(diff.locator('.dh-title')).toHaveText('app.txt')
+  await diff.locator('.dl.add', { hasText: 'vier' }).click()
+  await expect(diff.locator('.selbar')).toContainText('1 Zeile ausgewählt')
+  await diff.getByRole('button', { name: 'Zeilen stagen' }).click()
+  await expect.poll(() => git(repo, 'diff', '--cached', '--', 'app.txt')).toContain('+vier')
+  let cached = git(repo, 'diff', '--cached', '--', 'app.txt')
+  expect(cached).not.toContain('ZWEI')
+  expect(cached).not.toContain('-zwei')
+  // the rest stays unstaged
+  expect(git(repo, 'diff', '--', 'app.txt')).toContain('+ZWEI')
+
+  // untracked file: pick two of its three lines
+  await fileRow(page, 'neu.txt', false).click()
+  await expect(diff.locator('.dh-title')).toHaveText('neu.txt')
+  await diff.locator('.dl.add', { hasText: 'alpha' }).click()
+  await diff.locator('.dl.add', { hasText: 'gamma' }).click()
+  await expect(diff.locator('.selbar')).toContainText('2 Zeilen ausgewählt')
+  await diff.getByRole('button', { name: 'Zeilen stagen' }).click()
+  await expect.poll(() => gitMaybe(repo, 'show', ':neu.txt')).toBe('alpha\ngamma')
+  expect(git(repo, 'diff', '--', 'neu.txt')).toContain('+beta')
+
+  // unstage a line again from the staged side
+  await fileRow(page, 'app.txt', true).click()
+  await expect(diff.locator('.dh-sub')).toHaveText('Staged')
+  await diff.locator('.dl.add', { hasText: 'vier' }).click()
+  await diff.getByRole('button', { name: 'Zeilen unstagen' }).click()
+  await expect.poll(() => staged(repo)).toEqual(['neu.txt'])
+  expect(git(repo, 'diff', '--', 'app.txt')).toContain('+vier')
+})
+
+test('commit and undo it with "Rückgängig"', async ({ start }) => {
+  const repo = repoWithChanges('commit')
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+  const undo = page.getByRole('button', { name: '↶ Rückgängig' })
+  await expect(undo).toBeDisabled()
+
+  await hoverClick(fileRow(page, 'app.txt', false), 'Stage')
+  await expect(fileRow(page, 'app.txt', true)).toBeVisible()
+  const commit = page.locator('.cb-commit')
+  await expect(commit).toHaveText('Commit auf main')
+  await expect(commit).toBeDisabled() // no message yet
+  await page.getByPlaceholder('Zusammenfassung (erforderlich)').fill('Zahlen geändert')
+  await page.getByPlaceholder('Beschreibung (optional)…').fill('Mit Text im Rumpf.')
+  await commit.click()
+
+  await expect(toast(page, 'Commit erstellt')).toBeVisible()
+  await expect(commitRow(page, 'Zahlen geändert')).toBeVisible()
+  expect(git(repo, 'log', '-1', '--format=%B')).toBe('Zahlen geändert\n\nMit Text im Rumpf.')
+  expect(staged(repo)).toEqual([])
+  await expect(page.getByPlaceholder('Zusammenfassung (erforderlich)')).toHaveValue('')
+
+  // undo: the commit is gone, its changes are staged again
+  await expect(undo).toBeEnabled()
+  await expect(undo).toHaveAttribute('title', /Rückgängig: Commit/)
+  await undo.click()
+  await expect(toast(page, 'Rückgängig gemacht: Commit')).toBeVisible()
+  await expect(commitRow(page, 'Zahlen geändert')).toHaveCount(0)
+  expect(git(repo, 'log', '-1', '--format=%s')).toBe('App-Datei hinzugefügt')
+  await expect(fileRow(page, 'app.txt', true)).toBeVisible()
+  expect(staged(repo)).toEqual(['app.txt'])
+  await expect(undo).toBeDisabled()
+})
+
+test('⌘Z undoes the last action', async ({ start }) => {
+  const repo = repoWithChanges('cmdz')
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+  await hoverClick(fileRow(page, 'neu.txt', false), 'Stage')
+  await expect(fileRow(page, 'neu.txt', true)).toBeVisible()
+  await page.getByPlaceholder('Zusammenfassung (erforderlich)').fill('Neue Datei')
+  await page.keyboard.press('Meta+Enter')
+  await expect(commitRow(page, 'Neue Datei')).toBeVisible()
+
+  // focus outside the text fields, then ⌘Z
+  await page.locator('.crow').first().click()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
+  await expect(toast(page, 'Rückgängig gemacht: Commit')).toBeVisible()
+  await expect(commitRow(page, 'Neue Datei')).toHaveCount(0)
+  expect(staged(repo)).toEqual(['neu.txt'])
+})

@@ -12,6 +12,7 @@
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
     "dist": "electron-vite build && electron-builder --publish never",
     "test": "node --test \"src/**/*.test.ts\"",
+    "test:e2e": "electron-vite build && playwright test",
     "release": "electron-vite build && electron-builder --publish always"
   },
   "build": {
@@ -58,10 +59,11 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
     "chokidar": "^6.0.0",
-    "simple-git": "^4.1.0",
-    "electron-updater": "^6.8.3"
+    "electron-updater": "^6.8.3",
+    "simple-git": "^4.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@types/node": "^26.6.11",
     "electron": "^45.6.1",
