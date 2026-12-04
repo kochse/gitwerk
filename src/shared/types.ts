@@ -420,7 +420,8 @@ export interface GitApi {
   stash(message: string): Promise<Result<null>>
   stashApply(index: number, pop: boolean): Promise<Result<null>>
   stashDrop(index: number): Promise<Result<null>>
-  confirm(message: string, detail: string, okLabel: string): Promise<boolean>
+  /** cancelLabel defaults to „Abbrechen“; pass another one when okLabel itself means abort. */
+  confirm(message: string, detail: string, okLabel: string, cancelLabel?: string): Promise<boolean>
   onChanged(cb: () => void): () => void
   onProgress(cb: (p: RemoteProgress) => void): () => void
   onCommand(cb: (name: string) => void): () => void

@@ -885,4 +885,6 @@ export const EN: Record<string, string> = {
   "Zwischen den Branches gibt es keine Unterschiede.": "There are no differences between the branches.",
   "Der Branch ist auf GitHub nicht bekannt – erst pushen.": "The branch is not known on GitHub – push first.",
   "GitHub: HTTP {status}": "GitHub: HTTP {status}",
+  "Weitermachen": "Keep going",
+  "{op} abbrechen": "Abort {op}",
 }

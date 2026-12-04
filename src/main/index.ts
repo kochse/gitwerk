@@ -808,12 +808,12 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   stashDrop: async (i: number) => (await needRepo().stashDrop(Number(i)), null),
 }
 
-async function confirm(message: string, detail: string, okLabel: string): Promise<boolean> {
+async function confirm(message: string, detail: string, okLabel: string, cancelLabel?: string): Promise<boolean> {
   const opts: Electron.MessageBoxOptions = {
     type: 'warning',
     message,
     detail,
-    buttons: [okLabel, tr('Abbrechen')],
+    buttons: [okLabel, cancelLabel || tr('Abbrechen')],
     defaultId: 1,
     cancelId: 1,
   }
@@ -826,8 +826,8 @@ ipcMain.handle(CHANNEL.invoke, async (event, method: GitMethod, args: unknown) =
   if (event.sender !== win?.webContents) return { ok: false, error: tr('Unbekannter Absender') } satisfies Result<never>
   const list = Array.isArray(args) ? args : []
   if (method === 'confirm') {
-    const [m, d, ok] = list as [string, string, string]
-    return confirm(String(m), String(d ?? ''), String(ok ?? 'OK'))
+    const [m, d, ok, cancel] = list as [string, string, string, string?]
+    return confirm(String(m), String(d ?? ''), String(ok ?? 'OK'), cancel ? String(cancel) : undefined)
   }
   const fn = Object.hasOwn(handlers, method) ? handlers[method as keyof typeof handlers] : undefined
   if (!fn) return { ok: false, error: tr('Unbekannte Aktion: {p0}', { p0: String(method) }) } satisfies Result<never>
