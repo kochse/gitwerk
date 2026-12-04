@@ -336,7 +336,9 @@ textarea.input { height: 58px; resize: none }
 .split-item { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 2px 4px }
 .split-btn { margin: 8px 0 2px; width: 100%; background: none; border: 1px dashed var(--ai-line); color: var(--ai-fg); border-radius: 6px; padding: 6px; display: flex; justify-content: center; gap: 6px; align-items: center }
 .split-btn:hover:not(:disabled) { background: var(--ai-hover-bg); border-style: solid }
-.text-out { height: 46vh; resize: vertical; font-size: 12.5px; line-height: 1.5 }
+/* text from Claude (summaries, release notes …): big enough to read without scrolling a slit */
+.modal.wide.text-modal { width: min(1000px, 94vw); height: min(760px, 86vh); max-height: 86vh }
+textarea.input.text-out { flex: 1; height: auto; min-height: 200px; resize: none; font-size: 12.5px; line-height: 1.5 }
 .suggest-edit { width: 100%; min-height: 60vh; background: var(--bg); color: var(--text); border: 0; padding: 10px 14px; resize: vertical; outline: none; font-size: var(--diff-size, 12px); line-height: 1.6 }
 .ai-bar { background: var(--ai-hover-bg); color: var(--ai-fg) }
 

@@ -20,7 +20,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div class="backdrop" onmousedown={onClose}>
-  <div class="modal wide" onmousedown={(e) => e.stopPropagation()}>
+  <div class="modal wide text-modal" onmousedown={(e) => e.stopPropagation()}>
     <h2>{title}</h2>
     {#if hint}<p class="dim hint">{hint}</p>{/if}
     <textarea class="input text-out mono" bind:value></textarea>
