@@ -53,7 +53,7 @@ test('drag a branch onto a branch: merge menu', async ({ start }) => {
   const menu = page.locator('.ctx')
   await expect(menu.locator('.ctx-head')).toHaveText('feature → main')
   await expect(menu.getByRole('menuitem', { name: '„feature“ auf „main“ rebasen' })).toBeVisible()
-  await menu.getByRole('menuitem', { name: '„feature“ in „main“ mergen' }).click()
+  await menu.getByRole('menuitem', { name: '„feature“ in „main“ mergen', exact: true }).click()
 
   await expect(toast(page, 'feature in main gemergt')).toBeVisible()
   await expect.poll(() => log(repo, 'main')).toContain('Feature-Arbeit')

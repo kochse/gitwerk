@@ -63,7 +63,7 @@
   const q = $derived(filter.trim().toLowerCase())
   const rows = $derived.by(() => {
     const all = commits.map((c, i) => ({ c, g: graph.rows[i] }))
-    if (!q) return all
+    if (!q || flat) return all
     return all.filter(({ c }) => matchesCommit(c, q))
   })
   const showGraph = $derived(!q && !flat)
@@ -174,7 +174,7 @@
 <div class="scroller" bind:this={scroller} bind:clientHeight={height} onscroll={() => (scrollTop = scroller.scrollTop)}>
   {#if rows.length === 0}
     <div class="empty empty-state">
-      {#if q}
+      {#if q || flat}
         <div class="es-title">{tr('Keine Treffer')}</div>
         <div class="dim">{tr('Gesucht wird in Nachricht, Autor, Branches, Tags und SHA. Für Text im Code die Suchart „Code (-S)“ wählen.')}</div>
       {:else}

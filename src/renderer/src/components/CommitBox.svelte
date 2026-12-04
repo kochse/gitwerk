@@ -5,7 +5,7 @@
     stagedCount: number
     busy: boolean
     getLastMessage: () => Promise<string>
-    onCommit: (message: string, amend: boolean) => Promise<boolean>
+    onCommit: (message: string, amend: boolean, sign: boolean) => Promise<boolean>
     /** Asks Claude for a message; null if nothing should be filled in */
     onGenerate: (amend: boolean) => Promise<{ summary: string; body: string } | null>
     onAiKey: () => void
@@ -64,6 +64,7 @@
   let summary = $state('')
   let body = $state('')
   let amend = $state(false)
+  let sign = $state(false)
 
   // Amend: prefill with the last commit's message
   $effect(() => {
@@ -80,7 +81,7 @@
   async function submit() {
     if (!can) return
     const msg = body.trim() ? `${summary.trim()}\n\n${body.trim()}` : summary.trim()
-    if (await onCommit(msg, amend)) {
+    if (await onCommit(msg, amend, sign)) {
       summary = ''
       body = ''
       amend = false
@@ -105,6 +106,7 @@
   <textarea class="input" placeholder={tr('Beschreibung (optional)…')} bind:value={body} onkeydown={onKey}></textarea>
   <div class="row cb-actions">
     <label class="check"><input type="checkbox" bind:checked={amend} /> {tr('Amend')}</label>
+    <label class="check" title={tr('Commit mit GPG/SSH signieren (-S)')}><input type="checkbox" bind:checked={sign} /> {tr('Signieren')}</label>
     <button
       class="btn ai"
       disabled={busy || generating || (stagedCount === 0 && !amend)}

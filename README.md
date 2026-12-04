@@ -21,14 +21,14 @@ Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo n
 
 ## Funktionen
 
-- Verlauf aller Branches mit Commit-Graph (virtualisiert, bis 5000 Commits), Suche nach Nachricht, Autor, Ref oder SHA
-- Änderungen: Stage / Unstage einzeln oder alle, Änderungen verwerfen
+- Verlauf aller Branches mit Commit-Graph (virtualisiert, bis 5000 Commits), Suche nach Nachricht, Autor, Ref, SHA sowie Code-Inhalt (`-S` / `-G` Pickaxe)
+- Änderungen: Stage / Unstage einzeln oder alle, Änderungen verwerfen, `.gitignore`-Helfer für neue Dateien
 - Diff groß in der Mitte, untereinander oder nebeneinander, geänderte Wörter hervorgehoben, Schriftgröße per A−/A+
-- Datei-Historie (folgt Umbenennungen) und Blame je Datei, auch für ältere Stände – Rechtsklick auf eine Datei
-  oder „Historie“ / „Blame“ über dem Diff
-- Commit mit Beschreibung, Amend, ⌘/Strg + Enter
-- Commit-Details mit Dateiliste und Diff je Datei
-- Branches: erstellen, auschecken (auch Remote-Branches), mergen, löschen
+- Zwei beliebige Commits, Branches oder Tags vergleichen (`A..B` direkt oder `A...B` über Merge-Base)
+- Datei-Historie (folgt Umbenennungen), Blame je Datei (auch für ältere Stände) und Wiederherstellen einzelner Dateien aus älteren Ständen
+- Commit mit Beschreibung, Amend, optionalem GPG/SSH-Signieren (`-S`), ⌘/Strg + Enter
+- Commit-Details mit Dateiliste, Signatur-Status und Diff je Datei
+- Branches: erstellen, auschecken (auch Remote-Branches), mergen (Standard, `--no-ff`, `--squash`), löschen (lokal und auf Remote)
 - Fetch, Pull (nur Fast-Forward, mit Rebase oder mit Merge – Standard in den Einstellungen, Rechtsklick auf
   „Pull“ für die anderen), Push (setzt Upstream beim ersten Push) mit Fortschrittsbalken und Abbrechen
 - Force-Push mit Lease (`--force-with-lease --force-if-includes`): Rechtsklick auf „Push“ oder direkt aus der
@@ -50,9 +50,12 @@ Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo n
 - Sprache Deutsch oder Englisch (Einstellungen → Allgemein, wirkt sofort; auch Menüs, Git-Meldungen und
   KI-Texte)
 - Automatischer Fetch alle 5 Minuten im Hintergrund mit Hinweis auf neue Commits (Statusleiste: „⟳ Auto-Fetch“)
-- Stashes: anlegen, anwenden, pop, verwerfen
-- Mehrere Repositories als Tabs in der Titelleiste (werden beim nächsten Start wieder geöffnet, jedes mit
-  eigenem „Rückgängig“), öffnen, klonen, zuletzt geöffnete Repositories
+- Stashes: anlegen (alle, nur gestagte oder einzelne Dateien), Vorschau mit Dateiliste & Diff, anwenden, pop, Branch aus Stash erstellen, verwerfen
+- Reflog-Ansicht (HEAD-Verlauf durchsuchen, auschecken, Branch erstellen, zurücksetzen)
+- Visuelles `git bisect` mit Banner, Gut/Schlecht/Überspringen-Markierungen und Hervorhebung im Graph
+- Patch-Export (`.patch` via `format-patch`) und -Import (`git apply` / `git am`)
+- Repository-Verwaltung: öffnen, neu initialisieren (`git init`), klonen, Remotes verwalten, lokale `user.name`/`user.email`/Signier-Einstellungen
+- Mehrere Repositories als Tabs in der Titelleiste (werden beim nächsten Start wieder geöffnet, jedes mit eigenem „Rückgängig“)
 - Worktrees (anlegen, als Tab öffnen, entfernen) und Submodule (Status, initialisieren/aktualisieren) in der Seitenleiste
 - Automatische Aktualisierung bei Dateiänderungen (chokidar)
 - Menü Darstellung: Text größer / kleiner / Originalgröße (⌘+ / ⌘− / ⌘0)

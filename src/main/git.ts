@@ -18,14 +18,19 @@ import type {
   ReflogInfo,
   Commit,
   CommitDetails,
+  CompareResult,
   DiffSource,
   FileChange,
+  MergeMode,
   Operation,
   PatchMode,
   RefsInfo,
+  RemoteInfo,
+  RepoConfig,
   ResetMode,
   RepoInfo,
   RebaseStep,
+  StashDetails,
   StashInfo,
   StatusInfo,
   Submodule,
@@ -102,6 +107,11 @@ export class Repo {
     return Repo.create(top)
   }
 
+  static async init(dir: string): Promise<Repo> {
+    await git(dir).init()
+    return Repo.create(dir)
+  }
+
   static async clone(url: string, parentDir: string, o: RemoteOpts = {}): Promise<Repo> {
     const name = basename(url.replace(/\/+$/, '')).replace(/\.git$/, '') || 'repo'
     const target = join(parentDir, name)
@@ -162,6 +172,14 @@ export class Repo {
     return parseLog(out)
   }
 
+  /** Pickaxe search: finds commits that added/removed a string (-S) or matching regex (-G). */
+  async searchCode(query: string, regex: boolean, limit = 500): Promise<Commit[]> {
+    if (!(await this.hasHead())) return []
+    const flag = regex ? '-G' : '-S'
+    const out = await this.g.raw(['log', `--format=${LOG_FORMAT}`, '--date-order', `-n${limit}`, flag, query, '--branches', '--remotes', '--tags', 'HEAD'])
+    return parseLog(out)
+  }
+
   async refs(): Promise<RefsInfo> {
     const [branchOut, tagOut, remoteOut, stashOut] = await Promise.all([
       this.g.raw([
@@ -214,6 +232,23 @@ export class Repo {
       }
       return this.g.raw(['diff', '--find-renames', ...ctx, parents[0], src.hash, '--', src.path])
     }
+    if (src.kind === 'stash') {
+      const ref = `stash@{${src.index}}`
+      const tracked = await this.g.raw(['diff', '--find-renames', `${ref}^1`, ref, '--', src.path]).catch(() => '')
+      if (tracked.trim()) return tracked
+      // Untracked files saved in the stash live in the 3rd parent commit (stash@{i}^3)
+      const hasUntracked = await this.g.raw(['rev-parse', '--verify', '-q', `${ref}^3`]).then(() => true, () => false)
+      if (hasUntracked) {
+        return this.g.raw(['diff', '4b825dc642cb6eb9a060e54bf8d69288fbee4904', `${ref}^3`, '--', src.path]).catch(() => '')
+      }
+      return ''
+    }
+    if (src.kind === 'compare') {
+      const args = src.threeDot
+        ? ['diff', '--find-renames', `${src.from}...${src.to}`, '--', src.path]
+        : ['diff', '--find-renames', src.from, src.to, '--', src.path]
+      return this.g.raw(args)
+    }
     if (src.untracked) return this.untrackedDiff(src.path)
     const args = ['diff', '--find-renames', ...ctx]
     if (src.staged) args.push('--cached')
@@ -238,12 +273,13 @@ export class Repo {
   }
 
   async commitDetails(hash: string): Promise<CommitDetails> {
-    const meta = await this.g.raw(['show', '-s', `--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b`, hash])
-    const [h, parents, author, email, at, refs, subject, body] = meta.split(US)
+    const meta = await this.g.raw(['show', '-s', `--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%G?%x1f%GS%x1f%GK%x1f%b`, hash])
+    const [h, parents, author, email, at, refs, subject, sigStatus, sigSigner, sigKey, body] = meta.split(US)
     const parentList = parents ? parents.split(' ') : []
     const nameStatus = parentList.length
       ? await this.g.raw(['diff', '--name-status', '-z', '--find-renames', parentList[0], h])
       : await this.g.raw(['diff-tree', '--root', '--no-commit-id', '-r', '--name-status', '-z', '--find-renames', h])
+    const signature = sigStatus && sigStatus !== 'N' ? { status: sigStatus, signer: sigSigner ?? '', key: sigKey ?? '' } : null
     return {
       hash: h,
       parents: parentList,
@@ -253,7 +289,8 @@ export class Repo {
       refs: refs ? refs.split(', ').filter(Boolean) : [],
       subject,
       body: (body ?? '').trim(),
-      files: parseNameStatusZ(nameStatus)
+      files: parseNameStatusZ(nameStatus),
+      signature
     }
   }
 
@@ -271,9 +308,10 @@ export class Repo {
     else await this.g.raw(['checkout', '--', file.path])
   }
 
-  async commit(message: string, amend: boolean): Promise<void> {
+  async commit(message: string, amend: boolean, sign = false): Promise<void> {
     const args = ['commit', '-m', message]
     if (amend) args.push('--amend')
+    if (sign) args.push('-S')
     await this.g.raw(args)
   }
 
@@ -303,7 +341,9 @@ export class Repo {
     await this.g.raw(['branch', '-d', name])
   }
 
-  async merge(branch: string): Promise<string> {
+  async merge(branch: string, mode: MergeMode = 'default'): Promise<string> {
+    if (mode === 'squash') return this.g.raw(['merge', '--squash', branch])
+    if (mode === 'no-ff') return this.g.raw(['merge', '--no-ff', '--no-edit', branch])
     return this.g.raw(['merge', '--no-edit', branch])
   }
 
@@ -319,17 +359,6 @@ export class Repo {
   }
 
   /** The remote a new branch is pushed to: origin, else the first one. */
-  /** Adds a remote; the name must be a valid ref component and the URL must not look like an option. */
-  async addRemote(name: string, url: string): Promise<void> {
-    const n = name.trim()
-    const u = url.trim()
-    if (!/^[A-Za-z0-9._-]+$/.test(n) || n.startsWith('-') || n.startsWith('.')) throw new Error(tr('Ungültiger Remote-Name.'))
-    if (!u || u.startsWith('-') || /\s/.test(u)) throw new Error(tr('Ungültige Remote-Adresse.'))
-    const existing = (await this.g.raw(['remote'])).split('\n').filter(Boolean)
-    if (existing.includes(n)) throw new Error(tr('Es gibt schon einen Remote „{name}“.', { name: n }))
-    await this.g.raw(['remote', 'add', '--', n, u])
-  }
-
   async defaultRemote(): Promise<string> {
     const remotes = (await this.g.raw(['remote'])).split('\n').filter(Boolean)
     if (remotes.length === 0) throw new Error(tr('Kein Remote konfiguriert.'))
@@ -369,9 +398,12 @@ export class Repo {
     await remoteGit(this.info.path, o).raw(['push', remote, '--delete', name.slice(remote.length + 1)])
   }
 
-  async stash(message: string): Promise<void> {
-    const args = ['stash', 'push', '--include-untracked']
+  async stash(message: string, opts: { paths?: string[]; stagedOnly?: boolean } = {}): Promise<void> {
+    const args = ['stash', 'push']
+    if (opts.stagedOnly) args.push('--staged')
+    else args.push('--include-untracked')
     if (message) args.push('-m', message)
+    if (opts.paths?.length) args.push('--', ...opts.paths)
     await this.g.raw(args)
   }
 
@@ -381,6 +413,26 @@ export class Repo {
 
   async stashDrop(index: number): Promise<void> {
     await this.g.raw(['stash', 'drop', `stash@{${index}}`])
+  }
+
+  async stashDetails(index: number): Promise<StashDetails> {
+    const ref = `stash@{${index}}`
+    const meta = (await this.g.raw(['log', '-1', `--format=%H%x1f%gs`, ref])).trim()
+    const [hash, message] = meta.split(US)
+    const trackedOut = await this.g.raw(['diff', '--name-status', '-z', '--find-renames', `${ref}^1`, ref]).catch(() => '')
+    const files = parseNameStatusZ(trackedOut)
+    const hasUntracked = await this.g.raw(['rev-parse', '--verify', '-q', `${ref}^3`]).then(() => true, () => false)
+    if (hasUntracked) {
+      const untrackedOut = await this.g.raw(['diff-tree', '--no-commit-id', '-r', '--name-status', '-z', '4b825dc642cb6eb9a060e54bf8d69288fbee4904', `${ref}^3`]).catch(() => '')
+      for (const f of parseNameStatusZ(untrackedOut)) {
+        files.push({ ...f, code: '?' })
+      }
+    }
+    return { index, hash: hash ?? '', message: message ?? ref, files }
+  }
+
+  async stashBranch(index: number, name: string): Promise<void> {
+    await this.g.raw(['stash', 'branch', name, `stash@{${index}}`])
   }
 
   // ---- HEAD and refs -------------------------------------------------------
@@ -462,10 +514,10 @@ export class Repo {
   }
 
   /** Merges `source` into `target`, checking out `target` first if needed. */
-  async mergeInto(source: string, target: string): Promise<void> {
+  async mergeInto(source: string, target: string, mode: MergeMode = 'default'): Promise<void> {
     const { branch } = await this.snap()
     if (branch !== target) await this.g.raw(['checkout', target])
-    await this.g.raw(['merge', '--no-edit', source])
+    await this.merge(source, mode)
   }
 
   /** Applies commit `hash` on `target`, checking out `target` first if needed. */
@@ -911,9 +963,13 @@ export class Repo {
       const oldPath = f?.from ?? src.path
       before = d.parents[0] && f?.code !== 'A' ? await blob(`${d.parents[0]}:${oldPath}`) : null
       after = f?.code === 'D' ? null : await blob(`${src.hash}:${src.path}`)
-    } else if (src.kind === 'range') {
+    } else if (src.kind === 'range' || src.kind === 'compare') {
       before = await blob(`${src.from}:${src.path}`)
       after = await blob(`${src.to}:${src.path}`)
+    } else if (src.kind === 'stash') {
+      const ref = `stash@{${src.index}}`
+      before = await blob(`${ref}^1:${src.path}`)
+      after = (await blob(`${ref}:${src.path}`)) ?? (await blob(`${ref}^3:${src.path}`))
     } else if (src.untracked) {
       after = await work(src.path)
     } else if (src.staged) {
@@ -1082,6 +1138,126 @@ export class Repo {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  }
+
+  // ---- compare two refs/commits ---------------------------------------------
+
+  async compare(from: string, to: string, threeDot = false): Promise<CompareResult> {
+    const diffArgs = threeDot
+      ? ['diff', '--name-status', '-z', '--find-renames', `${from}...${to}`]
+      : ['diff', '--name-status', '-z', '--find-renames', from, to]
+    const [nameStatus, logOut] = await Promise.all([
+      this.g.raw(diffArgs),
+      this.g.raw(['log', `--format=${LOG_FORMAT}`, '--date-order', '-n500', `${from}..${to}`]).catch(() => ''),
+    ])
+    return { from, to, threeDot, files: parseNameStatusZ(nameStatus), commits: parseLog(logOut) }
+  }
+
+  // ---- restore single file & .gitignore -------------------------------------
+
+  async restoreFileFrom(ref: string, path: string): Promise<void> {
+    await this.g.raw(['checkout', ref, '--', path])
+  }
+
+  async addToGitignore(pattern: string): Promise<void> {
+    const clean = pattern.trim()
+    if (!clean) throw new Error('Leeres .gitignore-Muster.')
+    const file = join(this.info.path, '.gitignore')
+    let existing = ''
+    try {
+      existing = await readFile(file, 'utf8')
+    } catch {
+      // file does not exist yet
+    }
+    const lines = existing.split(/\r?\n/)
+    if (lines.some((l) => l.trim() === clean)) return
+    const prefix = existing.length > 0 && !existing.endsWith('\n') ? '\n' : ''
+    await writeFile(file, existing + prefix + clean + '\n')
+  }
+
+  // ---- remote management ----------------------------------------------------
+
+  async remoteList(): Promise<RemoteInfo[]> {
+    const out = await this.g.raw(['remote', '-v']).catch(() => '')
+    const map = new Map<string, RemoteInfo>()
+    for (const line of out.split('\n').filter(Boolean)) {
+      const m = /^(\S+)\s+(\S+)\s+\((fetch|push)\)$/.exec(line)
+      if (!m) continue
+      const [, name, url, kind] = m
+      const entry = map.get(name) ?? { name, fetchUrl: '', pushUrl: '' }
+      if (kind === 'fetch') entry.fetchUrl = url
+      else entry.pushUrl = url
+      map.set(name, entry)
+    }
+    return [...map.values()]
+  }
+
+  async remoteAdd(name: string, url: string): Promise<void> {
+    await this.g.raw(['remote', 'add', name, url])
+  }
+
+  async remoteSetUrl(name: string, url: string): Promise<void> {
+    await this.g.raw(['remote', 'set-url', name, url])
+  }
+
+  async remoteRename(oldName: string, newName: string): Promise<void> {
+    await this.g.raw(['remote', 'rename', oldName, newName])
+  }
+
+  async remoteRemove(name: string): Promise<void> {
+    await this.g.raw(['remote', 'remove', name])
+  }
+
+  // ---- repo config (identity & signing) -------------------------------------
+
+  private async getConfig(key: string): Promise<string> {
+    return this.g.raw(['config', '--get', key]).then((x) => x.trim(), () => '')
+  }
+
+  async repoConfig(): Promise<RepoConfig> {
+    const [userName, userEmail, gpgSignStr, signingKey, gpgFormat] = await Promise.all([
+      this.getConfig('user.name'),
+      this.getConfig('user.email'),
+      this.getConfig('commit.gpgsign'),
+      this.getConfig('user.signingkey'),
+      this.getConfig('gpg.format'),
+    ])
+    return {
+      userName,
+      userEmail,
+      gpgSign: gpgSignStr === 'true',
+      signingKey,
+      gpgFormat: gpgFormat || 'openpgp',
+    }
+  }
+
+  async setRepoConfig(cfg: Partial<RepoConfig>): Promise<void> {
+    const setOrUnset = async (key: string, val: string | undefined) => {
+      if (val === undefined) return
+      const v = val.trim()
+      if (v) await this.g.raw(['config', '--local', key, v])
+      else await this.g.raw(['config', '--local', '--unset', key]).catch(() => {})
+    }
+    await setOrUnset('user.name', cfg.userName)
+    await setOrUnset('user.email', cfg.userEmail)
+    if (cfg.gpgSign !== undefined) {
+      await this.g.raw(['config', '--local', 'commit.gpgsign', cfg.gpgSign ? 'true' : 'false'])
+    }
+    await setOrUnset('user.signingkey', cfg.signingKey)
+    if (cfg.gpgFormat !== undefined && cfg.gpgFormat.trim()) {
+      await this.g.raw(['config', '--local', 'gpg.format', cfg.gpgFormat.trim()])
+    }
+  }
+
+  // ---- patch export & import ------------------------------------------------
+
+  async formatPatch(hash: string): Promise<string> {
+    return this.g.raw(['format-patch', '-1', '--stdout', hash])
+  }
+
+  async applyPatchFile(filePath: string, asCommit: boolean): Promise<void> {
+    if (asCommit) await this.g.raw(['am', filePath])
+    else await this.g.raw(['apply', filePath])
   }
 }
 

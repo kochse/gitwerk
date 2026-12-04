@@ -16,9 +16,13 @@
     onJump: (name: string) => void
     onStashApply: (index: number, pop: boolean) => void
     onStashDrop: (index: number) => void
+    onStashView: (index: number) => void
+    onStashMenu: (index: number, message: string, e: MouseEvent) => void
     onBranchMenu: (b: BranchInfo, e: MouseEvent) => void
     onTagMenu: (tag: string, e: MouseEvent) => void
     onBranchDrop: (source: DragSource, target: string, e: DragEvent) => void
+    onManageRemotes: () => void
+    onRemoteMenu: (remote: string, e: MouseEvent) => void
     worktrees: Worktree[]
     submodules: Submodule[]
     pulls: PullRequest[]
@@ -30,7 +34,6 @@
     onPullMenu: (pr: PullRequest, e: MouseEvent) => void
     lfs: LfsInfo | null
     onLfsPull: () => void
-    onAddRemote: () => void
   }
   let p: Props = $props()
 
@@ -95,15 +98,15 @@
     </div>
   {/each}
 
-  <div class="sec">{tr('Remotes')} <button title={tr('Remote hinzufügen…')} onclick={p.onAddRemote}>＋</button></div>
+  <div class="sec">{tr('Remotes')} <button title={tr('Remotes verwalten')} onclick={p.onManageRemotes}>＋</button></div>
   {#if p.refs.remotes.length === 0}
-    <div class="item hint-item" onclick={p.onAddRemote} title={tr('Ohne Remote gibt es kein Fetch, Pull und Push')}>
+    <div class="item hint-item" onclick={p.onManageRemotes} title={tr('Ohne Remote gibt es kein Fetch, Pull und Push')}>
       <span class="ico">☁</span><span class="label dim">{tr('Kein Remote – hinzufügen…')}</span>
     </div>
   {/if}
   {#each p.refs.remotes as r (r)}
     {@const list = remote.filter((b) => b.name.startsWith(r + '/'))}
-    <div class="item" onclick={() => (open[r] = !open[r])}>
+    <div class="item" onclick={() => (open[r] = !open[r])} oncontextmenu={(e) => p.onRemoteMenu(r, e)}>
       <span class="ico">{open[r] ? '▾' : '▸'}</span>
       <span class="label">{r}</span>
       <span class="n">{list.length}</span>
@@ -185,13 +188,13 @@
 
   {#if p.refs.stashes.length > 0}<div class="sec">{tr('Stashes')}</div>{/if}
   {#each p.refs.stashes as s (s.hash)}
-    <div class="item" title={s.message}>
+    <div class="item" title="{s.message}\nKlicken: Vorschau öffnen" onclick={() => p.onStashView(s.index)} oncontextmenu={(e) => p.onStashMenu(s.index, s.message, e)}>
       <span class="ico">⊟</span>
       <span class="label">{s.message.replace(/^(WIP )?[Oo]n [^:]+: /, '')}</span>
       <span class="acts">
-        <button class="iconbtn" title={tr('Anwenden und entfernen (pop)')} onclick={() => p.onStashApply(s.index, true)}>↥</button>
-        <button class="iconbtn" title={tr('Anwenden (behalten)')} onclick={() => p.onStashApply(s.index, false)}>⧉</button>
-        <button class="iconbtn" title={tr('Verwerfen')} onclick={() => p.onStashDrop(s.index)}>✕</button>
+        <button class="iconbtn" title={tr('Anwenden und entfernen (pop)')} onclick={stop(() => p.onStashApply(s.index, true))}>↥</button>
+        <button class="iconbtn" title={tr('Anwenden (behalten)')} onclick={stop(() => p.onStashApply(s.index, false))}>⧉</button>
+        <button class="iconbtn" title={tr('Verwerfen')} onclick={stop(() => p.onStashDrop(s.index))}>✕</button>
       </span>
     </div>
   {/each}
