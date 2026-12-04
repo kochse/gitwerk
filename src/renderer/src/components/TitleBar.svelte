@@ -62,8 +62,6 @@
   {#if gh?.current}
     {@const pr = gh.current}
     <button class="chip gh-chip" onclick={() => onOpenUrl(pr.url)} title={tr('{title}\nAuf GitHub öffnen', { title: pr.title })}>⇄ #{pr.number}</button>
-  {:else if canCreatePr}
-    <button class="chip gh-chip" onclick={onCreatePr} title={tr('Pull Request für diesen Branch auf GitHub erstellen')}>{tr('⇄ PR erstellen')}</button>
   {/if}
   {#if gh?.error}<span class="gh-err" title={gh.error}>{tr('GitHub ⚠')}</span>{/if}
   <div class="spacer"></div>
