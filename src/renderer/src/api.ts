@@ -8,10 +8,17 @@ const bridge = (window as unknown as { gitwerk: Bridge }).gitwerk
 // the Darstellung menu in the main process picks the theme
 bridge.onTheme((mode) => setTheme(mode))
 
+/**
+ * Arguments go through structured clone, which refuses Svelte's reactive proxies
+ * ("An object could not be cloned"), e.g. a file entry taken from the status.
+ * The API only takes plain data, so objects are sent as plain copies.
+ */
+const plain = (a: unknown) => (a !== null && typeof a === 'object' ? JSON.parse(JSON.stringify(a)) : a)
+
 const call =
   (method: GitMethod) =>
   (...args: unknown[]): Promise<any> =>
-    bridge.invoke(method, args)
+    bridge.invoke(method, args.map(plain))
 
 /** The bridge to the Electron main process. */
 export const api: GitApi = {

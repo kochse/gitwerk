@@ -95,7 +95,7 @@
   </div>
   {#if status.staged.length === 0 && status.unstaged.length > 0}
     <div class="stage-hint">
-      {tr('Noch nichts gestaged. Datei anklicken zum Ansehen, ＋ zum Stagen – oder einzelne Zeilen im Diff.')}
+      {tr('Noch nichts gestaged. Datei anklicken zum Ansehen, Häkchen setzen zum Stagen – oder einzelne Zeilen im Diff.')}
     </div>
   {/if}
   {#each status.staged as f ('s' + f.path)}

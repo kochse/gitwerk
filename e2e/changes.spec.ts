@@ -123,3 +123,19 @@ test('⌘Z undoes the last action', async ({ start }) => {
   await expect(commitRow(page, 'Neue Datei')).toHaveCount(0)
   expect(staged(repo)).toEqual(['neu.txt'])
 })
+
+test('discard the changes of a file and delete a new file', async ({ start }) => {
+  const repo = repoWithChanges('verwerfen')
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+
+  // the confirmation is answered with "Verwerfen" (see helpers: first button)
+  await hoverClick(fileRow(page, 'app.txt', false), 'Änderungen verwerfen')
+  await expect(fileRow(page, 'app.txt', false)).toHaveCount(0)
+  expect(git(repo, 'status', '--porcelain', '--', 'app.txt')).toBe('')
+
+  await hoverClick(fileRow(page, 'neu.txt', false), 'Änderungen verwerfen')
+  await expect(fileRow(page, 'neu.txt', false)).toHaveCount(0)
+  expect(git(repo, 'status', '--porcelain')).toBe('')
+  await expect(page.locator('.toast:not(.ok)')).toHaveCount(0)
+})

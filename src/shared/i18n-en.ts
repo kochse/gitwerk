@@ -947,7 +947,7 @@ export const EN: Record<string, string> = {
   "1 Zeile ausgeblendet – aufklappen": "1 line hidden – expand",
   "{n} Zeilen ausgeblendet – aufklappen": "{n} lines hidden – expand",
   "Übersicht der Änderungen – klicken zum Springen": "Overview of the changes – click to jump",
-  "Noch nichts gestaged. Datei anklicken zum Ansehen, ＋ zum Stagen – oder einzelne Zeilen im Diff.": "Nothing staged yet. Click a file to view it, ＋ to stage it – or single lines in the diff.",
+  "Noch nichts gestaged. Datei anklicken zum Ansehen, Häkchen setzen zum Stagen – oder einzelne Zeilen im Diff.": "Nothing staged yet. Click a file to view it, tick it to stage it – or single lines in the diff.",
   "1 Commit ist noch nicht gepusht.": "1 commit is not pushed yet.",
   "{n} Commits sind noch nicht gepusht.": "{n} commits are not pushed yet.",
   "Auf dem Remote gibt es {n} neue Commits.": "There are {n} new commits on the remote.",
