@@ -60,6 +60,7 @@ export function layoutGraph(commits: Commit[], chain: Set<string> = new Set()): 
   for (const c of commits) {
     const before = lanes.slice()
     const headBefore = onHead.slice()
+    const colorsBefore = colors.slice()
     const segments: Segment[] = []
 
     let lane = lanes.indexOf(c.hash)
@@ -93,7 +94,11 @@ export function layoutGraph(commits: Commit[], chain: Set<string> = new Set()): 
         fromNode.add(lane)
       } else {
         fromNode.add(existing) // joins a lane that already waits for this parent
-        if (onChain) onHead[existing] = true // from here on that lane carries the HEAD line
+        if (onChain) {
+          // from here on that lane carries the HEAD line, in the HEAD line's color
+          onHead[existing] = true
+          colors[existing] = color
+        }
       }
     }
     for (const p of rest) {
@@ -104,7 +109,7 @@ export function layoutGraph(commits: Commit[], chain: Set<string> = new Set()): 
     lanes.forEach((h, i) => {
       if (h === null) return
       const passesThrough = before[i] !== null && before[i] !== c.hash && before[i] === h
-      if (passesThrough) segments.push({ x1: i, y1: 1, x2: i, y2: 2, color: colors[i], head: onHead[i] })
+      if (passesThrough) segments.push({ x1: i, y1: 1, x2: i, y2: 2, color: colorsBefore[i] ?? colors[i], head: !!headBefore[i] })
     })
     for (const t of fromNode) segments.push({ x1: lane, y1: 1, x2: t, y2: 2, color: colors[t], head: onChain && lanes[t] === first })
 
