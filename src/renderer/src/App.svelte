@@ -1526,6 +1526,7 @@
     const names = new Set<string>()
     if (gh?.defaultBranch) names.add(gh.defaultBranch)
     for (const b of refs.branches) if (b.remote && b.name.startsWith('origin/')) names.add(b.name.slice(7))
+    for (const b of refs.branches) if (!b.remote) names.add(b.name)
     if (current) names.delete(current)
     return [...names]
   })
@@ -1722,10 +1723,10 @@
         )
       } else list.push({ group: A, label: tr('Bisect starten: HEAD ist schlecht'), hint: tr('Fehlersuche'), run: () => bisectStart('HEAD') })
       if (current && commits.length) list.push({ group: A, label: tr('Branch „{current}“ zusammenfassen (KI)', { current }), run: () => aiSummarize({ kind: 'branch', branch: current! }, `Zusammenfassung: ${current}`) })
+      if (current) list.push({ group: A, label: tr('Pull Request erstellen…'), hint: 'PR', run: () => (prOpen = true) })
       if (gh) {
         list.push({ group: A, label: tr('Repository auf GitHub öffnen'), run: () => openUrl(gh!.url) })
         if (gh.current) list.push({ group: A, label: tr('Pull Request #{number} öffnen', { number: gh.current.number }), run: () => openUrl(gh!.current!.url) })
-        if (canCreatePr) list.push({ group: A, label: tr('Pull Request erstellen…'), run: () => (prOpen = true) })
         list.push({ group: A, label: tr('GitHub-Token festlegen…'), run: () => (settings = 'github') })
       }
     }
