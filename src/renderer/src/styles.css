@@ -882,4 +882,192 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
 @container (max-width: 520px) {
   .crow { grid-template-columns: var(--gw) minmax(0, 1fr) 34px }
   .crow > div:nth-child(4) { display: none }
+/* ---- Intelligent Diff: syntax tokens, move detection, symbol outline ---- */
+.tok-kw { color: #c792ea }
+.tok-str { color: #98c379 }
+.tok-num { color: #d19a66 }
+.tok-com { color: var(--dim); font-style: italic }
+.tok-fn { color: #61afef }
+.tok-type { color: #e5c07b }
+.tok-tag { color: #e06c75 }
+.tok-attr { color: #56b6c2 }
+:root[data-theme="light"] .tok-kw { color: #8250df }
+:root[data-theme="light"] .tok-str { color: #0a3069 }
+:root[data-theme="light"] .tok-num { color: #0550ae }
+:root[data-theme="light"] .tok-fn { color: #6639ba }
+:root[data-theme="light"] .tok-type { color: #953800 }
+:root[data-theme="light"] .tok-tag { color: #116329 }
+:root[data-theme="light"] .tok-attr { color: #0550ae }
+
+.dl.moved.add { background: rgba(86, 199, 216, .13) }
+.dl.moved.del { background: rgba(180, 140, 242, .13) }
+
+.symbar {
+  display: flex; align-items: center; gap: 6px; padding: 5px 12px;
+  border-bottom: 1px solid var(--line); background: var(--panel);
+  overflow-x: auto; flex-shrink: 0; font-size: 11px;
+}
+.sym-chip {
+  border: 1px solid var(--line-strong); background: var(--panel2); color: var(--acc-soft-fg);
+  border-radius: 10px; padding: 1px 8px; cursor: pointer; white-space: nowrap; font-size: 11px;
+}
+.sym-chip:hover { background: var(--hover2); border-color: var(--acc) }
+
+/* ---- 3-Way Merge Editor & Per-Block AI ---- */
+.cf-base-box {
+  border-bottom: 1px solid var(--line); max-height: 220px; overflow: auto; background: var(--panel);
+}
+.threeway {
+  display: grid; grid-template-columns: 1fr 1.25fr 1fr; flex: 1; min-height: 0; overflow: hidden;
+}
+.tw-col {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--line);
+}
+.tw-col:last-child { border-right: none }
+.cf-pane-code {
+  flex: 1; overflow: auto; margin: 0; padding: 8px 10px; font-size: 12px; line-height: 1.45;
+  white-space: pre; user-select: text; background: var(--bg);
+}
+.tw-edit {
+  flex: 1; width: 100%; border: none; outline: none; resize: none; padding: 8px 10px;
+  background: var(--bg); color: var(--text); font-size: 12px; line-height: 1.45;
+}
+.tw-warn { color: var(--yellow); font-size: 11px }
+.tw-ok { color: var(--green); font-size: 11px }
+.cf-ai-block {
+  padding: 8px 12px; background: var(--purple-bg); border-bottom: 1px solid var(--ai-line);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Inter, sans-serif;
+  font-size: 12px; display: flex; flex-direction: column; gap: 6px;
+}
+.cf-ai-exp { white-space: pre-wrap; user-select: text }
+.cf-ai-actions { display: flex; gap: 6px }
+
+/* ---- Snapshots & Stacked Branches Modals ---- */
+.modal.wide { width: min(760px, 92vw); max-height: 82vh; display: flex; flex-direction: column; gap: 12px }
+.modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px }
+.modal-head h2 { font-size: 16px; margin-bottom: 3px }
+.snap-create { display: flex; gap: 8px }
+.snap-create .input { flex: 1 }
+.snap-list, .stack-list { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; max-height: 56vh }
+.snap-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+}
+.snap-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.snap-time { font-size: 11px; margin-top: 2px }
+.chip-mini {
+  font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--panel2);
+  border: 1px solid var(--line-strong); color: var(--text);
+}
+.badge-dirty { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--yellow-bg); color: var(--yellow) }
+.badge-warn { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--warn-bg); color: var(--warn-fg); border: 1px solid var(--warn-line) }
+.badge-ok { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--green-bg); color: var(--green) }
+
+.stack-card {
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden;
+}
+.stack-head {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border-bottom: 1px solid var(--line); background: var(--panel2); flex-wrap: wrap;
+}
+.stack-chain { display: flex; flex-direction: column; padding: 6px 0 }
+.stack-node {
+  display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 12px;
+}
+.stack-node.current { background: var(--sel-soft) }
+.stack-arrow { color: var(--dim) }
+
+/* ---- Change Buckets (Virtual Lanes) ---- */
+.mode-strip {
+  display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line);
+}
+.bucket-create { display: flex; gap: 6px; padding: 8px }
+.bucket-create .input { flex: 1 }
+.bucket-card {
+  margin: 0 8px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden;
+}
+.bucket-card.drop-over { border-color: var(--acc); background: var(--drop-bg) }
+.bucket-card.unassigned { border-style: dashed }
+.bucket-head {
+  display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+  background: var(--panel2); border-bottom: 1px solid var(--line); font-size: 12px;
+}
+.bucket-empty { padding: 10px; font-size: 11px; text-align: center }
+.bucket-actions {
+  padding: 6px 8px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px;
+}
+.bucket-btn-row { display: flex; align-items: center; gap: 4px }
+.bucket-br { flex: 1; min-width: 0; font-size: 11px; padding: 3px 6px }
+.bucket-pick {
+  font-size: 11px; background: var(--panel2); border: 1px solid var(--line-strong);
+  border-radius: 4px; padding: 1px 4px; color: var(--dim);
+}
+
+/* ---- PR Review Cockpit ---- */
+.pr-cockpit {
+  display: flex; flex-direction: column; height: 100%; background: var(--bg);
+}
+.pr-split {
+  display: grid; grid-template-columns: 240px minmax(0, 1fr); flex: 1; min-height: 0;
+}
+.pr-files {
+  border-right: 1px solid var(--line); overflow-y: auto; background: var(--panel); padding: 6px 0;
+}
+.pr-file-row {
+  display: flex; align-items: center; gap: 6px; padding: 4px 8px;
+}
+.pr-file-row.sel { background: var(--sel) }
+.pr-file-btn {
+  flex: 1; min-width: 0; border: none; background: transparent; text-align: left;
+  cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px;
+}
+.pr-fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.pr-stat { font-size: 11px; flex-shrink: 0; display: flex; gap: 4px }
+.st-add { color: var(--green) }
+.st-del { color: var(--red) }
+.pr-diff { flex: 1; overflow: auto; min-width: 0 }
+.pr-diff-head {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px;
+  padding: 6px 12px; background: var(--panel2); border-bottom: 1px solid var(--line);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Inter, sans-serif;
+}
+.pr-rev-chk { display: flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer }
+.pr-add-c {
+  width: 18px; height: 18px; border: none; background: transparent; color: var(--acc);
+  cursor: pointer; opacity: 0.25; font-weight: 700; flex-shrink: 0;
+}
+.dl:hover .pr-add-c, .pr-add-c:focus { opacity: 1 }
+.pr-add-c-sp { width: 18px; flex-shrink: 0 }
+.pr-inline-comment {
+  margin: 4px 16px 6px 68px; padding: 8px 10px; border: 1px solid var(--line-strong);
+  border-radius: 6px; background: var(--panel);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Inter, sans-serif;
+  font-size: 12px; user-select: text;
+}
+.pr-c-body { white-space: pre-wrap; margin-top: 4px }
+.pr-reply-box {
+  margin: 4px 16px 8px 68px; padding: 8px; border: 1px solid var(--acc); border-radius: 6px;
+  background: var(--panel); display: flex; flex-direction: column; gap: 6px;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Inter, sans-serif;
+}
+.pr-reply-acts { display: flex; justify-content: flex-end; gap: 6px }
+.pr-review-bar {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  border-top: 1px solid var(--line); background: var(--panel);
+}
+.pr-review-bar .input { flex: 1 }
+.pr-conv {
+  flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px;
+}
+.pr-card {
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 10px 12px;
+}
+.pr-rev-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px }
+.pr-body-txt {
+  white-space: pre-wrap; margin: 4px 0 0; font-family: inherit; font-size: 12px; user-select: text;
+}
+.ci-log {
+  max-height: 360px; overflow: auto; margin-top: 8px; padding: 8px 10px; border-radius: 4px;
+  background: var(--bg); border: 1px solid var(--line); font-size: 11px; line-height: 1.4;
+  white-space: pre-wrap; user-select: text;
 }

@@ -3,7 +3,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
 import { globalIdentity, Repo, repoSummary, setGlobalIdentity, setSigningConfig, signingConfig, type RemoteOpts, type Snap } from './git'
-import { explain, explainGitError, generateCommitMessage, getStoredKey, proposeSplit, resolveConflict, review, setStoredKey, summarize } from './ai'
+import { diagnoseCi, explain, explainGitError, generateCommitMessage, getStoredKey, proposeSplit, resolveConflict, resolveConflictBlock, review, setStoredKey, summarize } from './ai'
+import { SnapshotStore } from './snapshots'
 import { cleanTools, DEFAULT_TOOLS, openInEditor, openTerminal, showInFolder, widenPath } from './tools'
 import * as github from './github'
 import { CHANNEL, type GitMethod, type ThemeMode } from '../shared/rpc'
@@ -12,6 +13,7 @@ import { explainError } from '../shared/errors'
 import { setLocale, tr } from '../shared/i18n'
 import type {
   AppSettings,
+  DiffOptions,
   DiffSource,
   ExplainSpec,
   Language,
@@ -43,6 +45,16 @@ let changeTimer: ReturnType<typeof setTimeout> | null = null
 if (process.env.GITWERK_USER_DATA) app.setPath('userData', process.env.GITWERK_USER_DATA)
 const dataDir = app.getPath('userData')
 const recentFile = join(dataDir, 'recent.json')
+const snapshotsDir = join(dataDir, 'snapshots')
+const snapshotStore = (r: Repo) => new SnapshotStore(snapshotsDir, r.info.path)
+async function autoSnapshot(r: Repo, action: string) {
+  try {
+    const data = await r.captureSnapshotData()
+    if (data.head) await snapshotStore(r).record({ action, ...data })
+  } catch {
+    // snapshots are best-effort safety nets and must never block the main action
+  }
+}
 const settingsFile = join(dataDir, 'settings.json')
 const tabsFile = join(dataDir, 'tabs.json')
 /** Started for a test with GITWERK_OPEN: leave the user's recent list and tabs alone. */
@@ -156,6 +168,7 @@ async function conflictError(r: Repo, e: unknown): Promise<unknown> {
 async function record(label: string, act: (r: Repo, before: Snap) => Promise<UndoFn | null>): Promise<null> {
   const r = needRepo()
   const before = await r.snap()
+  await autoSnapshot(r, label)
   let undo: UndoFn | null
   try {
     undo = await act(r, before)
@@ -487,11 +500,16 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     return needRepo().searchCode(q, !!regex, Math.min(Number(limit) || 500, 5000))
   },
   refs: () => needRepo().refs(),
-  diff: (src: DiffSource, full?: boolean) => needRepo().diff(checkSource(src), !!full),
+  diff: (src: DiffSource, opts?: boolean | DiffOptions) => needRepo().diff(checkSource(src), opts),
   commitDetails: (hash: string) => needRepo().commitDetails(arg(hash, tr('Commit'))),
   stage: async (paths: string[]) => (await needRepo().stage(paths), null),
   unstage: async (paths: string[]) => (await needRepo().unstage(paths), null),
-  discard: async (f: FileChange) => (await needRepo().discard(f), null),
+  discard: async (f: FileChange) => {
+    const r = needRepo()
+    await autoSnapshot(r, tr('Änderungen verwerfen ({path})', { path: f.path }))
+    await r.discard(f)
+    return null
+  },
   applyPatch: async (patch: string, mode: PatchMode) => {
     if (!['stage', 'unstage', 'discard'].includes(mode)) throw new Error(tr('Ungültiger Modus: {mode}', { mode }))
     await needRepo().applyPatch(String(patch), mode)
@@ -503,6 +521,15 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
       await r.commit(msg, !!amend, !!sign)
       const old = before.head
       return old ? (r) => r.reset(old, 'soft') : null
+    })
+  },
+  commitPaths: (paths: string[], msg: string, newBranch?: string) => {
+    if (!Array.isArray(paths) || paths.length === 0) throw new Error(tr('Keine Dateien im Bucket ausgewählt.'))
+    if (!String(msg ?? '').trim()) throw new Error(tr('Die Commit-Nachricht ist leer.'))
+    return record(newBranch ? tr('Bucket als Branch „{name}“', { name: newBranch }) : tr('Bucket-Commit'), async (r, before) => {
+      await r.commitPaths(paths.map((p) => arg(p, tr('Pfad'))), String(msg), newBranch ? arg(newBranch, tr('Branch-Name')) : undefined)
+      const old = before.head
+      return newBranch ? null : old ? (r) => r.reset(old, 'soft') : null
     })
   },
   lastMessage: () => needRepo().lastMessage(),
@@ -625,9 +652,37 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     return null
   },
   readFile: (path: string) => needRepo().readWorkFile(arg(path, tr('Pfad'))),
+  conflictStages: (path: string) => needRepo().conflictStages(arg(path, tr('Pfad'))),
   saveResolved: async (path: string, content: string) => (await needRepo().saveResolved(arg(path, tr('Pfad')), String(content)), null),
 
   undo: () => undo(),
+  snapshots: () => snapshotStore(needRepo()).list(),
+  createSnapshot: async (label?: string) => {
+    const r = needRepo()
+    const data = await r.captureSnapshotData()
+    return snapshotStore(r).record({ action: String(label ?? '').trim() || tr('Manueller Snapshot'), ...data })
+  },
+  restoreSnapshot: async (id: string) => {
+    const r = needRepo()
+    const entry = await snapshotStore(r).get(arg(id, 'Snapshot'))
+    if (!entry) throw new Error(tr('Snapshot nicht gefunden.'))
+    await autoSnapshot(r, tr('Vor Wiederherstellung: {action}', { action: entry.action }))
+    await r.restoreFromSnapshot(entry)
+    return entry.action
+  },
+  branchStacks: () => needRepo().branchStacks(),
+  restackStack: async (branches: string[]) => {
+    const r = needRepo()
+    if (!Array.isArray(branches) || branches.length < 2) return { restacked: [] }
+    await autoSnapshot(r, tr('Stack restacken'))
+    return r.restackStack(branches.map((b) => arg(b, tr('Branch'))))
+  },
+  pushStack: async (branches: string[]) => {
+    const r = needRepo()
+    if (!Array.isArray(branches) || !branches.length) return null
+    await remote(tr('Stack pushen'), false, (o) => r.pushStack(branches.map((b) => arg(b, tr('Branch'))), o))
+    return null
+  },
   aiCommitMessage: async (amend: boolean) => {
     const r = needRepo()
     const [{ stat, diff }, recent, { branch }] = await Promise.all([r.commitPreview(!!amend), r.recentSubjects(15), r.snap()])
@@ -721,6 +776,8 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     const [content, ours, theirs] = await Promise.all([r.readWorkFile(p), r.sideSummary('ours'), r.sideSummary('theirs')])
     return resolveConflict({ path: p, content, ours, theirs })
   },
+  aiResolveConflictBlock: async (path: string, ours: string, theirs: string, base: string | null) =>
+    resolveConflictBlock({ path: arg(path, tr('Pfad')), ours: String(ours ?? ''), theirs: String(theirs ?? ''), base: base === null || base === undefined ? null : String(base) }),
   aiSummarize: async (spec: SummarySpec) => {
     const r = needRepo()
     if (spec?.kind === 'since') {
@@ -740,11 +797,40 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     }
     throw new Error(tr('Ungültiger Bereich.'))
   },
+  aiDiagnoseCi: async (logs: string) => diagnoseCi(String(logs ?? '')),
 
   github: () => githubInfo(),
   githubChecks: async (sha: string) => {
     const gh = await githubRepo(needRepo())
     return gh ? github.checks(gh.owner, gh.repo, arg(sha, tr('Commit'))) : null
+  },
+  pullDetails: async (num: number) => {
+    const gh = await githubRepo(needRepo())
+    if (!gh) throw new Error(tr('Kein GitHub-Remote (origin) gefunden.'))
+    return github.pullDetails(gh.owner, gh.repo, Number(num))
+  },
+  addPullComment: async (num: number, body: string, opts?: { path?: string; line?: number; commitId?: string }) => {
+    const gh = await githubRepo(needRepo())
+    if (!gh) throw new Error(tr('Kein GitHub-Remote (origin) gefunden.'))
+    return github.addPullComment(gh.owner, gh.repo, Number(num), String(body ?? ''), opts)
+  },
+  submitPullReview: async (num: number, event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT', body: string) => {
+    const gh = await githubRepo(needRepo())
+    if (!gh) throw new Error(tr('Kein GitHub-Remote (origin) gefunden.'))
+    if (!['APPROVE', 'REQUEST_CHANGES', 'COMMENT'].includes(event)) throw new Error(tr('Ungültige Anfrage.'))
+    await github.submitPullReview(gh.owner, gh.repo, Number(num), event, String(body ?? ''))
+    return null
+  },
+  updatePullBase: async (num: number, base: string) => {
+    const gh = await githubRepo(needRepo())
+    if (!gh) throw new Error(tr('Kein GitHub-Remote (origin) gefunden.'))
+    await github.updatePullBase(gh.owner, gh.repo, Number(num), arg(base, tr('Ziel-Branch')))
+    return null
+  },
+  failedChecks: async (sha: string) => {
+    const gh = await githubRepo(needRepo())
+    if (!gh) return []
+    return github.failedChecks(gh.owner, gh.repo, arg(sha, tr('Commit')))
   },
   setGithubToken: async (token: string) => (await github.setToken(String(token ?? '')), null),
   openUrl: async (url: string) => (await openUrl(String(url)), null),

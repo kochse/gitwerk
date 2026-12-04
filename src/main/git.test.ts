@@ -834,3 +834,103 @@ test('parseTrack and parseNumstat', () => {
   const m = parseNumstat('3\t1\ta.txt\0-\t-\tbild.png\0' + '2\t0\t\0alt.txt\0neu.txt\0')
   assert.deepEqual([...m], [['a.txt', [3, 1]], ['neu.txt', [2, 0]]])
 })
+
+describe('next-level features: stacks, buckets, snapshots, 3-way conflict, diff options', () => {
+  test('diff supports context lines and ignoreWhitespace (-w)', async () => {
+    const baseLines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join('\n') + '\n'
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': baseLines } }])
+    await writeFile(join(dir, 'a.txt'), baseLines.replace('line 6', 'line   6'))
+    const normal = await repo.diff({ kind: 'working', path: 'a.txt', staged: false, untracked: false })
+    assert.match(normal, /-line 6/)
+    const noWs = await repo.diff({ kind: 'working', path: 'a.txt', staged: false, untracked: false }, { ignoreWhitespace: true })
+    assert.equal(noWs.trim(), '')
+    const wide = await repo.diff({ kind: 'working', path: 'a.txt', staged: false, untracked: false }, { context: 10 })
+    assert.match(wide, /line 1/)
+    assert.match(wide, /line 12/)
+  })
+
+  test('conflictStages returns base, ours, and theirs from index stages', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'base', files: { 'f.txt': 'original\n' } }])
+    sh(dir, 'switch', '-q', '-c', 'other')
+    await writeFile(join(dir, 'f.txt'), 'from-other\n')
+    sh(dir, 'commit', '-aqm', 'other change')
+    sh(dir, 'switch', '-q', 'main')
+    await writeFile(join(dir, 'f.txt'), 'from-main\n')
+    sh(dir, 'commit', '-aqm', 'main change')
+    await repo.merge('other').catch(() => {})
+    const stages = await repo.conflictStages('f.txt')
+    assert.equal(stages.base, 'original\n')
+    assert.equal(stages.ours, 'from-main\n')
+    assert.equal(stages.theirs, 'from-other\n')
+    assert.match(stages.content, /<<<<<<</)
+  })
+
+  test('commitPaths commits only bucket files and can split into a new branch', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a1\n', 'b.txt': 'b1\n' } }])
+    await writeFile(join(dir, 'a.txt'), 'a2\n')
+    await writeFile(join(dir, 'b.txt'), 'b2\n')
+    await writeFile(join(dir, 'new.txt'), 'hello\n')
+    await repo.commitPaths(['a.txt', 'new.txt'], 'bucket 1')
+    assert.equal(subjects(dir)[0], 'bucket 1')
+    const st = await repo.status()
+    assert.deepEqual(st.unstaged.map((f) => f.path), ['b.txt'])
+    // Split remaining file into its own branch
+    await repo.commitPaths(['b.txt'], 'bucket 2', 'feat/bucket-2')
+    const st2 = await repo.status()
+    assert.equal(st2.branch, 'feat/bucket-2')
+    assert.equal(st2.unstaged.length, 0)
+    assert.equal(subjects(dir)[0], 'bucket 2')
+  })
+
+  test('persistent SnapshotStore + capture/restore recovers discarded edits', async () => {
+    const { SnapshotStore } = await import('./snapshots.ts')
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'v1\n' } }])
+    const store = new SnapshotStore(join(dir, '.snapstore'), dir)
+    await writeFile(join(dir, 'a.txt'), 'important-unsaved-work\n')
+    const data = await repo.captureSnapshotData()
+    assert.ok(data.stashSha)
+    const entry = await store.record({ action: 'Before discard', ...data })
+    // Discard the file
+    await repo.discard({ path: 'a.txt', code: 'M' })
+    assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'v1\n')
+    // Restore from persistent snapshot
+    const loaded = await store.get(entry.id)
+    assert.ok(loaded)
+    await repo.restoreFromSnapshot(loaded!)
+    assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'important-unsaved-work\n')
+  })
+
+  test('branchStacks detects stacked branches and restackStack replays children onto updated parent', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'base.txt': '0\n' } }])
+    sh(dir, 'switch', '-q', '-c', 'feat/part-1')
+    await writeFile(join(dir, 'p1.txt'), '1\n')
+    sh(dir, 'add', '.')
+    sh(dir, 'commit', '-qm', 'part 1')
+
+    sh(dir, 'switch', '-q', '-c', 'feat/part-2')
+    await writeFile(join(dir, 'p2.txt'), '2\n')
+    sh(dir, 'add', '.')
+    sh(dir, 'commit', '-qm', 'part 2')
+
+    // Now advance feat/part-1 so feat/part-2 needs a restack
+    sh(dir, 'switch', '-q', 'feat/part-1')
+    await writeFile(join(dir, 'p1-fix.txt'), '1-fix\n')
+    sh(dir, 'add', '.')
+    sh(dir, 'commit', '-qm', 'part 1 fix')
+
+    const stacks = await repo.branchStacks()
+    assert.equal(stacks.length, 1)
+    assert.equal(stacks[0].base, 'main')
+    assert.deepEqual(stacks[0].branches.map((b) => b.name), ['feat/part-1', 'feat/part-2'])
+    assert.equal(stacks[0].branches[1].needsRestack, true)
+
+    const res = await repo.restackStack(['main', 'feat/part-1', 'feat/part-2'])
+    assert.equal(res.stoppedAt, undefined)
+    assert.deepEqual(res.restacked, ['feat/part-2'])
+
+    const after = await repo.branchStacks()
+    assert.equal(after[0].branches[1].needsRestack, false)
+    assert.equal(after[0].branches[1].behindParent, 0)
+  })
+})
+

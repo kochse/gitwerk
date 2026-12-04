@@ -2,7 +2,7 @@ export type Choice = 'ours' | 'theirs' | 'both' | null
 
 export type Part =
   | { kind: 'text'; text: string }
-  | { kind: 'conflict'; ours: string; theirs: string; oursLabel: string; theirsLabel: string }
+  | { kind: 'conflict'; ours: string; base?: string; theirs: string; oursLabel: string; theirsLabel: string }
 
 /** Splits a file with conflict markers into plain text and conflict blocks. */
 export function parseConflicts(content: string): Part[] {
@@ -20,17 +20,22 @@ export function parseConflicts(content: string): Part[] {
     // find the matching markers; give up (treat as text) if incomplete
     let j = i + 1
     let ours = ''
+    let base = ''
+    let hasBase = false
     let theirs = ''
     let stage: 'ours' | 'base' | 'theirs' = 'ours'
     let end = -1
     for (; j < lines.length; j++) {
       const m = lines[j]
-      if (stage !== 'theirs' && m.startsWith('|||||||')) stage = 'base'
-      else if (stage !== 'theirs' && /^=======\r?\n?$/.test(m)) stage = 'theirs'
+      if (stage !== 'theirs' && m.startsWith('|||||||')) {
+        stage = 'base'
+        hasBase = true
+      } else if (stage !== 'theirs' && /^=======\r?\n?$/.test(m)) stage = 'theirs'
       else if (stage === 'theirs' && m.startsWith('>>>>>>>')) {
         end = j
         break
       } else if (stage === 'ours') ours += m
+      else if (stage === 'base') base += m
       else if (stage === 'theirs') theirs += m
     }
     if (end === -1) {
@@ -43,6 +48,7 @@ export function parseConflicts(content: string): Part[] {
     parts.push({
       kind: 'conflict',
       ours,
+      ...(hasBase ? { base } : {}),
       theirs,
       oursLabel: l.slice(7).trim() || 'HEAD',
       theirsLabel: lines[end].slice(7).trim() || 'eingehend',

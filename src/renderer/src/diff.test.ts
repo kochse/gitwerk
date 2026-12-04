@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { pairLines, parseDiff, sideBySide, wordDiff } from './diff.ts'
+import { detectMovedLines, extractDiffSymbols, pairLines, parseDiff, sideBySide, wordDiff } from './diff.ts'
+import { highlightLine } from './syntax.ts'
 
 test('wordDiff marks only the changed words', () => {
   const [a, b] = wordDiff('const x = 1 + 2', 'const y = 1 + 2')
@@ -26,3 +27,50 @@ test('pairLines and sideBySide line up replaced lines', () => {
     ['H', ' a| a', '-b|+B', '-c|-', ' d| d']
   )
 })
+
+test('detectMovedLines identifies moved code blocks and ignores in-place edits', () => {
+  const diff = [
+    'diff --git a/a.ts b/a.ts',
+    '@@ -1,5 +1,2 @@',
+    '-function helper(x: number) {',
+    '-  return x * 2',
+    '-}',
+    ' const middle = 1',
+    ' const other = 2',
+    '@@ -20,2 +17,5 @@',
+    ' const end = 3',
+    '+function helper(x: number) {',
+    '+  return x * 2',
+    '+}',
+  ].join('\n')
+  const lines = parseDiff(diff)
+  const moved = detectMovedLines(lines)
+  assert.equal(moved.size, 6)
+})
+
+test('extractDiffSymbols extracts functions and classes from diff', () => {
+  const diff = [
+    'diff --git a/a.ts b/a.ts',
+    '@@ -1,2 +1,4 @@ export class Alpha',
+    '+export async function computeTotal(n: number) {',
+    '+  return n + 1',
+    '+}',
+  ].join('\n')
+  const syms = extractDiffSymbols(parseDiff(diff))
+  assert.deepEqual(
+    syms.map((s) => s.name),
+    ['Alpha', 'computeTotal']
+  )
+})
+
+test('highlightLine preserves exact line text and classifies tokens', () => {
+  const line = 'export const count = add(42, "hi") // note'
+  const toks = highlightLine(line, 'demo.ts')
+  assert.equal(toks.map((t) => t.text).join(''), line)
+  assert.ok(toks.some((t) => t.kind === 'kw' && t.text === 'export'))
+  assert.ok(toks.some((t) => t.kind === 'fn' && t.text === 'add'))
+  assert.ok(toks.some((t) => t.kind === 'num' && t.text === '42'))
+  assert.ok(toks.some((t) => t.kind === 'str' && t.text === '"hi"'))
+  assert.ok(toks.some((t) => t.kind === 'com' && t.text === '// note'))
+})
+

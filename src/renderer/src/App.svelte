@@ -45,6 +45,9 @@
   import TextModal from './components/TextModal.svelte'
   import ShortcutsModal from './components/ShortcutsModal.svelte'
   import ReflogModal from './components/ReflogModal.svelte'
+  import SnapshotsModal from './components/SnapshotsModal.svelte'
+  import StackModal from './components/StackModal.svelte'
+  import PrReviewView from './components/PrReviewView.svelte'
   import CompareView from './components/CompareView.svelte'
   import StashView from './components/StashView.svelte'
   import RepoConfigModal from './components/RepoConfigModal.svelte'
@@ -116,6 +119,11 @@
   let split = $state.raw<Extract<AiSplitResult, { commits: SplitCommit[] }> | null>(null)
   let splitting = $state(false)
   let reflogOpen = $state(false)
+  let snapshotsOpen = $state(false)
+  let stacksOpen = $state(false)
+  let prReview = $state<number | null>(null)
+  let diffIgnoreWs = $state(false)
+  let diffContext = $state(3)
   let settings = $state<SettingsSection | null>(null)
   let textOut = $state.raw<{ title: string; text: string; hint?: string } | null>(null)
   let worktrees = $state.raw<Worktree[]>([])
@@ -416,11 +424,14 @@
   $effect(() => {
     file
     fullContext = false
+    diffContext = 3
   })
 
   // Diff of the selected file (reloads for working files when the tree changes)
   $effect(() => {
     const f = file
+    const context = diffContext
+    const ignoreWhitespace = diffIgnoreWs
     if (!f) {
       diff = null
       return
@@ -429,7 +440,7 @@
     const full = fullContext
     let live = true
     diffLoading = true
-    unwrap(api.diff(f.src, full))
+    unwrap(api.diff(f.src, full ? { context: 1000000, ignoreWhitespace } : { context, ignoreWhitespace }))
       .then((d) => live && (diff = d))
       .catch((e) => live && (diff = `\\ ${e.message}`))
       .finally(() => live && (diffLoading = false))
@@ -454,14 +465,15 @@
 
   // Esc closes the diff or conflict editor and returns to the history
   $effect(() => {
-    if (!file && !conflict && !fileView && !compareSpec && stashView === null) return
+    if (!file && !conflict && !fileView && !compareSpec && stashView === null && prReview === null) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !prompt && !menu && !palette && !rebase && !split && !textOut && !prOpen && !reflogOpen && !configOpen && !settings) {
+      if (e.key === 'Escape' && !prompt && !menu && !palette && !rebase && !split && !textOut && !prOpen && !reflogOpen && !snapshotsOpen && !stacksOpen && !configOpen && !settings) {
         file = null
         conflict = null
         fileView = null
         compareSpec = null
         stashView = null
+        prReview = null
       }
     }
     window.addEventListener('keydown', onKey)
@@ -497,13 +509,13 @@
 
   // ⌘K / Ctrl+K: command palette. Arrow keys / j k move through the history or the file list,
   // Enter opens the first file of a commit, S stages or unstages the selected file.
-  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen || configOpen || settings || prOpen || shortcuts))
+  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen || snapshotsOpen || stacksOpen || configOpen || settings || prOpen || shortcuts))
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = isMac ? e.metaKey : e.ctrlKey
       if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        if (!prompt && !rebase && !split && !textOut && !reflogOpen && !configOpen && !settings && !prOpen) palette = !palette
+        if (!prompt && !rebase && !split && !textOut && !reflogOpen && !snapshotsOpen && !stacksOpen && !configOpen && !settings && !prOpen) palette = !palette
         return
       }
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'b' && repo && !modalOpen) {
@@ -1688,6 +1700,8 @@
         { group: A, label: prefs.density === 'compact' ? tr('Normale Zeilenhöhe') : tr('Kompakte Zeilen'), run: () => setPref('density', prefs.density === 'compact' ? 'comfortable' : 'compact') },
         { group: A, label: 'Repository-Einstellungen & Remotes…', hint: 'Autor, Signierung, Remotes', run: () => (configOpen = true) },
         { group: A, label: tr('Zeitmaschine (Reflog)'), hint: tr('verlorene Commits und gelöschte Branches'), run: () => (reflogOpen = true) },
+        { group: A, label: tr('Sicherheitsnetz (Operation-Log)'), hint: tr('persistente Snapshots inkl. Arbeitsverzeichnis'), run: () => (snapshotsOpen = true) },
+        { group: A, label: tr('Stacked Branches'), hint: tr('1-Klick-Restack & Stack-Push'), run: () => (stacksOpen = true) },
         { group: A, label: 'Patch-Datei anwenden (git apply)…', run: () => applyPatchFile(false) },
         { group: A, label: 'Patch-Datei als Commit importieren (git am)…', run: () => applyPatchFile(true) },
         { group: A, label: tr('Rückgängig'), hint: status?.undo ?? tr('nichts'), run: () => status?.undo && undo() },
@@ -2093,6 +2107,8 @@
         compareOn={!!compareSpec}
         ci={gh?.checks && gh.checks.state !== 'none' ? gh.checks : null}
         onCi={(url) => openUrl(url)}
+        onSnapshots={() => (snapshotsOpen = true)}
+        onStacks={() => (stacksOpen = true)}
         {refs}
         {changeCount}
         {tab}
@@ -2118,7 +2134,7 @@
         onAddWorktree={() => addWorktree()}
         onWorktreeMenu={worktreeMenu}
         onUpdateSubmodules={updateSubmodules}
-        onPull={(pr) => openUrl(pr.url)}
+        onPull={(pr) => (prReview = pr.number)}
         onPullMenu={pullMenu}
         {lfs}
         onLfsPull={lfsPull}
@@ -2158,16 +2174,71 @@
           remoteBranches={remoteSet}
           onContext={commitMenu}
           onBranchDrop={branchDrop}
+          onCheckoutBranch={(b) => checkout({ name: b.name, remote: b.remote, current: false, commit: '' })}
         />
         {#if conflict}
           <div class="diff-overlay">
             <ConflictView
               path={conflict}
               load={() => unwrap(api.readFile(conflict!))}
+              loadStages={() => unwrap(api.conflictStages(conflict!))}
               onSave={(content) => run(tr('Speichere…'), () => unwrap(api.saveResolved(conflict!, content)), tr('Konflikt gelöst'))}
               onTake={(side) => resolve(conflict!, side)}
               onClose={() => (conflict = null)}
               onSuggest={() => aiConflict(conflict!)}
+              onSuggestBlock={async (ours, theirs, base) => {
+                try {
+                  const res = await unwrap(api.aiResolveConflictBlock(conflict!, ours, theirs, base))
+                  if ('needKey' in res) {
+                    askAiKey(res.invalid)
+                    return null
+                  }
+                  return res.text
+                } catch (e) {
+                  showError(e, () => {}, tr('KI-Vorschlag'))
+                  return null
+                }
+              }}
+            />
+          </div>
+        {:else if prReview !== null}
+          <div class="diff-overlay">
+            <PrReviewView
+              prNumber={prReview}
+              loadDetails={(n) => unwrap(api.pullDetails(n))}
+              loadFailedChecks={(sha) => unwrap(api.failedChecks(sha))}
+              onAddComment={async (n, body, opts) => {
+                try {
+                  const c = await unwrap(api.addPullComment(n, body, opts))
+                  toast(tr('Kommentar gesendet'), true)
+                  return c
+                } catch (e) {
+                  showError(e, () => {}, tr('Kommentar'))
+                  return null
+                }
+              }}
+              onSubmitReview={async (n, ev, body) =>
+                run(tr('Review senden…'), () => unwrap(api.submitPullReview(n, ev, body)), tr('Review gesendet'))}
+              onDiagnoseCi={async (logs) => {
+                try {
+                  const res = await unwrap(api.aiDiagnoseCi(logs))
+                  if ('needKey' in res) {
+                    askAiKey(res.invalid)
+                    return null
+                  }
+                  return res.text
+                } catch (e) {
+                  showError(e, () => {}, tr('KI-Diagnose'))
+                  return null
+                }
+              }}
+              onCheckoutBranch={(branch) => {
+                const b = refs.branches.find((x) => !x.remote && x.name === branch) ?? refs.branches.find((x) => x.remote && x.name.endsWith('/' + branch))
+                if (b) checkout(b)
+                else run(tr('Checkout…'), () => unwrap(api.checkout(branch, false)), tr('Auf {name} gewechselt', { name: branch }))
+              }}
+              onOpenUrl={openUrl}
+              onClose={() => (prReview = null)}
             />
           </div>
         {:else if compareSpec}
@@ -2242,6 +2313,10 @@
               onEditor={file.key.kind === 'working' ? () => openEditor(file!.key.path) : undefined}
               notes={diffNotes}
               focus={diffNotes.length ? focusLine : null}
+              ignoreWhitespace={diffIgnoreWs}
+              onToggleWhitespace={() => (diffIgnoreWs = !diffIgnoreWs)}
+              contextLines={diffContext}
+              onExpandContext={() => (diffContext = diffContext >= 200 ? 3 : diffContext + 20)}
             />
           </div>
         {/if}
@@ -2268,6 +2343,7 @@
             />
           {/if}
           <ChangesList
+            repoPath={repo.path}
             {status}
             onPush={hasRemote ? pushNow : undefined}
             loadPreview={(f, staged) => unwrap(api.diff({ kind: 'working', path: f.path, staged, untracked: f.code === '?' }))}
@@ -2282,6 +2358,12 @@
             onFileMenu={workingFileMenu}
             onSplit={aiSplit}
             {splitting}
+            onCommitBucket={(paths, msg, newBranch) =>
+              run(
+                tr('Commit…'),
+                () => unwrap(api.commitPaths(paths, msg, newBranch)),
+                newBranch ? tr('Bucket auf Branch „{branch}“ committet', { branch: newBranch }) : tr('Bucket committet')
+              )}
           />
           <CommitBox
             branch={status.branch}
@@ -2374,6 +2456,60 @@
   {/if}
   {#if reflogOpen}
     <ReflogModal {...reflogActions} onClose={() => (reflogOpen = false)} />
+  {/if}
+  {#if snapshotsOpen}
+    <SnapshotsModal
+      load={() => unwrap(api.snapshots())}
+      onCreate={async (label) => {
+        try {
+          const s = await unwrap(api.createSnapshot(label))
+          toast(tr('Snapshot erstellt'), true)
+          return s
+        } catch (e) {
+          showError(e, () => {}, tr('Snapshot'))
+          return null
+        }
+      }}
+      onRestore={async (entry) => {
+        const ok = await api.confirm(
+          tr('Snapshot „{action}“ wiederherstellen?', { action: entry.action }),
+          tr('Aktueller Zustand wird zuvor automatisch als eigener Snapshot gesichert.'),
+          tr('Wiederherstellen')
+        )
+        if (ok) await run(tr('Wiederherstellen…'), () => unwrap(api.restoreSnapshot(entry.id)), tr('Snapshot wiederhergestellt'))
+      }}
+      onClose={() => (snapshotsOpen = false)}
+    />
+  {/if}
+  {#if stacksOpen}
+    <StackModal
+      load={() => unwrap(api.branchStacks())}
+      pulls={gh?.pulls ?? []}
+      onCheckout={(branch) => run(tr('Checkout…'), () => unwrap(api.checkout(branch, false)), tr('Auf {name} gewechselt', { name: branch }))}
+      onRestack={async (branches) => {
+        await run(tr('Restack…'), async () => {
+          const res = await unwrap(api.restackStack(branches))
+          if (res.stoppedAt) {
+            toast(tr('Konflikt beim Restack von „{branch}“ – bitte in „Änderungen“ lösen', { branch: res.stoppedAt }))
+          } else if (res.restacked.length === 0) {
+            toast(tr('Stack ist bereits aktuell'), true)
+          } else {
+            toast(tr('{n} Branches neu gestapelt', { n: res.restacked.length }), true)
+          }
+        })
+      }}
+      onPushStack={async (branches) => { await run(tr('Stack pushen…'), () => unwrap(api.pushStack(branches)), tr('Stack gepusht')) }}
+      onCreateOnStack={(parent) =>
+        (prompt = {
+          title: tr('Neuer Branch auf {name}', { name: parent }),
+          placeholder: tr('z. B. feat/teil-2'),
+          okLabel: tr('Erstellen'),
+          checkbox: tr('Direkt auschecken'),
+          onSubmit: (name, co) => run(tr('Branch…'), () => unwrap(api.createBranch(name, co, parent)), tr('Branch {name} erstellt', { name })),
+        })}
+      onSyncPrBase={async (num, base) => { await run(tr('PR aktualisieren…'), async () => (await unwrap(api.updatePullBase(num, base)), loadGithub()), tr('PR-Base auf {base} gesetzt', { base })) }}
+      onClose={() => (stacksOpen = false)}
+    />
   {/if}
   {#if prOpen && current}
     <PrModal

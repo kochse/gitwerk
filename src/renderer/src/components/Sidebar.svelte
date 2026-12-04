@@ -17,6 +17,8 @@
     /** CI of HEAD (GitHub) */
     ci: ChecksInfo | null
     onCi: (url: string) => void
+    onSnapshots: () => void
+    onStacks: () => void
     onCheckout: (b: BranchInfo) => void
     onNewBranch: () => void
     onMerge: (b: BranchInfo) => void
@@ -71,12 +73,6 @@
     </div>
     <div class="item nav" class:active={p.tab === 'commit' && p.historyOn} onclick={p.onHistory} title={tr('Verlauf und Commit-Details')}>
       <span class="ico">≡</span>{tr('Verlauf')}
-    </div>
-    <div class="item nav" class:active={p.compareOn} onclick={(e) => p.onCompare(e)} title={tr('Aktuellen Branch mit einem anderen vergleichen')}>
-      <span class="ico">⇄</span>{tr('Vergleichen')}
-    </div>
-    <div class="item nav" onclick={p.onReflog} title={tr('Reflog: verlorene Commits und gelöschte Branches zurückholen')}>
-      <span class="ico">⟲</span>{tr('Zeitmaschine')}
     </div>
   </nav>
 
