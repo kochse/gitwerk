@@ -26,12 +26,14 @@ test('bisect: start from the context menu, mark commits, find the first bad one'
   await expect(bar).toContainText('Teste den ausgecheckten Commit')
 
   // the "bug" came with Schritt 6
-  for (let i = 0; i < 6; i++) {
-    if (await bar.getByText('Erster schlechter Commit').isVisible()) break
+  const found = () => git(repo, 'bisect', 'log').includes('first bad commit')
+  for (let i = 0; i < 6 && !found(); i++) {
     const n = Number(git(repo, 'show', 'HEAD:n.txt').trim() || 0)
     const before = git(repo, 'rev-parse', 'HEAD')
     await bar.getByRole('button', { name: n >= 6 ? '✕ Schlecht' : '✓ Gut' }).click()
-    await expect.poll(() => git(repo, 'rev-parse', 'HEAD') !== before || git(repo, 'bisect', 'log').includes('first bad commit')).toBe(true)
+    await expect.poll(() => git(repo, 'rev-parse', 'HEAD') !== before || found()).toBe(true)
+    // wait for the bar to show the new state before the next click
+    if (!found()) await expect(bar.getByRole('button', { name: '✓ Gut' })).toBeEnabled()
   }
   await expect(bar).toContainText('Erster schlechter Commit')
   await expect(bar).toContainText('Schritt 6')

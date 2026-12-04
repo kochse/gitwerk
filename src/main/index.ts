@@ -9,7 +9,7 @@ import * as github from './github'
 import { CHANNEL, type GitMethod, type ThemeMode } from '../shared/rpc'
 import { buildHunkPatch, itemIds, parsePatch, type FilePatch } from '../shared/patch'
 import { explainError } from '../shared/errors'
-import { setLocale } from '../shared/i18n'
+import { setLocale, tr } from '../shared/i18n'
 import type {
   AppSettings,
   DiffSource,
@@ -96,12 +96,12 @@ function failure(e: unknown): Result<never> {
 /** Rejects user input that git would read as an option. */
 function arg(value: string, what: string): string {
   const v = String(value ?? '').trim()
-  if (!v || v.startsWith('-')) throw new Error(`Ungültiger ${what}: "${value}"`)
+  if (!v || v.startsWith('-')) throw new Error(tr('Ungültiger {what}: "{value}"', { what, value }))
   return v
 }
 
 function needRepo(): Repo {
-  if (!repo) throw new Error('Kein Repository geöffnet.')
+  if (!repo) throw new Error(tr('Kein Repository geöffnet.'))
   return repo
 }
 
@@ -149,7 +149,7 @@ function saveTabs() {
 async function conflictError(r: Repo, e: unknown): Promise<unknown> {
   const op = await r.operation().catch(() => null)
   if (!op) return e
-  return new Error('Konflikte gefunden. Löse sie in der Liste „Konflikte“ und klicke dann „Fortsetzen“ – oder brich ab.')
+  return new Error(tr('Konflikte gefunden. Löse sie in der Liste „Konflikte“ und klicke dann „Fortsetzen“ – oder brich ab.'))
 }
 
 /** Runs an action that returns how to undo it, and remembers that. */
@@ -180,12 +180,12 @@ async function moveBack(r: Repo, before: Snap): Promise<UndoFn | null> {
 async function undo(): Promise<string> {
   const r = needRepo()
   const e = undoStack.at(-1)
-  if (!e) throw new Error('Nichts zum Rückgängigmachen.')
-  if (await r.operation()) throw new Error('Erst den laufenden Merge/Rebase abschließen oder abbrechen.')
+  if (!e) throw new Error(tr('Nichts zum Rückgängigmachen.'))
+  if (await r.operation()) throw new Error(tr('Erst den laufenden Merge/Rebase abschließen oder abbrechen.'))
   const now = await r.snap()
   if (now.head !== e.after.head || now.branch !== e.after.branch) {
     undoStack = []
-    throw new Error('Das Repository wurde seitdem verändert – „Rückgängig“ ist nicht mehr möglich.')
+    throw new Error(tr('Das Repository wurde seitdem verändert – „Rückgängig“ ist nicht mehr möglich.'))
   }
   await e.run(r)
   undoStack.pop()
@@ -251,7 +251,7 @@ async function closeTab(path: string): Promise<Tabs> {
 let remoteAbort: AbortController | null = null
 
 async function remote<T>(label: string, quiet: boolean, fn: (o: RemoteOpts) => Promise<T>): Promise<T> {
-  if (remoteAbort) throw new Error('Es läuft bereits eine Netzwerkaktion.')
+  if (remoteAbort) throw new Error(tr('Es läuft bereits eine Netzwerkaktion.'))
   const ac = new AbortController()
   remoteAbort = ac
   const send = (p: RemoteProgress) => !quiet && win?.webContents.send(CHANNEL.progress, p)
@@ -259,7 +259,7 @@ async function remote<T>(label: string, quiet: boolean, fn: (o: RemoteOpts) => P
   try {
     return await fn({ signal: ac.signal, onProgress: quiet ? undefined : (stage, percent) => send({ label, stage, percent }) })
   } catch (e) {
-    if (ac.signal.aborted) throw new Error(`${label} abgebrochen.`)
+    if (ac.signal.aborted) throw new Error(tr('{label} abgebrochen.', { label }))
     throw e
   } finally {
     remoteAbort = null
@@ -283,22 +283,22 @@ async function splitFiles(r: Repo) {
 
 async function applySplit(commits: SplitCommit[]) {
   const r = needRepo()
-  if (!splitPlan) throw new Error('Kein Vorschlag vorhanden.')
+  if (!splitPlan) throw new Error(tr('Kein Vorschlag vorhanden.'))
   const now = await splitFiles(r)
   if (now.diff !== splitPlan.diff || now.untracked.join('\0') !== splitPlan.untracked.join('\0'))
-    throw new Error('Die Änderungen haben sich seit dem Vorschlag geändert – bitte neu aufteilen lassen.')
+    throw new Error(tr('Die Änderungen haben sich seit dem Vorschlag geändert – bitte neu aufteilen lassen.'))
   const ids = new Map(itemIds(now.files).map((i) => [i.id, i]))
   const used = new Set<string>()
   for (const c of commits) {
-    if (!String(c.summary ?? '').trim()) throw new Error('Jeder Commit braucht eine Zusammenfassung.')
+    if (!String(c.summary ?? '').trim()) throw new Error(tr('Jeder Commit braucht eine Zusammenfassung.'))
     for (const id of c.items) {
-      if (!ids.has(id) || used.has(id)) throw new Error(`Ungültige Zuordnung: ${id}`)
+      if (!ids.has(id) || used.has(id)) throw new Error(tr('Ungültige Zuordnung: {id}', { id }))
       used.add(id)
     }
   }
   const files = now.files
   splitPlan = null
-  return record(commits.length === 1 ? 'Commit' : `${commits.length} Commits`, async (r, before) => {
+  return record(commits.length === 1 ? tr('Commit') : tr('{n} Commits', { n: commits.length }), async (r, before) => {
     await r.unstageAll()
     for (const c of commits) {
       const whole: string[] = []
@@ -351,25 +351,25 @@ async function githubInfo(): Promise<GitHubInfo | null> {
 
 function openUrl(url: string) {
   // only web pages, and only GitHub, so a crafted link cannot start other programs
-  if (!/^https:\/\/github\.com\//.test(url)) throw new Error('Nur GitHub-Links werden geöffnet.')
+  if (!/^https:\/\/github\.com\//.test(url)) throw new Error(tr('Nur GitHub-Links werden geöffnet.'))
   return shell.openExternal(url)
 }
 
 /** Checks a diff source from the window before git sees it. */
 function checkSource(src: DiffSource): DiffSource {
-  if (!src || typeof src !== 'object') throw new Error('Ungültige Quelle.')
-  const path = arg(src.path, 'Pfad')
-  if (src.kind === 'commit') return { kind: 'commit', hash: arg(src.hash, 'Commit'), path }
-  if (src.kind === 'range') return { kind: 'range', from: arg(src.from, 'Commit'), to: arg(src.to, 'Commit'), path }
+  if (!src || typeof src !== 'object') throw new Error(tr('Ungültige Quelle.'))
+  const path = arg(src.path, tr('Pfad'))
+  if (src.kind === 'commit') return { kind: 'commit', hash: arg(src.hash, tr('Commit')), path }
+  if (src.kind === 'range') return { kind: 'range', from: arg(src.from, tr('Commit')), to: arg(src.to, tr('Commit')), path }
   if (src.kind === 'stash') return { kind: 'stash', index: Number(src.index) || 0, path }
   if (src.kind === 'compare') return { kind: 'compare', from: arg(src.from, 'Ref'), to: arg(src.to, 'Ref'), threeDot: !!src.threeDot, path }
   if (src.kind === 'working') return { kind: 'working', path, staged: !!src.staged, untracked: !!src.untracked }
-  throw new Error('Ungültige Quelle.')
+  throw new Error(tr('Ungültige Quelle.'))
 }
 
 function commitList(hashes: string[]): string[] {
-  if (!Array.isArray(hashes) || hashes.length === 0) throw new Error('Keine Commits angegeben.')
-  return hashes.slice(0, 500).map((h) => arg(h, 'Commit'))
+  if (!Array.isArray(hashes) || hashes.length === 0) throw new Error(tr('Keine Commits angegeben.'))
+  return hashes.slice(0, 500).map((h) => arg(h, tr('Commit')))
 }
 
 // ---- explanations (AI) ---------------------------------------------------------------
@@ -402,16 +402,16 @@ async function explainSpec(spec: ExplainSpec) {
     return explainGitError({ message: String(spec.message ?? ''), action: String(spec.action ?? ''), state })
   }
   if (spec?.kind === 'commit') {
-    const hash = arg(spec.hash, 'Commit')
+    const hash = arg(spec.hash, tr('Commit'))
     const [t, pr] = await Promise.all([r.commitText(hash), pullText(r, hash)])
     return explain({ kind: 'commit', context: '', message: `${t.message}\n${t.stat}`, diff: t.diff, pr })
   }
   if (spec?.kind === 'line') {
-    const path = arg(spec.path, 'Pfad')
-    const hash = arg(spec.hash, 'Commit')
+    const path = arg(spec.path, tr('Pfad'))
+    const hash = arg(spec.hash, tr('Commit'))
     const line = Math.max(1, Math.floor(Number(spec.line) || 1))
     const [text, t, pr] = await Promise.all([
-      r.fileText(path, spec.rev ? arg(spec.rev, 'Commit') : undefined).catch(() => ''),
+      r.fileText(path, spec.rev ? arg(spec.rev, tr('Commit')) : undefined).catch(() => ''),
       r.commitText(hash, path),
       pullText(r, hash),
     ])
@@ -423,7 +423,7 @@ async function explainSpec(spec: ExplainSpec) {
       .join('\n')
     return explain({ kind: 'code', context: `${path}\n${context}`, message: t.message, diff: t.diff, pr })
   }
-  throw new Error('Ungültige Anfrage.')
+  throw new Error(tr('Ungültige Anfrage.'))
 }
 
 // ---- creating pull requests ------------------------------------------------------------
@@ -431,19 +431,19 @@ async function explainSpec(spec: ExplainSpec) {
 async function createPullRequest(pr: NewPullRequest) {
   const r = needRepo()
   const gh = await githubRepo(r)
-  if (!gh) throw new Error('Kein GitHub-Remote (origin) gefunden.')
+  if (!gh) throw new Error(tr('Kein GitHub-Remote (origin) gefunden.'))
   const title = String(pr?.title ?? '').trim()
-  if (!title) throw new Error('Der Pull Request braucht einen Titel.')
-  const base = arg(pr?.base, 'Ziel-Branch')
+  if (!title) throw new Error(tr('Der Pull Request braucht einen Titel.'))
+  const base = arg(pr?.base, tr('Ziel-Branch'))
   let s = await r.status()
-  if (!s.branch || s.detached) throw new Error('Erst einen Branch auschecken.')
+  if (!s.branch || s.detached) throw new Error(tr('Erst einen Branch auschecken.'))
   if (!s.tracking || s.ahead > 0) {
     // the branch has to be on GitHub first
-    await remote('Push', false, (o) => r.push(o))
+    await remote(tr('Push'), false, (o) => r.push(o))
     s = await r.status()
   }
   const head = s.tracking ? s.tracking.replace(/^[^/]+\//, '') : s.branch!
-  if (head === base) throw new Error('Quell- und Ziel-Branch sind gleich.')
+  if (head === base) throw new Error(tr('Quell- und Ziel-Branch sind gleich.'))
   return github.createPull(gh.owner, gh.repo, { title, body: String(pr?.body ?? ''), head, base, draft: !!pr?.draft })
 }
 
@@ -468,7 +468,7 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     const u = arg(url, 'URL')
     const dir = await chooseFolder()
     if (!dir) return null
-    const r = await remote('Klonen', false, (o) => Repo.clone(u, dir, o))
+    const r = await remote(tr('Klonen'), false, (o) => Repo.clone(u, dir, o))
     await setRepo(r)
     return r.info
   },
@@ -487,18 +487,18 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   },
   refs: () => needRepo().refs(),
   diff: (src: DiffSource) => needRepo().diff(checkSource(src)),
-  commitDetails: (hash: string) => needRepo().commitDetails(arg(hash, 'Commit')),
+  commitDetails: (hash: string) => needRepo().commitDetails(arg(hash, tr('Commit'))),
   stage: async (paths: string[]) => (await needRepo().stage(paths), null),
   unstage: async (paths: string[]) => (await needRepo().unstage(paths), null),
   discard: async (f: FileChange) => (await needRepo().discard(f), null),
   applyPatch: async (patch: string, mode: PatchMode) => {
-    if (!['stage', 'unstage', 'discard'].includes(mode)) throw new Error(`Ungültiger Modus: ${mode}`)
+    if (!['stage', 'unstage', 'discard'].includes(mode)) throw new Error(tr('Ungültiger Modus: {mode}', { mode }))
     await needRepo().applyPatch(String(patch), mode)
     return null
   },
   commit: (msg: string, amend: boolean, sign?: boolean) => {
-    if (!String(msg ?? '').trim()) throw new Error('Die Commit-Nachricht ist leer.')
-    return record(amend ? 'Amend' : 'Commit', async (r, before) => {
+    if (!String(msg ?? '').trim()) throw new Error(tr('Die Commit-Nachricht ist leer.'))
+    return record(amend ? tr('Amend') : tr('Commit'), async (r, before) => {
       await r.commit(msg, !!amend, !!sign)
       const old = before.head
       return old ? (r) => r.reset(old, 'soft') : null
@@ -507,47 +507,47 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   lastMessage: () => needRepo().lastMessage(),
 
   checkout: (name: string, remote: boolean) =>
-    record('Checkout', async (r, before) => {
-      await r.checkout(arg(name, 'Branch'), !!remote)
+    record(tr('Checkout'), async (r, before) => {
+      await r.checkout(arg(name, tr('Branch')), !!remote)
       return (r) => r.restore(before)
     }),
   checkoutCommit: (hash: string) =>
-    record('Checkout', async (r, before) => {
-      await r.checkoutCommit(arg(hash, 'Commit'))
+    record(tr('Checkout'), async (r, before) => {
+      await r.checkoutCommit(arg(hash, tr('Commit')))
       return (r) => r.restore(before)
     }),
   createBranch: (name: string, co: boolean, at?: string) =>
-    record(`Branch ${name} erstellen`, async (r, before) => {
-      const n = arg(name, 'Branch-Name')
-      await r.createBranchAt(n, at ? arg(at, 'Commit') : 'HEAD', !!co)
+    record(tr('Branch {name} erstellen', { name }), async (r, before) => {
+      const n = arg(name, tr('Branch-Name'))
+      await r.createBranchAt(n, at ? arg(at, tr('Commit')) : 'HEAD', !!co)
       return async (r) => {
         if (co) await r.restore(before)
         await r.forceDeleteBranch(n)
       }
     }),
   deleteBranch: (name: string) =>
-    record(`Branch ${name} löschen`, async (r) => {
-      const n = arg(name, 'Branch')
+    record(tr('Branch {name} löschen', { name }), async (r) => {
+      const n = arg(name, tr('Branch'))
       const sha = await r.refSha(`refs/heads/${n}`)
       await r.deleteBranch(n)
       return (r) => r.createBranchAt(n, sha, false)
     }),
   renameBranch: (from: string, to: string) =>
-    record('Umbenennen', async (r) => {
-      const a = arg(from, 'Branch')
-      const b = arg(to, 'Branch-Name')
+    record(tr('Umbenennen'), async (r) => {
+      const a = arg(from, tr('Branch'))
+      const b = arg(to, tr('Branch-Name'))
       await r.renameBranch(a, b)
       return (r) => r.renameBranch(b, a)
     }),
   createTag: (name: string, at: string, message: string) =>
-    record(`Tag ${name} erstellen`, async (r) => {
-      const n = arg(name, 'Tag-Name')
-      await r.createTag(n, arg(at, 'Commit'), String(message ?? '').trim())
+    record(tr('Tag {name} erstellen', { name }), async (r) => {
+      const n = arg(name, tr('Tag-Name'))
+      await r.createTag(n, arg(at, tr('Commit')), String(message ?? '').trim())
       return (r) => r.deleteTag(n)
     }),
   deleteTag: (name: string) =>
-    record(`Tag ${name} löschen`, async (r) => {
-      const n = arg(name, 'Tag')
+    record(tr('Tag {name} löschen', { name }), async (r) => {
+      const n = arg(name, tr('Tag'))
       const sha = await r.refSha(`refs/tags/${n}`)
       await r.deleteTag(n)
       return (r) => r.setRef(`refs/tags/${n}`, sha)
@@ -555,18 +555,18 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
 
   merge: (name: string, mode?: MergeMode) => {
     const m: MergeMode = mode === 'no-ff' || mode === 'squash' ? mode : 'default'
-    return record(m === 'squash' ? 'Squash-Merge' : 'Merge', async (r, before) => {
-      await r.merge(arg(name, 'Branch'), m)
+    return record(m === 'squash' ? 'Squash-Merge' : tr('Merge'), async (r, before) => {
+      await r.merge(arg(name, tr('Branch')), m)
       return m === 'squash' ? null : moveBack(r, before)
     })
   },
-  cherryPick: (hash: string) => record('Cherry-Pick', async (r, before) => (await r.cherryPick(arg(hash, 'Commit')), moveBack(r, before))),
-  revert: (hash: string) => record('Revert', async (r, before) => (await r.revert(arg(hash, 'Commit')), moveBack(r, before))),
-  rebase: (onto: string) => record('Rebase', async (r, before) => (await r.rebase(arg(onto, 'Branch')), moveBack(r, before))),
+  cherryPick: (hash: string) => record(tr('Cherry-Pick'), async (r, before) => (await r.cherryPick(arg(hash, tr('Commit'))), moveBack(r, before))),
+  revert: (hash: string) => record(tr('Revert'), async (r, before) => (await r.revert(arg(hash, tr('Commit'))), moveBack(r, before))),
+  rebase: (onto: string) => record(tr('Rebase'), async (r, before) => (await r.rebase(arg(onto, tr('Branch'))), moveBack(r, before))),
   reset: (hash: string, mode: ResetMode) =>
-    record(`Reset (${mode})`, async (r, before) => {
-      if (!['soft', 'mixed', 'hard'].includes(mode)) throw new Error(`Ungültiger Modus: ${mode}`)
-      await r.reset(arg(hash, 'Commit'), mode)
+    record(tr('Reset ({mode})', { mode }), async (r, before) => {
+      if (!['soft', 'mixed', 'hard'].includes(mode)) throw new Error(tr('Ungültiger Modus: {mode}', { mode }))
+      await r.reset(arg(hash, tr('Commit')), mode)
       const old = before.head
       // After a hard reset the discarded changes are gone; --keep refuses to overwrite new ones.
       return old ? (r) => r.reset(old, mode === 'hard' ? 'keep' : mode) : null
@@ -575,10 +575,10 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   // returns to the branch that was checked out before.
   mergeInto: (source: string, target: string, mode?: MergeMode) => {
     const m: MergeMode = mode === 'no-ff' || mode === 'squash' ? mode : 'default'
-    return record(m === 'squash' ? 'Squash-Merge' : 'Merge', async (r, before) => {
-      const t = arg(target, 'Branch')
+    return record(m === 'squash' ? 'Squash-Merge' : tr('Merge'), async (r, before) => {
+      const t = arg(target, tr('Branch'))
       const old = await r.refSha(`refs/heads/${t}`)
-      await r.mergeInto(arg(source, 'Branch'), t, m)
+      await r.mergeInto(arg(source, tr('Branch')), t, m)
       if (m === 'squash') return null
       return async (r) => {
         await r.reset(old, 'keep')
@@ -588,20 +588,20 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   },
   reflog: () => needRepo().reflog(),
   cherryPickTo: (hash: string, target: string) =>
-    record('Cherry-Pick', async (r, before) => {
-      const t = arg(target, 'Branch')
+    record(tr('Cherry-Pick'), async (r, before) => {
+      const t = arg(target, tr('Branch'))
       const old = await r.refSha(`refs/heads/${t}`)
-      await r.cherryPickTo(arg(hash, 'Commit'), t)
+      await r.cherryPickTo(arg(hash, tr('Commit')), t)
       return async (r) => {
         await r.reset(old, 'keep')
         await r.restore(before)
       }
     }),
   rebaseOnto: (branch: string, onto: string) =>
-    record('Rebase', async (r, before) => {
-      const b = arg(branch, 'Branch')
+    record(tr('Rebase'), async (r, before) => {
+      const b = arg(branch, tr('Branch'))
       const old = await r.refSha(`refs/heads/${b}`)
-      await r.rebase(arg(onto, 'Branch'), b)
+      await r.rebase(arg(onto, tr('Branch')), b)
       return async (r) => {
         await r.reset(old, 'keep')
         await r.restore(before)
@@ -619,18 +619,18 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     return null
   },
   resolveConflict: async (path: string, side: 'ours' | 'theirs') => {
-    if (side !== 'ours' && side !== 'theirs') throw new Error(`Ungültige Seite: ${side}`)
-    await needRepo().resolveConflict(arg(path, 'Pfad'), side)
+    if (side !== 'ours' && side !== 'theirs') throw new Error(tr('Ungültige Seite: {side}', { side }))
+    await needRepo().resolveConflict(arg(path, tr('Pfad')), side)
     return null
   },
-  readFile: (path: string) => needRepo().readWorkFile(arg(path, 'Pfad')),
-  saveResolved: async (path: string, content: string) => (await needRepo().saveResolved(arg(path, 'Pfad'), String(content)), null),
+  readFile: (path: string) => needRepo().readWorkFile(arg(path, tr('Pfad'))),
+  saveResolved: async (path: string, content: string) => (await needRepo().saveResolved(arg(path, tr('Pfad')), String(content)), null),
 
   undo: () => undo(),
   aiCommitMessage: async (amend: boolean) => {
     const r = needRepo()
     const [{ stat, diff }, recent, { branch }] = await Promise.all([r.commitPreview(!!amend), r.recentSubjects(15), r.snap()])
-    if (!diff.trim()) throw new Error('Keine gestagten Änderungen – erst Dateien stagen.')
+    if (!diff.trim()) throw new Error(tr('Keine gestagten Änderungen – erst Dateien stagen.'))
     return generateCommitMessage({ branch, recent, stat, diff })
   },
   setAiKey: async (key: string) => (await setStoredKey(String(key ?? '')), null),
@@ -638,69 +638,69 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
 
   fetch: async (quiet?: boolean) => {
     const r = needRepo()
-    await remote('Fetch', !!quiet, (o) => r.fetch(o))
+    await remote(tr('Fetch'), !!quiet, (o) => r.fetch(o))
     return null
   },
   pull: (mode?: PullMode) => {
     const m: PullMode = mode === 'rebase' || mode === 'merge' ? mode : 'ff'
-    return record('Pull', async (r, before) => {
-      await remote('Pull', false, (o) => r.pull(o, m))
+    return record(tr('Pull'), async (r, before) => {
+      await remote(tr('Pull'), false, (o) => r.pull(o, m))
       return moveBack(r, before)
     })
   },
   push: async (force?: boolean) => {
     const r = needRepo()
-    await remote(force ? 'Force-Push' : 'Push', false, (o) => r.push(o, !!force))
+    await remote(force ? tr('Force-Push') : tr('Push'), false, (o) => r.push(o, !!force))
     return null
   },
   pushTags: async (name: string | null) => {
     const r = needRepo()
-    const n = name === null || name === undefined ? null : arg(name, 'Tag')
-    await remote(n ? `Tag ${n} pushen` : 'Tags pushen', false, (o) => r.pushTags(n, o))
+    const n = name === null || name === undefined ? null : arg(name, tr('Tag'))
+    await remote(n ? tr('Tag {n} pushen', { n }) : tr('Tags pushen'), false, (o) => r.pushTags(n, o))
     return null
   },
   deleteRemoteTag: async (name: string) => {
     const r = needRepo()
-    const n = arg(name, 'Tag')
-    await remote(`Tag ${n} auf dem Remote löschen`, false, (o) => r.deleteRemoteTag(n, o))
+    const n = arg(name, tr('Tag'))
+    await remote(tr('Tag {n} auf dem Remote löschen', { n }), false, (o) => r.deleteRemoteTag(n, o))
     return null
   },
   deleteRemoteBranch: async (name: string) => {
     const r = needRepo()
-    const n = arg(name, 'Branch')
-    await remote(`${n} löschen`, false, (o) => r.deleteRemoteBranch(n, o))
+    const n = arg(name, tr('Branch'))
+    await remote(tr('{n} löschen', { n }), false, (o) => r.deleteRemoteBranch(n, o))
     return null
   },
   cancelRemote: async () => (remoteAbort?.abort(), null),
 
-  fileLog: (path: string) => needRepo().fileLog(arg(path, 'Pfad')),
-  blame: (path: string, rev?: string) => needRepo().blame(arg(path, 'Pfad'), rev ? arg(rev, 'Commit') : undefined),
-  rebasePlan: (from: string) => needRepo().rebasePlan(arg(from, 'Commit')),
+  fileLog: (path: string) => needRepo().fileLog(arg(path, tr('Pfad'))),
+  blame: (path: string, rev?: string) => needRepo().blame(arg(path, tr('Pfad')), rev ? arg(rev, tr('Commit')) : undefined),
+  rebasePlan: (from: string) => needRepo().rebasePlan(arg(from, tr('Commit'))),
   interactiveRebase: (from: string, steps: RebaseStep[]) =>
-    record('Interaktiver Rebase', async (r, before) => {
-      if (!Array.isArray(steps)) throw new Error('Ungültige Schritte.')
-      const clean = steps.map((s) => ({ hash: arg(s.hash, 'Commit'), action: s.action, message: s.message }))
-      await r.interactiveRebase(arg(from, 'Commit'), clean)
+    record(tr('Interaktiver Rebase'), async (r, before) => {
+      if (!Array.isArray(steps)) throw new Error(tr('Ungültige Schritte.'))
+      const clean = steps.map((s) => ({ hash: arg(s.hash, tr('Commit')), action: s.action, message: s.message }))
+      await r.interactiveRebase(arg(from, tr('Commit')), clean)
       return moveBack(r, before)
     }),
 
   worktrees: () => needRepo().worktrees(),
   addWorktree: async (path: string, branch: string, create: boolean) => {
-    await needRepo().addWorktree(arg(path, 'Pfad'), arg(branch, 'Branch'), !!create)
+    await needRepo().addWorktree(arg(path, tr('Pfad')), arg(branch, tr('Branch')), !!create)
     return null
   },
-  removeWorktree: async (path: string) => (await needRepo().removeWorktree(arg(path, 'Pfad')), null),
+  removeWorktree: async (path: string) => (await needRepo().removeWorktree(arg(path, tr('Pfad'))), null),
   submodules: () => needRepo().submodules(),
   updateSubmodules: async () => {
     const r = needRepo()
-    await remote('Submodule aktualisieren', false, (o) => r.updateSubmodules(o))
+    await remote(tr('Submodule aktualisieren'), false, (o) => r.updateSubmodules(o))
     return null
   },
 
   aiSplit: async () => {
     const r = needRepo()
     const plan = await splitFiles(r)
-    if (plan.files.length === 0) throw new Error('Keine Änderungen zum Aufteilen.')
+    if (plan.files.length === 0) throw new Error(tr('Keine Änderungen zum Aufteilen.'))
     const items = itemIds(plan.files).map(({ id, file, hunk }) => {
       const f = plan.files[file]
       const text = hunk === null ? (f.hunks.length ? [...f.header, ...f.hunks.flat()].join('\n') : `(${f.kind} file)`) : f.hunks[hunk].join('\n')
@@ -711,39 +711,39 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     return res
   },
   applySplit: (commits: SplitCommit[]) => {
-    if (!Array.isArray(commits) || commits.length === 0) throw new Error('Keine Commits angegeben.')
+    if (!Array.isArray(commits) || commits.length === 0) throw new Error(tr('Keine Commits angegeben.'))
     return applySplit(commits)
   },
   aiResolveConflict: async (path: string) => {
     const r = needRepo()
-    const p = arg(path, 'Pfad')
+    const p = arg(path, tr('Pfad'))
     const [content, ours, theirs] = await Promise.all([r.readWorkFile(p), r.sideSummary('ours'), r.sideSummary('theirs')])
     return resolveConflict({ path: p, content, ours, theirs })
   },
   aiSummarize: async (spec: SummarySpec) => {
     const r = needRepo()
     if (spec?.kind === 'since') {
-      const from = arg(spec.from, 'Commit')
+      const from = arg(spec.from, tr('Commit'))
       const parent = await r.refSha(`${from}^`).catch(() => null)
       const t = await r.rangeText(parent, 'HEAD')
-      return summarize({ what: `${from.slice(0, 7)} bis HEAD`, ...t })
+      return summarize({ what: tr('{p0} bis HEAD', { p0: from.slice(0, 7) }), ...t })
     }
     if (spec?.kind === 'branch') {
-      const b = arg(spec.branch, 'Branch')
+      const b = arg(spec.branch, tr('Branch'))
       const def = await r.defaultBranch()
-      if (!def) throw new Error('Kein Standard-Branch (main/master) gefunden.')
+      if (!def) throw new Error(tr('Kein Standard-Branch (main/master) gefunden.'))
       const base = await r.mergeBase(def, b)
       const t = await r.rangeText(base, b)
-      if (!t.log.trim()) throw new Error(`„${b}“ hat keine eigenen Commits gegenüber ${def}.`)
-      return summarize({ what: `Branch ${b} gegenüber ${def}`, ...t })
+      if (!t.log.trim()) throw new Error(tr('„{b}“ hat keine eigenen Commits gegenüber {def}.', { b, def }))
+      return summarize({ what: tr('Branch {b} gegenüber {def}', { b, def }), ...t })
     }
-    throw new Error('Ungültiger Bereich.')
+    throw new Error(tr('Ungültiger Bereich.'))
   },
 
   github: () => githubInfo(),
   githubChecks: async (sha: string) => {
     const gh = await githubRepo(needRepo())
-    return gh ? github.checks(gh.owner, gh.repo, arg(sha, 'Commit')) : null
+    return gh ? github.checks(gh.owner, gh.repo, arg(sha, tr('Commit'))) : null
   },
   setGithubToken: async (token: string) => (await github.setToken(String(token ?? '')), null),
   openUrl: async (url: string) => (await openUrl(String(url)), null),
@@ -755,13 +755,13 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   setGitIdentity: async (name: string, email: string) => (await setGlobalIdentity(String(name ?? ''), String(email ?? '')), null),
   openInEditor: async (path?: string) => {
     const r = needRepo()
-    await openInEditor(tools, r.fullPath(path ? arg(path, 'Pfad') : undefined), r.info.path)
+    await openInEditor(tools, r.fullPath(path ? arg(path, tr('Pfad')) : undefined), r.info.path)
     return null
   },
   openTerminal: async () => (await openTerminal(tools, needRepo().info.path), null),
   showInFolder: async (path?: string) => {
     const r = needRepo()
-    await showInFolder(r.fullPath(path ? arg(path, 'Pfad') : undefined), !!path)
+    await showInFolder(r.fullPath(path ? arg(path, tr('Pfad')) : undefined), !!path)
     return null
   },
   setTools: async (t: ToolSettings) => {
@@ -778,32 +778,32 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   },
   ignore: async (pattern: string) => (await needRepo().ignore(String(pattern ?? '')), null),
 
-  bisectStart: async (bad: string, good?: string) => (await needRepo().bisectStart(arg(bad, 'Commit'), good ? arg(good, 'Commit') : undefined), null),
+  bisectStart: async (bad: string, good?: string) => (await needRepo().bisectStart(arg(bad, tr('Commit')), good ? arg(good, tr('Commit')) : undefined), null),
   bisectMark: async (what: 'good' | 'bad' | 'skip', hash?: string) => {
-    if (!['good', 'bad', 'skip'].includes(what)) throw new Error(`Ungültige Markierung: ${what}`)
-    await needRepo().bisectMark(what, hash ? arg(hash, 'Commit') : undefined)
+    if (!['good', 'bad', 'skip'].includes(what)) throw new Error(tr('Ungültige Markierung: {what}', { what }))
+    await needRepo().bisectMark(what, hash ? arg(hash, tr('Commit')) : undefined)
     return null
   },
   bisectReset: async () => (await needRepo().bisectReset(), null),
 
   pickaxe: (term: string, mode: PickaxeMode, all: boolean) => {
     const t = String(term ?? '')
-    if (t.length > 500 || /[\n\0]/.test(t)) throw new Error('Ungültiger Suchbegriff.')
+    if (t.length > 500 || /[\n\0]/.test(t)) throw new Error(tr('Ungültiger Suchbegriff.'))
     return needRepo().pickaxe(t, mode === 'regex' ? 'regex' : 'string', !!all)
   },
   imagePair: (src: DiffSource) => needRepo().imagePair(checkSource(src)),
   signatures: (hashes: string[]) => {
     const list = (Array.isArray(hashes) ? hashes : []).slice(0, 300).map(String)
-    if (!list.every((h) => /^[0-9a-f]{7,64}$/.test(h))) throw new Error('Ungültige Commits.')
+    if (!list.every((h) => /^[0-9a-f]{7,64}$/.test(h))) throw new Error(tr('Ungültige Commits.'))
     return needRepo().signatures(list)
   },
-  signer: (hash: string) => needRepo().signer(arg(hash, 'Commit')),
+  signer: (hash: string) => needRepo().signer(arg(hash, tr('Commit'))),
   setSigning: async (c: SigningConfig) => (await setSigningConfig({ commits: !!c?.commits, tags: !!c?.tags, format: c?.format, key: String(c?.key ?? '') }), null),
 
   cherryPickMany: (hashes: string[]) =>
-    record('Cherry-Pick', async (r, before) => (await r.cherryPickMany(commitList(hashes)), moveBack(r, before))),
-  revertMany: (hashes: string[]) => record('Revert', async (r, before) => (await r.revertMany(commitList(hashes)), moveBack(r, before))),
-  rangeFiles: (from: string, to: string) => needRepo().rangeFiles(arg(from, 'Commit'), arg(to, 'Commit')),
+    record(tr('Cherry-Pick'), async (r, before) => (await r.cherryPickMany(commitList(hashes)), moveBack(r, before))),
+  revertMany: (hashes: string[]) => record(tr('Revert'), async (r, before) => (await r.revertMany(commitList(hashes)), moveBack(r, before))),
+  rangeFiles: (from: string, to: string) => needRepo().rangeFiles(arg(from, tr('Commit')), arg(to, tr('Commit'))),
   sortCommits: (hashes: string[]) => needRepo().sortCommits(commitList(hashes)),
 
   aiReview: async (kind: 'staged' | 'unpushed') => {
@@ -811,21 +811,21 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     const recent = await r.recentSubjects(15)
     if (kind === 'unpushed') {
       const u = await r.unpushed()
-      if (!u || !u.diff.trim()) throw new Error('Keine ungepushten Commits zum Prüfen.')
+      if (!u || !u.diff.trim()) throw new Error(tr('Keine ungepushten Commits zum Prüfen.'))
       return review({ what: `Commits ${u.from.slice(0, 7)}..${u.to.slice(0, 7)} before pushing`, recent, stat: u.stat, diff: u.diff, scope: { kind: 'unpushed', from: u.from, to: u.to } })
     }
     const { stat, diff } = await r.commitPreview(false)
-    if (!diff.trim()) throw new Error('Keine gestagten Änderungen – erst Dateien stagen.')
+    if (!diff.trim()) throw new Error(tr('Keine gestagten Änderungen – erst Dateien stagen.'))
     return review({ what: 'staged changes before committing', recent, stat, diff, scope: { kind: 'staged' } })
   },
   aiExplain: (spec: ExplainSpec) => explainSpec(spec),
   createPullRequest: (pr: NewPullRequest) => createPullRequest(pr),
 
   lfs: () => needRepo().lfs(),
-  lfsTrack: async (pattern: string) => (await needRepo().lfsTrack(arg(pattern, 'Muster')), null),
+  lfsTrack: async (pattern: string) => (await needRepo().lfsTrack(arg(pattern, tr('Muster'))), null),
   lfsPull: async () => {
     const r = needRepo()
-    await remote('LFS-Dateien laden', false, (o) => r.lfsPull(o))
+    await remote(tr('LFS-Dateien laden'), false, (o) => r.lfsPull(o))
     return null
   },
   stash: async (msg: string, opts?: { paths?: string[]; stagedOnly?: boolean }) =>
@@ -880,7 +880,7 @@ async function confirm(message: string, detail: string, okLabel: string): Promis
     type: 'warning',
     message,
     detail,
-    buttons: [okLabel, 'Abbrechen'],
+    buttons: [okLabel, tr('Abbrechen')],
     defaultId: 1,
     cancelId: 1,
   }
@@ -890,14 +890,14 @@ async function confirm(message: string, detail: string, okLabel: string): Promis
 
 // Every UI call arrives on one channel as (method, args) and answers with a Result.
 ipcMain.handle(CHANNEL.invoke, async (event, method: GitMethod, args: unknown) => {
-  if (event.sender !== win?.webContents) return { ok: false, error: 'Unbekannter Absender' } satisfies Result<never>
+  if (event.sender !== win?.webContents) return { ok: false, error: tr('Unbekannter Absender') } satisfies Result<never>
   const list = Array.isArray(args) ? args : []
   if (method === 'confirm') {
     const [m, d, ok] = list as [string, string, string]
     return confirm(String(m), String(d ?? ''), String(ok ?? 'OK'))
   }
   const fn = Object.hasOwn(handlers, method) ? handlers[method as keyof typeof handlers] : undefined
-  if (!fn) return { ok: false, error: `Unbekannte Aktion: ${String(method)}` } satisfies Result<never>
+  if (!fn) return { ok: false, error: tr('Unbekannte Aktion: {p0}', { p0: String(method) }) } satisfies Result<never>
   try {
     return { ok: true, data: await fn(...list) }
   } catch (e) {
@@ -919,7 +919,7 @@ function buildMenu() {
             submenu: [
               { role: 'about' as const },
               { type: 'separator' as const },
-              { label: 'Einstellungen…', accelerator: 'CommandOrControl+,', click: () => win?.webContents.send(CHANNEL.command, 'settings') },
+              { label: tr('Einstellungen…'), accelerator: 'CommandOrControl+,', click: () => win?.webContents.send(CHANNEL.command, 'settings') },
               { type: 'separator' as const },
               { role: 'services' as const },
               { type: 'separator' as const },
@@ -933,7 +933,7 @@ function buildMenu() {
         ]
       : []),
     {
-      label: 'Bearbeiten',
+      label: tr('Bearbeiten'),
       submenu: [
         { role: 'undo' },
         { role: 'redo' },
@@ -946,22 +946,22 @@ function buildMenu() {
           ? []
           : [
               { type: 'separator' as const },
-              { label: 'Einstellungen…', accelerator: 'Ctrl+,', click: () => win?.webContents.send(CHANNEL.command, 'settings') },
+              { label: tr('Einstellungen…'), accelerator: 'Ctrl+,', click: () => win?.webContents.send(CHANNEL.command, 'settings') },
             ]),
       ],
     },
     {
-      label: 'Darstellung',
+      label: tr('Darstellung'),
       submenu: [
-        { label: 'Text größer', accelerator: 'CommandOrControl+=', click: () => setZoom(zoom + 0.1) },
+        { label: tr('Text größer'), accelerator: 'CommandOrControl+=', click: () => setZoom(zoom + 0.1) },
         // also catch ⌘+ on layouts where + needs Shift
-        { label: 'Text größer', accelerator: 'CommandOrControl+Plus', click: () => setZoom(zoom + 0.1), visible: false },
-        { label: 'Text kleiner', accelerator: 'CommandOrControl+-', click: () => setZoom(zoom - 0.1) },
-        { label: 'Originalgröße', accelerator: 'CommandOrControl+0', click: () => setZoom(1) },
+        { label: tr('Text größer'), accelerator: 'CommandOrControl+Plus', click: () => setZoom(zoom + 0.1), visible: false },
+        { label: tr('Text kleiner'), accelerator: 'CommandOrControl+-', click: () => setZoom(zoom - 0.1) },
+        { label: tr('Originalgröße'), accelerator: 'CommandOrControl+0', click: () => setZoom(1) },
         { type: 'separator' },
-        { label: 'Erscheinungsbild: System', click: () => sendTheme('system') },
-        { label: 'Erscheinungsbild: Hell', click: () => sendTheme('light') },
-        { label: 'Erscheinungsbild: Dunkel', click: () => sendTheme('dark') },
+        { label: tr('Erscheinungsbild: System'), click: () => sendTheme('system') },
+        { label: tr('Erscheinungsbild: Hell'), click: () => sendTheme('light') },
+        { label: tr('Erscheinungsbild: Dunkel'), click: () => sendTheme('dark') },
         { type: 'separator' },
         { role: 'toggleDevTools' },
         { role: 'togglefullscreen' },

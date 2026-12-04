@@ -25,11 +25,30 @@ Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo n
 - Änderungen: Stage / Unstage einzeln oder alle, Änderungen verwerfen, `.gitignore`-Helfer für neue Dateien
 - Diff groß in der Mitte, untereinander oder nebeneinander, geänderte Wörter hervorgehoben, Schriftgröße per A−/A+
 - Zwei beliebige Commits, Branches oder Tags vergleichen (`A..B` direkt oder `A...B` über Merge-Base)
-- Datei-Historie (folgt Umbenennungen), Blame je Datei und Wiederherstellen einzelner Dateien aus älteren Ständen
+- Datei-Historie (folgt Umbenennungen), Blame je Datei (auch für ältere Stände) und Wiederherstellen einzelner Dateien aus älteren Ständen
 - Commit mit Beschreibung, Amend, optionalem GPG/SSH-Signieren (`-S`), ⌘/Strg + Enter
 - Commit-Details mit Dateiliste, Signatur-Status und Diff je Datei
 - Branches: erstellen, auschecken (auch Remote-Branches), mergen (Standard, `--no-ff`, `--squash`), löschen (lokal und auf Remote)
-- Fetch, Pull (Fast-Forward, Rebase + Autostash, Merge), Push (normal, `--force-with-lease`, Tags pushen/löschen) mit Fortschrittsbalken und Abbrechen
+- Fetch, Pull (nur Fast-Forward, mit Rebase oder mit Merge – Standard in den Einstellungen, Rechtsklick auf
+  „Pull“ für die anderen), Push (setzt Upstream beim ersten Push) mit Fortschrittsbalken und Abbrechen
+- Force-Push mit Lease (`--force-with-lease --force-if-includes`): Rechtsklick auf „Push“ oder direkt aus der
+  Fehlermeldung nach einem abgelehnten Push – überschreibt nur, wenn auf dem Remote niemand nachgelegt hat
+- Tags pushen (einzeln oder alle) und Tags oder Branches auf dem Remote löschen (Rechtsklick)
+- Im Editor öffnen (VS Code, Cursor, Zed, Sublime, JetBrains, Systemstandard oder eigener Befehl), Terminal im
+  Repository öffnen, im Finder/Explorer zeigen – einstellbar unter Einstellungen → Werkzeuge
+- Rechtsklick auf eine neue Datei → zu `.gitignore` hinzufügen (Datei, alle mit gleicher Endung oder Ordner)
+- Code-Suche („Pickaxe“): wann kam ein Text in den Code oder flog raus (`git log -S`, als Regex `-G`)
+- Bild-Diffs für PNG, JPG, GIF, WebP, SVG u. a.: nebeneinander, überblenden oder Differenz
+- Signierte Commits: Signatur-Badge im Verlauf und in den Commit-Details; Signieren mit GPG oder SSH
+  unter Einstellungen → Signieren einrichten
+- Mehrfachauswahl im Verlauf (⌘/Strg-Klick, Shift-Klick): mehrere Commits cherry-picken, revertieren,
+  aufeinanderfolgende zusammenfassen, gemeinsamen Diff ansehen
+- Systembenachrichtigungen bei neuen Commits nach dem Auto-Fetch und bei fertiger CI, wenn Gitwerk im
+  Hintergrund ist (abschaltbar)
+- Git LFS: verfolgte Muster und Dateien in der Seitenleiste, „LFS-Dateien laden“, Rechtsklick → Endung mit LFS
+  verfolgen, Hinweis wenn git-lfs fehlt
+- Sprache Deutsch oder Englisch (Einstellungen → Allgemein, wirkt sofort; auch Menüs, Git-Meldungen und
+  KI-Texte)
 - Automatischer Fetch alle 5 Minuten im Hintergrund mit Hinweis auf neue Commits (Statusleiste: „⟳ Auto-Fetch“)
 - Stashes: anlegen (alle, nur gestagte oder einzelne Dateien), Vorschau mit Dateiliste & Diff, anwenden, pop, Branch aus Stash erstellen, verwerfen
 - Reflog-Ansicht (HEAD-Verlauf durchsuchen, auschecken, Branch erstellen, zurücksetzen)
@@ -56,6 +75,9 @@ Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo n
   gilt für die laufende Sitzung.
 - **Konflikte:** Banner bei laufendem Merge, Rebase, Cherry-Pick oder Revert mit „Abbrechen“ und „Fortsetzen“;
   Konflikt-Editor je Datei (unsere / deren / beide pro Konfliktblock) oder ganze Datei übernehmen
+- **Fehlersuche mit Bisect:** Rechtsklick auf einen Commit → „Hier ist der Fehler“ bzw. „Hier war noch alles
+  gut“. Gitwerk checkt die Kandidaten aus; mit „✓ Gut“ / „✕ Schlecht“ / „Überspringen“ in der Leiste über dem
+  Verlauf wird eingegrenzt, bis der erste schlechte Commit markiert ist
 
 ### Schneller bedienen
 
@@ -76,7 +98,11 @@ Bei einem GitHub-Remote zeigt Gitwerk offene Pull Requests in der Seitenleiste, 
 Branches (oder „PR erstellen“) und den CI-Status von HEAD in der Titelleiste sowie den CI-Status des
 ausgewählten Commits. Anmeldung: ein über die Befehlspalette gespeicherter Token (verschlüsselt per
 `safeStorage`), sonst `gh auth token` der GitHub CLI, sonst ohne Anmeldung (nur öffentliche Repositories,
-niedriges Anfragelimit). Gitwerk liest nur; Pull Requests werden im Browser erstellt.
+niedriges Anfragelimit).
+
+„⇄ PR erstellen“ öffnet einen Dialog mit Ziel-Branch, Titel, Beschreibung (auf Wunsch von Claude aus den
+Commits geschrieben) und Entwurf-Option. Gitwerk pusht den Branch vorher, falls nötig, und legt den Pull
+Request über die GitHub-API an (Token oder `gh auth login` nötig); „Im Browser erstellen…“ geht weiterhin.
 
 ### KI-Commit-Nachrichten
 
@@ -97,6 +123,12 @@ Weitere KI-Funktionen mit demselben Schlüssel:
   dem Übernehmen prüft und bearbeitet.
 - **Zusammenfassen:** Rechtsklick auf einen Commit („seit hier“) oder einen Branch (gegenüber main/master)
   liefert einen Markdown-Text, z. B. für die Beschreibung eines Pull Requests.
+- **🔍 Review** vor dem Commit (Commit-Box) oder vor dem Push (Rechtsklick auf „Push“): Claude sucht nach
+  Fehlern, vergessenen Debug-Ausgaben und Secrets; Funde lassen sich im Diff anspringen. Eine lokale Prüfung
+  auf Secrets läuft immer, auch ohne API-Schlüssel.
+- **Was ist hier passiert?** Rechtsklick auf einen Commit oder ✨ an einer Blame-Zeile: Claude erklärt anhand
+  von Commit, Diff und Pull Request, warum der Code so ist.
+- **✨ Erklären** bei unbekannten Git-Fehlern: Claude erklärt die Meldung und nennt die Schritte zur Lösung.
 
 Dafür werden die jeweiligen Diffs, Dateinamen und Commit-Nachrichten an die Anthropic API gesendet.
 
@@ -133,7 +165,10 @@ automatisch aktualisieren.
 - `src/main/index.ts` – Fenster, Menü, IPC-Handler, Undo, Dateiüberwachung
 - `src/main/ai.ts` – KI-Funktionen über das Anthropic-SDK, API-Schlüssel verschlüsselt per `safeStorage`
 - `src/main/github.ts` – Pull Requests und CI-Status über die GitHub-API
+- `src/main/tools.ts` – Editor, Terminal und Dateimanager starten
 - `src/shared/patch.ts` – Diffs in Dateien und Hunks zerlegen (für die KI-Aufteilung)
+- `src/shared/i18n.ts`, `src/shared/i18n-en.ts` – Übersetzung: `tr('deutscher Text', { platzhalter })`, englische
+  Texte in einer Tabelle mit dem deutschen Text als Schlüssel; ein Test prüft, dass keiner fehlt
 - `src/preload/index.ts` – stellt der Oberfläche `window.gitwerk` bereit (contextIsolation, Sandbox)
 - `src/shared/rpc.ts` – IPC-Kanäle und Brücke zwischen Hauptprozess und Oberfläche
 - `src/renderer/src/api.ts` – Git-API der Oberfläche auf Basis von `window.gitwerk`

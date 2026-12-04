@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../i18n.svelte'
   import { untrack } from 'svelte'
   import type { SplitCommit, SplitItem } from '../../../shared/types'
 
@@ -35,11 +36,10 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div class="backdrop" onmousedown={onClose}>
   <div class="modal wide" onmousedown={(e) => e.stopPropagation()}>
-    <h2>✨ Vorschlag: {plan.length === 1 ? '1 Commit' : `${plan.length} Commits`}</h2>
+    <h2>{tr('✨ Vorschlag: {p0}', { p0: plan.length === 1 ? tr('1 Commit') : tr('{n} Commits', { n: plan.length }) })}</h2>
     <p class="dim hint">
-      Claude hat die Änderungen gruppiert. Nachrichten lassen sich bearbeiten, Hunks per Auswahl in einen anderen Commit verschieben.
-      Die Commits entstehen von oben nach unten; „Rückgängig“ macht alle zusammen rückgängig.
-      {#if truncated}<br />Sehr viele Änderungen – Claude hat nicht jeden Hunk vollständig gesehen.{/if}
+      {tr('Claude hat die Änderungen gruppiert. Nachrichten lassen sich bearbeiten, Hunks per Auswahl in einen anderen Commit verschieben. Die Commits entstehen von oben nach unten; „Rückgängig“ macht alle zusammen rückgängig.')}
+      {#if truncated}<br />{tr('Sehr viele Änderungen – Claude hat nicht jeden Hunk vollständig gesehen.')}{/if}
     </p>
     <div class="split-list">
       {#each plan as c, ci (ci)}
@@ -47,18 +47,18 @@
           <div class="split-commit">
             <div class="split-head">
               <span class="split-n">{ci + 1}</span>
-              <input class="input" placeholder="Zusammenfassung" bind:value={c.summary} />
+              <input class="input" placeholder={tr('Zusammenfassung')} bind:value={c.summary} />
             </div>
-            <textarea class="input" placeholder="Beschreibung (optional)" bind:value={c.body} rows={c.body ? 3 : 1}></textarea>
+            <textarea class="input" placeholder={tr('Beschreibung (optional)')} bind:value={c.body} rows={c.body ? 3 : 1}></textarea>
             {#each c.items as id (id)}
               {@const it = byId.get(id)}
               <div class="split-item">
                 <span class="mono">{it?.path ?? id}</span>
                 <span class="dim mono">{it?.label}</span>
                 <span class="spacer"></span>
-                <select class="btn small" value={ci} onchange={(e) => moveItem(id, ci, Number(e.currentTarget.value))} title="In einen anderen Commit verschieben">
-                  {#each plan as _, k (k)}{#if plan[k].items.length > 0 || k === ci}<option value={k}>Commit {k + 1}</option>{/if}{/each}
-                  <option value={plan.length}>Neuer Commit</option>
+                <select class="btn small" value={ci} onchange={(e) => moveItem(id, ci, Number(e.currentTarget.value))} title={tr('In einen anderen Commit verschieben')}>
+                  {#each plan as _, k (k)}{#if plan[k].items.length > 0 || k === ci}<option value={k}>{tr('Commit {p0}', { p0: k + 1 })}</option>{/if}{/each}
+                  <option value={plan.length}>{tr('Neuer Commit')}</option>
                 </select>
               </div>
             {/each}
@@ -68,8 +68,8 @@
     </div>
     <div class="row">
       <div class="spacer"></div>
-      <button class="btn" onclick={onClose}>Abbrechen</button>
-      <button class="btn primary" disabled={!valid} onclick={submit}>Commits erstellen</button>
+      <button class="btn" onclick={onClose}>{tr('Abbrechen')}</button>
+      <button class="btn primary" disabled={!valid} onclick={submit}>{tr('Commits erstellen')}</button>
     </div>
   </div>
 </div>

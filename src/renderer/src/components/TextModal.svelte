@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../i18n.svelte'
   import { untrack } from 'svelte'
 
   interface Props {
@@ -23,8 +24,8 @@
     <textarea class="input text-out mono" bind:value></textarea>
     <div class="row">
       <div class="spacer"></div>
-      <button class="btn" onclick={onClose}>Schließen</button>
-      <button class="btn primary" onclick={() => onCopy(value)}>Kopieren</button>
+      <button class="btn" onclick={onClose}>{tr('Schließen')}</button>
+      <button class="btn primary" onclick={() => onCopy(value)}>{tr('Kopieren')}</button>
     </div>
   </div>
 </div>

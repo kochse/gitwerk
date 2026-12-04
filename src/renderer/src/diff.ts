@@ -1,3 +1,4 @@
+import { tr } from '../../shared/i18n.ts'
 export interface DiffLine {
   kind: 'ctx' | 'add' | 'del' | 'h' | 'meta'
   text: string
@@ -32,7 +33,7 @@ export function parseDiff(diff: string): DiffLine[] {
       return
     }
     if (!inHunk) {
-      if (raw.startsWith('Binary files')) out.push({ kind: 'meta', text: 'Binärdatei – keine Textansicht', idx, hunk: -1 })
+      if (raw.startsWith('Binary files')) out.push({ kind: 'meta', text: tr('Binärdatei – keine Textansicht'), idx, hunk: -1 })
       else if (/^(similarity|rename from|rename to|new file|deleted file|old mode|new mode)/.test(raw)) out.push({ kind: 'meta', text: raw, idx, hunk: -1 })
       return
     }

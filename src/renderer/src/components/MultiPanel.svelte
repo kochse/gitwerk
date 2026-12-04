@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../i18n.svelte'
   import type { Commit, FileChange } from '../../../shared/types'
   import type { FileKey } from './types'
   import FileRow from './FileRow.svelte'
@@ -25,24 +26,24 @@
 </script>
 
 <div class="meta-box">
-  <h3>{p.commits.length} Commits ausgewählt</h3>
+  <h3>{tr('{n} Commits ausgewählt', { n: p.commits.length })}</h3>
   <div class="multi-list">
     {#each p.commits as c (c.hash)}
       <div class="multi-c"><span class="mono dim">{c.hash.slice(0, 7)}</span> {c.subject}</div>
     {/each}
   </div>
   <div class="row multi-acts">
-    <button class="btn small" disabled={p.disabled} onclick={p.onPick} title="Alle ausgewählten Commits nacheinander in „{p.target}“ übernehmen">Alle cherry-picken</button>
-    <button class="btn small" disabled={p.disabled} onclick={p.onRevert}>Alle revertieren</button>
+    <button class="btn small" disabled={p.disabled} onclick={p.onPick} title={tr('Alle ausgewählten Commits nacheinander in „{target}“ übernehmen', { target: p.target })}>{tr('Alle cherry-picken')}</button>
+    <button class="btn small" disabled={p.disabled} onclick={p.onRevert}>{tr('Alle revertieren')}</button>
     <button class="btn small" disabled={p.disabled || !p.canSquash} onclick={p.onSquash}
-      title={p.canSquash ? 'Zu einem Commit zusammenfassen' : 'Nur für aufeinanderfolgende Commits des aktuellen Branches'}>Zusammenfassen…</button>
-    <button class="btn small" onclick={p.onCopy}>SHAs kopieren</button>
+      title={p.canSquash ? tr('Zu einem Commit zusammenfassen') : tr('Nur für aufeinanderfolgende Commits des aktuellen Branches')}>{tr('Zusammenfassen…')}</button>
+    <button class="btn small" onclick={p.onCopy}>{tr('SHAs kopieren')}</button>
     <span class="spacer"></span>
-    <button class="btn small" onclick={p.onClear}>Auswahl aufheben</button>
+    <button class="btn small" onclick={p.onClear}>{tr('Auswahl aufheben')}</button>
   </div>
 </div>
 <div class="files">
-  <div class="sec">Gemeinsame Änderungen{#if p.files} ({p.files.length}){/if}</div>
+  <div class="sec">{tr('Gemeinsame Änderungen')}{#if p.files} ({p.files.length}){/if}</div>
   {#if p.error}
     <div class="empty">{p.error}</div>
   {:else if !p.files}

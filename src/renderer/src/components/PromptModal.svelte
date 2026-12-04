@@ -17,6 +17,7 @@
 </script>
 
 <script lang="ts">
+  import { tr } from '../i18n.svelte'
   import { untrack } from 'svelte'
 
   let { spec, onClose }: { spec: PromptSpec; onClose: () => void } = $props()
@@ -51,7 +52,7 @@
     {/if}
     <div class="row">
       <div class="spacer"></div>
-      <button class="btn" onclick={onClose}>Abbrechen</button>
+      <button class="btn" onclick={onClose}>{tr('Abbrechen')}</button>
       <button class="btn primary" onclick={submit}>{spec.okLabel}</button>
     </div>
   </div>

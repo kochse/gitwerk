@@ -1,6 +1,7 @@
 import { shell } from 'electron'
 import { spawn } from 'node:child_process'
 import type { EditorChoice, TerminalChoice, ToolSettings } from '../shared/types'
+import { tr } from '../shared/i18n'
 
 /** Editor command-line tools and, on macOS, the app to fall back to when the tool is not installed. */
 const EDITORS: Record<Exclude<EditorChoice, 'system' | 'custom'>, { cli: string; app: string }> = {
@@ -64,9 +65,9 @@ export async function openInEditor(t: ToolSettings, target: string, root: string
   }
   if (t.editor === 'custom') {
     const [cmd, ...args] = splitCommand(t.editorCommand)
-    if (!cmd) throw new Error('Kein Editor-Befehl eingestellt (Einstellungen → Werkzeuge).')
+    if (!cmd) throw new Error(tr('Kein Editor-Befehl eingestellt (Einstellungen → Werkzeuge).'))
     return launch(cmd, [...args, target], root).catch(() => {
-      throw new Error(`Der Editor „${cmd}“ ließ sich nicht starten.`)
+      throw new Error(tr('Der Editor „{cmd}“ ließ sich nicht starten.', { cmd }))
     })
   }
   const e = EDITORS[t.editor]
@@ -75,7 +76,7 @@ export async function openInEditor(t: ToolSettings, target: string, root: string
     await launch(e.cli, target === root ? [root] : [root, target], root)
   } catch {
     if (process.platform === 'darwin') return launch('open', ['-a', e.app, target])
-    throw new Error(`„${e.cli}“ wurde nicht gefunden. Ist ${e.app} installiert und der Befehl „${e.cli}“ eingerichtet?`)
+    throw new Error(tr('„{cli}“ wurde nicht gefunden. Ist {app} installiert und der Befehl „{cli2}“ eingerichtet?', { cli: e.cli, app: e.app, cli2: e.cli }))
   }
 }
 
@@ -83,9 +84,9 @@ export async function openInEditor(t: ToolSettings, target: string, root: string
 export async function openTerminal(t: ToolSettings, dir: string): Promise<void> {
   if (t.terminal === 'custom') {
     const [cmd, ...args] = splitCommand(t.terminalCommand)
-    if (!cmd) throw new Error('Kein Terminal-Befehl eingestellt (Einstellungen → Werkzeuge).')
+    if (!cmd) throw new Error(tr('Kein Terminal-Befehl eingestellt (Einstellungen → Werkzeuge).'))
     return launch(cmd, args, dir).catch(() => {
-      throw new Error(`Das Terminal „${cmd}“ ließ sich nicht starten.`)
+      throw new Error(tr('Das Terminal „{cmd}“ ließ sich nicht starten.', { cmd }))
     })
   }
   if (process.platform === 'darwin') {
@@ -115,7 +116,7 @@ export async function openTerminal(t: ToolSettings, dir: string): Promise<void> 
       // try the next one
     }
   }
-  throw new Error('Kein Terminal gefunden. Lege in den Einstellungen unter „Werkzeuge“ einen eigenen Befehl fest.')
+  throw new Error(tr('Kein Terminal gefunden. Lege in den Einstellungen unter „Werkzeuge“ einen eigenen Befehl fest.'))
 }
 
 /** Shows a file in Finder / Explorer, or opens the folder. */

@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { readSecret, writeSecret } from './secret'
 import type { ChecksInfo, PullRequest } from '../shared/types'
+import { tr } from '../shared/i18n'
 
 /** owner/repo of a GitHub remote URL (https, ssh or scp-like), else null. */
 export function parseGitHubRemote(url: string): { owner: string; repo: string } | null {
@@ -16,7 +17,7 @@ const tokenFile = () => join(app.getPath('userData'), 'github-token.bin')
 let ghToken: string | null | undefined // cached result of `gh auth token`
 
 export const setToken = (token: string) =>
-  writeSecret(tokenFile(), token, 'Auf diesem System kann der Token nicht verschlüsselt gespeichert werden.')
+  writeSecret(tokenFile(), token, tr('Auf diesem System kann der Token nicht verschlüsselt gespeichert werden.'))
 
 function fromGhCli(): Promise<string | null> {
   // GUI apps on macOS do not get the shell's PATH, so look in the usual places too.
@@ -44,7 +45,7 @@ async function token(): Promise<string | null> {
 
 async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ data: T; auth: boolean }> {
   const t = await token()
-  if (init.method && !t) throw new Error('Zum Erstellen eines Pull Requests wird ein GitHub-Token benötigt (Einstellungen → GitHub oder „gh auth login“).')
+  if (init.method && !t) throw new Error(tr('Zum Erstellen eines Pull Requests wird ein GitHub-Token benötigt (Einstellungen → GitHub oder „gh auth login“).'))
   const res = await fetch(`https://api.github.com${path}`, {
     method: init.method ?? 'GET',
     ...(init.body ? { body: JSON.stringify(init.body) } : {}),
@@ -57,19 +58,19 @@ async function api<T>(path: string, init: { method?: string; body?: unknown } = 
     },
     signal: AbortSignal.timeout(15000),
   })
-  if (res.status === 401) throw new Error('GitHub hat den Token abgelehnt.')
+  if (res.status === 401) throw new Error(tr('GitHub hat den Token abgelehnt.'))
   if (res.status === 403 || res.status === 429)
-    throw new Error(t ? 'GitHub-Anfragelimit erreicht.' : 'GitHub-Anfragelimit erreicht – mit Token (oder gh auth login) gibt es mehr.')
-  if (res.status === 404) throw new Error(t ? 'Repository auf GitHub nicht gefunden.' : 'Repository nicht gefunden – für private Repositories wird ein Token benötigt.')
+    throw new Error(t ? tr('GitHub-Anfragelimit erreicht.') : tr('GitHub-Anfragelimit erreicht – mit Token (oder gh auth login) gibt es mehr.'))
+  if (res.status === 404) throw new Error(t ? tr('Repository auf GitHub nicht gefunden.') : tr('Repository nicht gefunden – für private Repositories wird ein Token benötigt.'))
   if (res.status === 422) {
     const body = (await res.json().catch(() => null)) as { message?: string; errors?: { message?: string }[] } | null
     const msg = body?.errors?.map((e) => e.message).filter(Boolean).join('; ') || body?.message || ''
-    if (/pull request already exists/i.test(msg)) throw new Error('Für diesen Branch gibt es schon einen Pull Request.')
-    if (/no commits between/i.test(msg)) throw new Error('Zwischen den Branches gibt es keine Unterschiede.')
-    if (/head.*invalid|not found/i.test(msg)) throw new Error('Der Branch ist auf GitHub nicht bekannt – erst pushen.')
+    if (/pull request already exists/i.test(msg)) throw new Error(tr('Für diesen Branch gibt es schon einen Pull Request.'))
+    if (/no commits between/i.test(msg)) throw new Error(tr('Zwischen den Branches gibt es keine Unterschiede.'))
+    if (/head.*invalid|not found/i.test(msg)) throw new Error(tr('Der Branch ist auf GitHub nicht bekannt – erst pushen.'))
     throw new Error(`GitHub: ${msg || 'Ungültige Anfrage'}`)
   }
-  if (!res.ok) throw new Error(`GitHub: HTTP ${res.status}`)
+  if (!res.ok) throw new Error(tr('GitHub: HTTP {status}', { status: res.status }))
   return { data: (await res.json()) as T, auth: !!t }
 }
 

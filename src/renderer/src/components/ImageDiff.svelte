@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../i18n.svelte'
   import type { ImageBlob, ImagePair } from '../../../shared/types'
 
   interface Props {
@@ -58,28 +59,28 @@
     <span class="spacer"></span>
     {#if both}
       <span class="seg">
-        <button class:on={mode === 'side'} onclick={() => setMode('side')}>Nebeneinander</button>
-        <button class:on={mode === 'fade'} onclick={() => setMode('fade')}>Überblenden</button>
-        <button class:on={mode === 'diff'} onclick={() => setMode('diff')}>Differenz</button>
+        <button class:on={mode === 'side'} onclick={() => setMode('side')}>{tr('Nebeneinander')}</button>
+        <button class:on={mode === 'fade'} onclick={() => setMode('fade')}>{tr('Überblenden')}</button>
+        <button class:on={mode === 'diff'} onclick={() => setMode('diff')}>{tr('Differenz')}</button>
       </span>
     {/if}
     {#if onFileView}
-      <button class="btn small" onclick={() => onFileView('history')}>Historie</button>
+      <button class="btn small" onclick={() => onFileView('history')}>{tr('Historie')}</button>
     {/if}
-    {#if onClose}<button class="btn small" onclick={onClose} title="Zurück zum Verlauf (Esc)">✕ Schließen</button>{/if}
+    {#if onClose}<button class="btn small" onclick={onClose} title={tr('Zurück zum Verlauf (Esc)')}>{tr('✕ Schließen')}</button>{/if}
   </div>
   {#if error}
     <div class="empty">{error}</div>
   {:else if pair}
     {#if !before && !after}
-      <div class="empty">Kein Bild vorhanden</div>
+      <div class="empty">{tr('Kein Bild vorhanden')}</div>
     {:else if !both || mode === 'side'}
       <div class="img-side">
-        {#each [['before', before, pair.before, 'Vorher'], ['after', after, pair.after, 'Nachher']] as const as [side, src, blob, label] (side)}
+        {#each [['before', before, pair.before, tr('Vorher')], ['after', after, pair.after, tr('Nachher')]] as const as [side, src, blob, label] (side)}
           <figure class="img-cell {side}">
             <figcaption>
               <b>{label}</b>
-              {#if blob}<span class="dim">{dims[side] ?? ''} · {kb(blob.size)}</span>{:else}<span class="dim">{side === 'before' ? 'neu' : 'gelöscht'}</span>{/if}
+              {#if blob}<span class="dim">{dims[side] ?? ''} · {kb(blob.size)}</span>{:else}<span class="dim">{side === 'before' ? tr('neu') : tr('gelöscht')}</span>{/if}
             </figcaption>
             <div class="img-frame">
               {#if src}<img {src} alt={label} onload={(e) => size(e, side)} />{:else}<div class="img-none">—</div>{/if}
@@ -90,21 +91,20 @@
     {:else}
       <div class="img-stack-wrap">
         <div class="img-stack img-frame" class:difference={mode === 'diff'}>
-          <img src={before} alt="Vorher" onload={(e) => size(e, 'before')} />
-          <img class="top" src={after} alt="Nachher" style:opacity={mode === 'fade' ? fade / 100 : 1} onload={(e) => size(e, 'after')} />
+          <img src={before} alt={tr('Vorher')} onload={(e) => size(e, 'before')} />
+          <img class="top" src={after} alt={tr('Nachher')} style:opacity={mode === 'fade' ? fade / 100 : 1} onload={(e) => size(e, 'after')} />
         </div>
         <div class="img-controls">
           {#if mode === 'fade'}
-            <span class="dim">Vorher</span>
-            <input type="range" min="0" max="100" bind:value={fade} aria-label="Überblenden" />
-            <span class="dim">Nachher</span>
+            <span class="dim">{tr('Vorher')}</span>
+            <input type="range" min="0" max="100" bind:value={fade} aria-label={tr('Überblenden')} />
+            <span class="dim">{tr('Nachher')}</span>
           {:else}
-            <span class="dim">Gleiche Pixel erscheinen schwarz, Unterschiede hell.</span>
+            <span class="dim">{tr('Gleiche Pixel erscheinen schwarz, Unterschiede hell.')}</span>
           {/if}
         </div>
         <div class="dim img-meta">
-          Vorher {dims.before ?? ''} · {kb(pair.before!.size)} → Nachher {dims.after ?? ''} · {kb(pair.after!.size)}
-          ({delta >= 0 ? '+' : '−'}{kb(Math.abs(delta))})
+          {tr('Vorher {p0} · {p1} → Nachher {p2} · {p3} ({p4}{p5})', { p0: dims.before ?? '', p1: kb(pair.before!.size), p2: dims.after ?? '', p3: kb(pair.after!.size), p4: delta >= 0 ? '+' : '−', p5: kb(Math.abs(delta)) })}
         </div>
       </div>
     {/if}

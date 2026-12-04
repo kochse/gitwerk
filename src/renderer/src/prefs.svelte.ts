@@ -1,3 +1,4 @@
+import { tr } from './i18n.svelte'
 /** Window settings kept in localStorage, shared by the settings dialog, the diff and the auto-fetch timer. */
 
 export const DIFF_SIZE_MIN = 10
@@ -44,4 +45,4 @@ export function changeDiffSize(delta: number) {
 }
 
 /** "jede Minute", "alle 5 Minuten", "jede Stunde" */
-export const every = (n: number) => (n === 1 ? 'jede Minute' : n === 60 ? 'jede Stunde' : `alle ${n} Minuten`)
+export const every = (n: number) => (n === 1 ? tr('jede Minute') : n === 60 ? tr('jede Stunde') : tr('alle {n} Minuten', { n }))
