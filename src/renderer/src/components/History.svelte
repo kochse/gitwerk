@@ -59,7 +59,7 @@
   const q = $derived(filter.trim().toLowerCase())
   const rows = $derived.by(() => {
     const all = commits.map((c, i) => ({ c, g: graph.rows[i] }))
-    if (!q) return all
+    if (!q || flat) return all
     return all.filter(({ c }) => matchesCommit(c, q))
   })
   const showGraph = $derived(!q && !flat)
@@ -129,7 +129,7 @@
 </div>
 <div class="scroller" bind:this={scroller} bind:clientHeight={height} onscroll={() => (scrollTop = scroller.scrollTop)}>
   {#if rows.length === 0}
-    <div class="empty">{q ? 'Keine Treffer' : 'Noch keine Commits'}</div>
+    <div class="empty">{q || flat ? 'Keine Treffer' : 'Noch keine Commits'}</div>
   {/if}
   <div style="height: {rows.length * ROW}px; position: relative">
     {#each visible as { c, g, index } (c.hash)}

@@ -11,6 +11,7 @@
     DiffSource,
     FileChange,
     GitHubInfo,
+    MergeMode,
     PatchMode,
     PullRequest,
     RebaseStep,
@@ -41,6 +42,9 @@
   import SplitModal from './components/SplitModal.svelte'
   import TextModal from './components/TextModal.svelte'
   import ReflogModal from './components/ReflogModal.svelte'
+  import CompareView from './components/CompareView.svelte'
+  import StashView from './components/StashView.svelte'
+  import RepoConfigModal from './components/RepoConfigModal.svelte'
   import SettingsModal, { type SettingsSection } from './components/SettingsModal.svelte'
   import History from './components/History.svelte'
   import Sidebar from './components/Sidebar.svelte'
@@ -100,6 +104,10 @@
   let palette = $state(false)
   let rebase = $state.raw<{ from: string; branch: string; commits: Commit[] } | null>(null)
   let fileView = $state.raw<{ path: string; mode: 'history' | 'blame' } | null>(null)
+  let compareMark = $state<string | null>(null)
+  let compareSpec = $state.raw<{ from: string; to: string; threeDot: boolean } | null>(null)
+  let stashView = $state<number | null>(null)
+  let configOpen = $state(false)
   let split = $state.raw<Extract<AiSplitResult, { commits: SplitCommit[] }> | null>(null)
   let splitting = $state(false)
   let reflogOpen = $state(false)
@@ -428,12 +436,14 @@
 
   // Esc closes the diff or conflict editor and returns to the history
   $effect(() => {
-    if (!file && !conflict && !fileView) return
+    if (!file && !conflict && !fileView && !compareSpec && stashView === null) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !prompt && !menu && !palette && !rebase && !split && !textOut && !prOpen) {
+      if (e.key === 'Escape' && !prompt && !menu && !palette && !rebase && !split && !textOut && !prOpen && !reflogOpen && !configOpen && !settings) {
         file = null
         conflict = null
         fileView = null
+        compareSpec = null
+        stashView = null
       }
     }
     window.addEventListener('keydown', onKey)
@@ -469,13 +479,13 @@
 
   // ⌘K / Ctrl+K: command palette. Arrow keys / j k move through the history or the file list,
   // Enter opens the first file of a commit, S stages or unstages the selected file.
-  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen || settings || prOpen))
+  const modalOpen = $derived(!!(prompt || menu || palette || rebase || split || textOut || reflogOpen || configOpen || settings || prOpen))
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = isMac ? e.metaKey : e.ctrlKey
       if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        if (!prompt && !rebase && !split && !textOut) palette = !palette
+        if (!prompt && !rebase && !split && !textOut && !reflogOpen && !configOpen && !settings && !prOpen) palette = !palette
         return
       }
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'b' && repo && !modalOpen) {
@@ -516,7 +526,7 @@
       selectWorking(next.f, next.staged)
       return
     }
-    const list = filter.trim() ? commits.filter((c) => matchesCommit(c, filter)) : commits
+    const list = visibleCommits
     if (list.length === 0) return
     const i = selCommit ? list.findIndex((c) => c.hash === selCommit) : -1
     const next = list[Math.max(0, Math.min(list.length - 1, i === -1 ? 0 : i + delta))]
@@ -546,10 +556,18 @@
       if (!r) return
       if (r.path !== repo?.path) {
         selCommit = null
+        multi = []
         file = null
         conflict = null
         fileView = null
+        compareMark = null
+        compareSpec = null
+        stashView = null
         filter = ''
+        searchMode = 'text'
+        pickaxeHits = null
+        sigs = {}
+        lfs = null
         tab = 'changes'
       }
       repo = r
@@ -568,9 +586,16 @@
     worktrees = []
     submodules = []
     gh = null
+    lfs = null
     file = null
     conflict = null
     fileView = null
+    compareMark = null
+    compareSpec = null
+    stashView = null
+    pickaxeHits = null
+    sigs = {}
+    multi = []
     selCommit = null
   }
 
@@ -596,6 +621,8 @@
 
   function selectWorking(f: FileChange, staged: boolean) {
     conflict = null
+    compareSpec = null
+    stashView = null
     file = {
       key: { kind: 'working', staged, path: f.path },
       src: { kind: 'working', path: f.path, staged, untracked: f.code === '?' },
@@ -604,12 +631,16 @@
 
   function selectCommitFile(f: FileChange) {
     if (!details) return
+    compareSpec = null
+    stashView = null
     file = { key: { kind: 'commit', hash: details.hash, path: f.path }, src: { kind: 'commit', hash: details.hash, path: f.path } }
   }
 
   function openFileView(path: string, mode: 'history' | 'blame') {
     file = null
     conflict = null
+    compareSpec = null
+    stashView = null
     fileView = { path, mode }
   }
 
@@ -626,6 +657,25 @@
     ])
   }
 
+  function gitignoreItems(path: string): MenuItem[] {
+    const items: MenuItem[] = [
+      { heading: 'Zu .gitignore hinzufügen' },
+      { label: path, action: () => run('.gitignore…', () => unwrap(api.addToGitignore(path)), `${path} ignoriert`) },
+    ]
+    const slash = path.lastIndexOf('/')
+    if (slash > 0) {
+      const dir = path.slice(0, slash + 1)
+      items.push({ label: `Ordner „${dir}“`, action: () => run('.gitignore…', () => unwrap(api.addToGitignore(dir)), `${dir} ignoriert`) })
+    }
+    const base = slash >= 0 ? path.slice(slash + 1) : path
+    const dot = base.lastIndexOf('.')
+    if (dot > 0) {
+      const ext = `*${base.slice(dot)}`
+      items.push({ label: `Endung „${ext}“`, action: () => run('.gitignore…', () => unwrap(api.addToGitignore(ext)), `${ext} ignoriert`) })
+    }
+    return items
+  }
+
   function workingFileMenu(f: FileChange, staged: boolean, e: MouseEvent) {
     const extra: MenuItem[] = staged
       ? [{ label: 'Unstage', action: () => run('Unstage…', () => unwrap(api.unstage([f.path]))) }]
@@ -633,6 +683,17 @@
           { label: 'Stage', action: () => run('Stage…', () => unwrap(api.stage([f.path]))) },
           { label: 'Änderungen verwerfen…', danger: true, action: () => discard(f) },
         ]
+    extra.push({
+      label: 'Nur diese Datei stashen…',
+      action: () =>
+        (prompt = {
+          title: `„${f.path}“ stashen`,
+          placeholder: 'Nachricht (optional)',
+          okLabel: 'Stash',
+          allowEmpty: true,
+          onSubmit: (msg) => run('Stash…', () => unwrap(api.stash(msg, { paths: [f.path] })), `${f.path} gestasht`),
+        }),
+    })
     fileMenu(f.path, e, [...extra, { sep: true }], f.code === '?' ? ignoreItems(f.path) : [])
   }
 
@@ -670,6 +731,8 @@
     tab = 'commit'
     file = null
     fileView = null
+    compareSpec = null
+    stashView = null
   }
 
   /** The commits the history shows right now (search applied). */
@@ -1070,6 +1133,7 @@
 
   // ---- network actions with progress ---------------------------------------------
 
+  const initRepo = () => openRepo(() => unwrap(api.initDialog()))
   const fetchNow = () => run('Fetch…', async () => (await unwrap(api.fetch()), loadGithub()), 'Fetch abgeschlossen')
   const PULL_LABEL = { ff: 'Pull', rebase: 'Pull mit Rebase', merge: 'Pull mit Merge' } as const
   const pullNow = (mode: PullMode = prefs.pullMode) => run(`${PULL_LABEL[mode]}…`, () => unwrap(api.pull(mode)), `${PULL_LABEL[mode]} abgeschlossen`)
@@ -1305,12 +1369,117 @@
     }
   }
 
+  function mergeWith(branch: string, mode: MergeMode = 'default') {
+    const okMsg =
+      mode === 'squash'
+        ? `${branch} als Squash-Merge gestaged – jetzt committen`
+        : mode === 'no-ff'
+          ? `${branch} mit Merge-Commit gemergt`
+          : `${branch} gemergt`
+    return run('Merge…', () => unwrap(api.merge(branch, mode)), okMsg)
+  }
+
+  // ---- stash helpers ---------------------------------------------------------------
+
+  function stashStagedOnly() {
+    prompt = {
+      title: 'Nur gestagte Änderungen stashen',
+      placeholder: 'Nachricht (optional)',
+      okLabel: 'Stash',
+      allowEmpty: true,
+      onSubmit: (msg) => run('Stash…', () => unwrap(api.stash(msg, { stagedOnly: true })), 'Gestagte Änderungen gestasht'),
+    }
+  }
+
+  function openStashView(index: number) {
+    file = null
+    conflict = null
+    fileView = null
+    compareSpec = null
+    stashView = index
+  }
+
+  function stashBranchPrompt(index: number) {
+    prompt = {
+      title: `Branch aus Stash ${index} erstellen`,
+      placeholder: 'z. B. feature/aus-stash',
+      okLabel: 'Branch erstellen',
+      onSubmit: (name) => run('Stash Branch…', () => unwrap(api.stashBranch(index, name)), `Branch ${name} aus Stash erstellt`),
+    }
+  }
+
+  function stashMenu(index: number, message: string, e: MouseEvent) {
+    openMenu(e, [
+      { heading: `stash@{${index}} · ${message.slice(0, 40)}` },
+      { label: 'Vorschau öffnen', action: () => openStashView(index) },
+      { sep: true },
+      { label: 'Anwenden (behalten)', action: () => run('Stash…', () => unwrap(api.stashApply(index, false)), 'Stash angewendet') },
+      { label: 'Anwenden & entfernen (Pop)', action: () => run('Stash…', () => unwrap(api.stashApply(index, true)), 'Stash angewendet und entfernt') },
+      { label: 'Neuen Branch aus Stash erstellen…', action: () => stashBranchPrompt(index) },
+      { sep: true },
+      { label: 'Verwerfen…', danger: true, action: () => dropStash(index) },
+    ])
+  }
+
+  // ---- compare, restore, patches, remotes ----------------------------------
+
+  const shortRef = (r: string) => (/^[0-9a-f]{40}$/i.test(r) ? r.slice(0, 7) : r)
+
+  function openCompare(from: string, to: string, threeDot = false) {
+    file = null
+    conflict = null
+    fileView = null
+    stashView = null
+    compareSpec = { from, to, threeDot }
+  }
+
+  async function restoreFileFrom(ref: string, path: string) {
+    const ok = await api.confirm(
+      `„${path}“ aus ${shortRef(ref)} wiederherstellen?`,
+      'Überschreibt die aktuelle Datei im Arbeitsverzeichnis und staged die Änderung.',
+      'Wiederherstellen'
+    )
+    if (ok) run('Wiederherstellen…', () => unwrap(api.restoreFileFrom(ref, path)), `${path} wiederhergestellt`)
+  }
+
+  async function exportPatch(hash: string) {
+    await run('Patch exportieren…', async () => {
+      const saved = await unwrap(api.exportPatchDialog(hash))
+      if (saved) toast(`Patch gespeichert: ${saved.split(/[\\/]/).pop()}`, true)
+    })
+  }
+
+  async function applyPatchFile(asCommit: boolean) {
+    await run(asCommit ? 'Patch importieren (am)…' : 'Patch anwenden…', async () => {
+      const p = await unwrap(api.applyPatchFileDialog(asCommit))
+      if (p) toast(asCommit ? 'Patch als Commit importiert' : 'Patch auf Arbeitsverzeichnis angewendet', true)
+    })
+  }
+
+  function remoteMenu(name: string, e: MouseEvent) {
+    openMenu(e, [
+      { heading: `Remote „${name}“` },
+      { label: 'Fetch', action: fetchNow },
+      { label: 'Remotes verwalten…', action: () => (configOpen = true) },
+      { sep: true },
+      {
+        label: 'Remote entfernen…',
+        danger: true,
+        action: async () => {
+          const ok = await api.confirm(`Remote „${name}“ entfernen?`, 'Die Remote-Konfiguration wird aus .git/config entfernt.', 'Entfernen')
+          if (ok) run('Remote…', () => unwrap(api.remoteRemove(name)), `Remote ${name} entfernt`)
+        },
+      },
+    ])
+  }
+
   // ---- command palette --------------------------------------------------------------
 
   const commands = $derived.by((): Command[] => {
     const A = 'Aktion'
     const list: Command[] = [
       { group: A, label: 'Repository öffnen…', run: () => openRepo(() => unwrap(api.openDialog())) },
+      { group: A, label: 'Neues Repository initialisieren (git init)…', run: initRepo },
       { group: A, label: 'Repository klonen…', run: clone },
       { group: A, label: 'Neuer Tab (Startseite)', run: newTab },
     ]
@@ -1333,8 +1502,12 @@
         { group: A, label: searchMode === 'text' ? 'Code-Suche: wann kam ein Text rein oder raus?' : 'Normale Suche', hint: 'git log -S', run: () => (searchMode = searchMode === 'text' ? 'string' : 'text') },
         { group: A, label: 'Neuer Branch…', run: newBranch },
         { group: A, label: 'Änderungen stashen…', run: stash },
+        { group: A, label: 'Nur gestagte Änderungen stashen…', run: stashStagedOnly },
         { group: A, label: 'Einstellungen…', hint: isMac ? '⌘,' : 'Strg+,', run: () => (settings = 'general') },
+        { group: A, label: 'Repository-Einstellungen & Remotes…', hint: 'Autor, Signierung, Remotes', run: () => (configOpen = true) },
         { group: A, label: 'Zeitmaschine (Reflog)', hint: 'verlorene Commits und gelöschte Branches', run: () => (reflogOpen = true) },
+        { group: A, label: 'Patch-Datei anwenden (git apply)…', run: () => applyPatchFile(false) },
+        { group: A, label: 'Patch-Datei als Commit importieren (git am)…', run: () => applyPatchFile(true) },
         { group: A, label: 'Rückgängig', hint: status?.undo ?? 'nichts', run: () => status?.undo && undo() },
         { group: A, label: 'Änderungen in Commits aufteilen (KI)', run: aiSplit },
         { group: A, label: 'Änderungen anzeigen', run: () => setTab('changes') },
@@ -1342,6 +1515,14 @@
         { group: A, label: autoFetch ? 'Automatischen Fetch ausschalten' : 'Automatischen Fetch einschalten', run: toggleAutoFetch },
         { group: A, label: `Tab schließen: ${repo.name}`, run: () => closeTab(repo!.path) },
       )
+      if (status?.bisect) {
+        list.push(
+          { group: A, label: 'Bisect: Aktuellen Commit als gut markieren', run: () => bisectMark('good') },
+          { group: A, label: 'Bisect: Aktuellen Commit als schlecht markieren', run: () => bisectMark('bad') },
+          { group: A, label: 'Bisect: Überspringen', run: () => bisectMark('skip') },
+          { group: A, label: 'Bisect beenden (reset)', run: bisectReset },
+        )
+      }
       if (submodules.length) list.push({ group: A, label: 'Submodule aktualisieren', run: updateSubmodules })
       if (lfs?.installed && lfs.patterns.length) list.push({ group: A, label: 'LFS-Dateien laden', hint: 'git lfs pull', run: lfsPull })
       if (bisect) {
@@ -1393,7 +1574,7 @@
     if (mode === 'hard') {
       const ok = await api.confirm(
         `„${target}“ hart auf ${c.hash.slice(0, 7)} zurücksetzen?`,
-        'Alle nicht committeten Änderungen gehen verloren. Commits danach lassen sich mit „Rückgängig“ zurückholen.',
+        'Alle nicht committeten Änderungen gehen verloren. Commits danach lassen sich mit „Rückgängig“ oder Reflog zurückholen.',
         'Zurücksetzen'
       )
       if (!ok) return
@@ -1453,11 +1634,18 @@
       { label: 'Commit revertieren', disabled: rewriting, action: () => run('Revert…', () => unwrap(api.revert(c.hash)), `${short} revertiert`) },
       { label: `Interaktiv rebasen ab hier…`, disabled: rewriting || !current, action: () => startRebase(c) },
       { sep: true },
+      { label: 'Für Vergleich merken', action: () => ((compareMark = c.hash), toast(`${short} für Vergleich gemerkt`, true)) },
+      ...(compareMark && compareMark !== c.hash
+        ? [{ label: `Vergleichen mit ${shortRef(compareMark)}`, action: () => openCompare(compareMark!, c.hash, false) }]
+        : []),
+      ...(current ? [{ label: `Mit „${current}“ vergleichen`, action: () => openCompare(c.hash, 'HEAD', false) }] : []),
+      { sep: true },
       { heading: `„${target}“ hierher zurücksetzen` },
       { label: 'Soft – Änderungen bleiben gestaged', disabled: rewriting, action: () => resetTo(c, 'soft') },
       { label: 'Mixed – Änderungen bleiben im Arbeitsverzeichnis', disabled: rewriting, action: () => resetTo(c, 'mixed') },
       { label: 'Hard – Änderungen verwerfen…', danger: true, disabled: rewriting, action: () => resetTo(c, 'hard') },
       { sep: true },
+      { label: 'Als .patch exportieren…', action: () => exportPatch(c.hash) },
       { label: 'SHA kopieren', action: () => copy(c.hash, 'SHA') },
       { label: 'Nachricht kopieren', action: () => copy(c.subject, 'Nachricht') },
       { sep: true },
@@ -1487,7 +1675,9 @@
       items.push({ label: b.remote ? 'Als lokalen Branch auschecken' : 'Auschecken', action: () => checkout(b) })
       if (current) {
         items.push(
-          { label: `„${b.name}“ in „${current}“ mergen`, disabled: rewriting, action: () => run('Merge…', () => unwrap(api.merge(b.name)), `${b.name} gemergt`) },
+          { label: `„${b.name}“ in „${current}“ mergen`, disabled: rewriting, action: () => mergeWith(b.name, 'default') },
+          { label: `„${b.name}“ mergen (Merge-Commit / --no-ff)`, disabled: rewriting, action: () => mergeWith(b.name, 'no-ff') },
+          { label: `„${b.name}“ als Squash-Merge`, disabled: rewriting, action: () => mergeWith(b.name, 'squash') },
           { label: `„${current}“ auf „${b.name}“ rebasen`, disabled: rewriting, action: () => run('Rebase…', () => unwrap(api.rebase(b.name)), `${current} auf ${b.name} rebased`) }
         )
       }
@@ -1504,8 +1694,16 @@
           onSubmit: (name, co) => run('Branch…', () => unwrap(api.createBranch(name, co, b.name)), `Branch ${name} erstellt`),
         }),
     })
+    if (current && !b.current) {
+      items.push({ label: `Mit „${current}“ vergleichen`, action: () => openCompare(current!, b.name, true) })
+    }
+    items.push({ label: 'Für Vergleich merken', action: () => ((compareMark = b.name), toast(`${b.name} für Vergleich gemerkt`, true)) })
+    if (compareMark && compareMark !== b.name) {
+      items.push({ label: `Vergleichen mit ${shortRef(compareMark)}`, action: () => openCompare(compareMark!, b.name, true) })
+    }
     if (!b.remote) {
       items.push(
+        { sep: true },
         {
           label: 'Umbenennen…',
           action: () =>
@@ -1540,6 +1738,8 @@
   function tagMenu(t: string, e: MouseEvent) {
     openMenu(e, [
       { label: 'Zum Commit springen', action: () => jump(t) },
+      { label: 'Für Vergleich merken', action: () => ((compareMark = t), toast(`Tag ${t} für Vergleich gemerkt`, true)) },
+      ...(compareMark && compareMark !== t ? [{ label: `Vergleichen mit ${shortRef(compareMark)}`, action: () => openCompare(compareMark!, t, false) }] : []),
       { label: 'Name kopieren', action: () => copy(t, 'Name') },
       { sep: true },
       { label: 'Tag pushen', disabled: !hasRemote, action: () => pushTags(t) },
@@ -1587,7 +1787,17 @@
       {
         label: `„${src.name}“ in „${target}“ mergen`,
         disabled: rewriting,
-        action: () => run('Merge…', () => unwrap(api.mergeInto(src.name, target)), `${src.name} in ${target} gemergt`),
+        action: () => run('Merge…', () => unwrap(api.mergeInto(src.name, target, 'default')), `${src.name} in ${target} gemergt`),
+      },
+      {
+        label: `„${src.name}“ in „${target}“ mergen (--no-ff)`,
+        disabled: rewriting,
+        action: () => run('Merge…', () => unwrap(api.mergeInto(src.name, target, 'no-ff')), `${src.name} mit Merge-Commit in ${target} gemergt`),
+      },
+      {
+        label: `„${src.name}“ in „${target}“ als Squash-Merge`,
+        disabled: rewriting,
+        action: () => run('Squash-Merge…', () => unwrap(api.mergeInto(src.name, target, 'squash')), `${src.name} als Squash-Merge in ${target} gestaged`),
       },
     ]
     if (!src.remote) {
@@ -1644,6 +1854,7 @@
         <p class="dim">Öffne ein lokales Repository oder klone eines.</p>
         <div class="row">
           <button class="btn primary" onclick={() => openRepo(() => unwrap(api.openDialog()))}>Repository öffnen…</button>
+          <button class="btn" onclick={initRepo}>Neues Repo…</button>
           <button class="btn" onclick={clone}>Klonen…</button>
           {#if busy}<span class="spin"></span>{/if}
         </div>
@@ -1705,6 +1916,8 @@
       </button>
       <button class="btn" disabled={!!busy} onclick={newBranch}>⑂ Branch</button>
       <button class="btn" disabled={!!busy || changeCount === 0} onclick={stash}>⊟ Stash</button>
+      <button class="btn icon-only" onclick={() => (reflogOpen = true)} title="Zeitmaschine (Reflog) anzeigen">⟲</button>
+      <button class="btn icon-only" onclick={() => (configOpen = true)} title="Repository-Einstellungen & Remotes">⚙</button>
     </div>
 
     {#if status?.operation}
@@ -1766,9 +1979,13 @@
         onJump={jump}
         onStashApply={(i, pop) => run('Stash…', () => unwrap(api.stashApply(i, pop)), pop ? 'Stash angewendet und entfernt' : 'Stash angewendet')}
         onStashDrop={dropStash}
+        onStashView={openStashView}
+        onStashMenu={stashMenu}
         onBranchMenu={branchMenu}
         onTagMenu={tagMenu}
         onBranchDrop={branchDrop}
+        onManageRemotes={() => (configOpen = true)}
+        onRemoteMenu={remoteMenu}
         {worktrees}
         {submodules}
         pulls={gh?.pulls ?? []}
@@ -1824,6 +2041,33 @@
               onSuggest={() => aiConflict(conflict!)}
             />
           </div>
+        {:else if compareSpec}
+          {@const cmp = compareSpec}
+          <div class="diff-overlay">
+            <CompareView
+              from={cmp.from}
+              to={cmp.to}
+              threeDot={cmp.threeDot}
+              loadCompare={(a, b, td) => unwrap(api.compare(a, b, td))}
+              loadDiff={(a, b, td, path) => unwrap(api.diff({ kind: 'compare', from: a, to: b, threeDot: td, path }))}
+              onSwap={() => (compareSpec = { from: cmp.to, to: cmp.from, threeDot: cmp.threeDot })}
+              onToggleMode={() => (compareSpec = { ...cmp, threeDot: !cmp.threeDot })}
+              onClose={() => (compareSpec = null)}
+            />
+          </div>
+        {:else if stashView !== null}
+          {@const si = stashView}
+          <div class="diff-overlay">
+            <StashView
+              index={si}
+              loadDetails={(i) => unwrap(api.stashDetails(i))}
+              loadDiff={(i, path) => unwrap(api.diff({ kind: 'stash', index: i, path }))}
+              onApply={(i, pop) => run('Stash…', () => unwrap(api.stashApply(i, pop)), pop ? 'Stash angewendet und entfernt' : 'Stash angewendet')}
+              onBranch={stashBranchPrompt}
+              onDrop={dropStash}
+              onClose={() => (stashView = null)}
+            />
+          </div>
         {:else if fileView}
           {@const fv = fileView}
           <div class="diff-overlay">
@@ -1834,6 +2078,7 @@
               loadBlame={(rev) => unwrap(api.blame(fv.path, rev))}
               onDiff={(hash) => showFileInCommit(hash, fv.path)}
               onCommit={selectAndShow}
+              onRestore={(hash) => restoreFileFrom(hash, fv.path)}
               onClose={() => (fileView = null)}
               onLineMenu={(l, rev, e) => blameLineMenu(l, rev, fv.path, e)}
               onExplain={(l, rev) => explainLine(l, rev, fv.path)}
@@ -1910,7 +2155,7 @@
             stagedCount={status.staged.length}
             busy={!!busy}
             getLastMessage={() => unwrap(api.lastMessage())}
-            onCommit={(msg, amend) => run('Commit…', () => unwrap(api.commit(msg, amend)), amend ? 'Commit geändert' : 'Commit erstellt')}
+            onCommit={(msg, amend, sign) => run('Commit…', () => unwrap(api.commit(msg, amend, sign)), amend ? 'Commit geändert' : 'Commit erstellt')}
             onGenerate={generateMessage}
             onAiKey={() => askAiKey(false)}
             onReview={() => reviewNow('staged')}
@@ -1936,12 +2181,18 @@
               onClear={() => (multi = [])}
             />
           {:else if details}
+            {@const d = details}
             <CommitMeta
               {signer}
-              d={details}
+              {d}
               selected={file?.key ?? null}
               onSelect={selectCommitFile}
-              onFileMenu={(f, e) => fileMenu(f.path, e, [{ label: 'Änderung anzeigen', action: () => selectCommitFile(f) }, { sep: true }])}
+              onFileMenu={(f, e) =>
+                fileMenu(f.path, e, [
+                  { label: 'Änderung anzeigen', action: () => selectCommitFile(f) },
+                  { label: 'Diese Version wiederherstellen…', action: () => restoreFileFrom(d.hash, f.path) },
+                  { sep: true },
+                ])}
               checks={selChecks}
               onChecks={openUrl}
             />
@@ -2019,6 +2270,21 @@
   {/if}
   {#if textOut}
     <TextModal title={textOut.title} text={textOut.text} hint={textOut.hint} onCopy={(t) => copy(t, 'Text')} onClose={() => (textOut = null)} />
+  {/if}
+  {#if configOpen}
+    <RepoConfigModal
+      loadConfig={() => unwrap(api.repoConfig())}
+      saveConfig={(cfg) => run('Speichere…', () => unwrap(api.setRepoConfig(cfg)), 'Einstellungen gespeichert')}
+      loadRemotes={() => unwrap(api.remoteList())}
+      onAddRemote={(name, url) => run('Remote…', () => unwrap(api.remoteAdd(name, url)), `Remote ${name} hinzugefügt`)}
+      onSetRemoteUrl={(name, url) => run('Remote…', () => unwrap(api.remoteSetUrl(name, url)), `URL für ${name} aktualisiert`)}
+      onRenameRemote={(o, n) => run('Remote…', () => unwrap(api.remoteRename(o, n)), `Remote umbenannt in ${n}`)}
+      onRemoveRemote={async (name) => {
+        const ok = await api.confirm(`Remote „${name}“ entfernen?`, 'Die Remote-Konfiguration wird entfernt.', 'Entfernen')
+        return ok ? run('Remote…', () => unwrap(api.remoteRemove(name)), `Remote ${name} entfernt`) : false
+      }}
+      onClose={() => (configOpen = false)}
+    />
   {/if}
   <div class="toasts">
     {#each toasts as t (t.id)}

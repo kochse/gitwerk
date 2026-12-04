@@ -12,13 +12,15 @@
     onDiff: (hash: string) => void
     /** select a commit in the history */
     onCommit: (hash: string) => void
+    /** restore file from this commit */
+    onRestore?: (hash: string) => void
     onClose: () => void
     /** right-click on a blame line; rev = the blamed commit (null = working tree) */
     onLineMenu?: (l: BlameLine, rev: string | null, e: MouseEvent) => void
     /** asks Claude why the line is the way it is */
     onExplain?: (l: BlameLine, rev: string | null) => void
   }
-  let { path, initialMode, loadLog, loadBlame, onDiff, onCommit, onClose, onLineMenu, onExplain }: Props = $props()
+  let { path, initialMode, loadLog, loadBlame, onDiff, onCommit, onRestore, onClose, onLineMenu, onExplain }: Props = $props()
 
   let mode = $state<'history' | 'blame'>(untrack(() => initialMode))
   let rev = $state<string | null>(null) // blame at this commit, null = working tree
@@ -85,6 +87,9 @@
         <span class="dim">{c.author}</span>
         <span class="dim fh-date" title={new Date(c.date).toLocaleString('de-DE')}>{relTime(c.date)}</span>
         <span class="acts">
+          {#if onRestore}
+            <button class="iconbtn" title="Diese Version im Arbeitsverzeichnis wiederherstellen" onclick={(e) => { e.stopPropagation(); onRestore(c.hash) }}>↺</button>
+          {/if}
           <button class="iconbtn" title="Blame bei diesem Stand" onclick={(e) => { e.stopPropagation(); rev = c.hash; mode = 'blame' }}>Blame</button>
           <button class="iconbtn" title="Im Verlauf zeigen" onclick={(e) => { e.stopPropagation(); onCommit(c.hash) }}>⌖</button>
         </span>

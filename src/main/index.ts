@@ -22,9 +22,11 @@ import type {
   ToolSettings,
   FileChange,
   GitHubInfo,
+  MergeMode,
   PatchMode,
   RebaseStep,
   RemoteProgress,
+  RepoConfig,
   ResetMode,
   Result,
   SplitCommit,
@@ -359,6 +361,8 @@ function checkSource(src: DiffSource): DiffSource {
   const path = arg(src.path, 'Pfad')
   if (src.kind === 'commit') return { kind: 'commit', hash: arg(src.hash, 'Commit'), path }
   if (src.kind === 'range') return { kind: 'range', from: arg(src.from, 'Commit'), to: arg(src.to, 'Commit'), path }
+  if (src.kind === 'stash') return { kind: 'stash', index: Number(src.index) || 0, path }
+  if (src.kind === 'compare') return { kind: 'compare', from: arg(src.from, 'Ref'), to: arg(src.to, 'Ref'), threeDot: !!src.threeDot, path }
   if (src.kind === 'working') return { kind: 'working', path, staged: !!src.staged, untracked: !!src.untracked }
   throw new Error('Ungültige Quelle.')
 }
@@ -452,6 +456,13 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     const dir = await chooseFolder()
     return dir ? openPath(dir) : null
   },
+  initDialog: async () => {
+    const dir = await chooseFolder()
+    if (!dir) return null
+    const r = await Repo.init(dir)
+    await setRepo(r)
+    return r.info
+  },
   open: (path: string) => openPath(path),
   clone: async (url: string) => {
     const u = arg(url, 'URL')
@@ -469,6 +480,11 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
 
   status: async () => ({ ...(await needRepo().status()), undo: undoStack.at(-1)?.label ?? null }),
   log: (o: { all: boolean; limit: number }) => needRepo().log(!!o.all, Math.min(Number(o.limit) || 5000, 20000)),
+  searchCode: (query: string, regex: boolean, limit?: number) => {
+    const q = String(query ?? '')
+    if (!q.trim()) return Promise.resolve([])
+    return needRepo().searchCode(q, !!regex, Math.min(Number(limit) || 500, 5000))
+  },
   refs: () => needRepo().refs(),
   diff: (src: DiffSource) => needRepo().diff(checkSource(src)),
   commitDetails: (hash: string) => needRepo().commitDetails(arg(hash, 'Commit')),
@@ -480,10 +496,10 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     await needRepo().applyPatch(String(patch), mode)
     return null
   },
-  commit: (msg: string, amend: boolean) => {
+  commit: (msg: string, amend: boolean, sign?: boolean) => {
     if (!String(msg ?? '').trim()) throw new Error('Die Commit-Nachricht ist leer.')
     return record(amend ? 'Amend' : 'Commit', async (r, before) => {
-      await r.commit(msg, !!amend)
+      await r.commit(msg, !!amend, !!sign)
       const old = before.head
       return old ? (r) => r.reset(old, 'soft') : null
     })
@@ -537,7 +553,13 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
       return (r) => r.setRef(`refs/tags/${n}`, sha)
     }),
 
-  merge: (name: string) => record('Merge', async (r, before) => (await r.merge(arg(name, 'Branch')), moveBack(r, before))),
+  merge: (name: string, mode?: MergeMode) => {
+    const m: MergeMode = mode === 'no-ff' || mode === 'squash' ? mode : 'default'
+    return record(m === 'squash' ? 'Squash-Merge' : 'Merge', async (r, before) => {
+      await r.merge(arg(name, 'Branch'), m)
+      return m === 'squash' ? null : moveBack(r, before)
+    })
+  },
   cherryPick: (hash: string) => record('Cherry-Pick', async (r, before) => (await r.cherryPick(arg(hash, 'Commit')), moveBack(r, before))),
   revert: (hash: string) => record('Revert', async (r, before) => (await r.revert(arg(hash, 'Commit')), moveBack(r, before))),
   rebase: (onto: string) => record('Rebase', async (r, before) => (await r.rebase(arg(onto, 'Branch')), moveBack(r, before))),
@@ -551,16 +573,19 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     }),
   // Drag & drop: these may switch branches first, so undo moves the branch back and then
   // returns to the branch that was checked out before.
-  mergeInto: (source: string, target: string) =>
-    record('Merge', async (r, before) => {
+  mergeInto: (source: string, target: string, mode?: MergeMode) => {
+    const m: MergeMode = mode === 'no-ff' || mode === 'squash' ? mode : 'default'
+    return record(m === 'squash' ? 'Squash-Merge' : 'Merge', async (r, before) => {
       const t = arg(target, 'Branch')
       const old = await r.refSha(`refs/heads/${t}`)
-      await r.mergeInto(arg(source, 'Branch'), t)
+      await r.mergeInto(arg(source, 'Branch'), t, m)
+      if (m === 'squash') return null
       return async (r) => {
         await r.reset(old, 'keep')
         await r.restore(before)
       }
-    }),
+    })
+  },
   reflog: () => needRepo().reflog(),
   cherryPickTo: (hash: string, target: string) =>
     record('Cherry-Pick', async (r, before) => {
@@ -803,9 +828,51 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     await remote('LFS-Dateien laden', false, (o) => r.lfsPull(o))
     return null
   },
-  stash: async (msg: string) => (await needRepo().stash(String(msg ?? '')), null),
+  stash: async (msg: string, opts?: { paths?: string[]; stagedOnly?: boolean }) =>
+    (await needRepo().stash(String(msg ?? ''), opts ?? {}), null),
   stashApply: async (i: number, pop: boolean) => (await needRepo().stashApply(Number(i), !!pop), null),
   stashDrop: async (i: number) => (await needRepo().stashDrop(Number(i)), null),
+  stashDetails: (i: number) => needRepo().stashDetails(Number(i)),
+  stashBranch: async (i: number, name: string) => (await needRepo().stashBranch(Number(i), arg(name, 'Branch-Name')), null),
+
+  compare: (from: string, to: string, threeDot?: boolean) => needRepo().compare(arg(from, 'Ref'), arg(to, 'Ref'), !!threeDot),
+  restoreFileFrom: async (ref: string, path: string) => (await needRepo().restoreFileFrom(arg(ref, 'Commit'), arg(path, 'Pfad')), null),
+  addToGitignore: async (pattern: string) => (await needRepo().addToGitignore(String(pattern ?? '')), null),
+
+  remoteList: () => needRepo().remoteList(),
+  remoteAdd: async (name: string, url: string) => (await needRepo().remoteAdd(arg(name, 'Remote'), arg(url, 'URL')), null),
+  remoteSetUrl: async (name: string, url: string) => (await needRepo().remoteSetUrl(arg(name, 'Remote'), arg(url, 'URL')), null),
+  remoteRename: async (oldName: string, newName: string) => (await needRepo().remoteRename(arg(oldName, 'Remote'), arg(newName, 'Remote')), null),
+  remoteRemove: async (name: string) => (await needRepo().remoteRemove(arg(name, 'Remote')), null),
+
+  repoConfig: () => needRepo().repoConfig(),
+  setRepoConfig: async (cfg: Partial<RepoConfig>) => (await needRepo().setRepoConfig(cfg ?? {}), null),
+
+  exportPatchDialog: async (hash: string) => {
+    const r = needRepo()
+    const h = arg(hash, 'Commit')
+    const patch = await r.formatPatch(h)
+    const opts: Electron.SaveDialogOptions = {
+      defaultPath: join(r.info.path, `${h.slice(0, 7)}.patch`),
+      filters: [{ name: 'Patch', extensions: ['patch', 'diff'] }],
+    }
+    const { canceled, filePath } = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)
+    if (canceled || !filePath) return null
+    await writeFile(filePath, patch)
+    return filePath
+  },
+  applyPatchFileDialog: async (asCommit: boolean) => {
+    const r = needRepo()
+    const opts: Electron.OpenDialogOptions = {
+      defaultPath: r.info.path,
+      properties: ['openFile'],
+      filters: [{ name: 'Patch', extensions: ['patch', 'diff'] }, { name: 'Alle Dateien', extensions: ['*'] }],
+    }
+    const { canceled, filePaths } = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    if (canceled || !filePaths[0]) return null
+    await r.applyPatchFile(filePaths[0], !!asCommit)
+    return filePaths[0]
+  },
 }
 
 async function confirm(message: string, detail: string, okLabel: string): Promise<boolean> {
