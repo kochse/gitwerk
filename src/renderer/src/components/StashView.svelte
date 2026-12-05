@@ -55,12 +55,38 @@
 
 <div class="diff compare-view">
   <div class="dh">
-    <span class="dh-title">Stash {index}{#if details}: {details.message.replace(/^(WIP )?[Oo]n [^:]+: /, '')}{/if}</span>
+    <span class="dh-title"
+      >Stash {index}{#if details}: {details.message.replace(/^(WIP )?[Oo]n [^:]+: /, '')}{/if}</span
+    >
     <span class="spacer"></span>
-    <button class="btn small" onclick={() => { onApply(index, false); onClose() }}>Anwenden</button>
-    <button class="btn small primary" onclick={() => { onApply(index, true); onClose() }}>Pop</button>
-    <button class="btn small" onclick={() => { onBranch(index); onClose() }}>⑂ Branch…</button>
-    <button class="btn small danger" onclick={() => { onDrop(index); onClose() }}>Verwerfen…</button>
+    <button
+      class="btn small"
+      onclick={() => {
+        onApply(index, false)
+        onClose()
+      }}>Anwenden</button
+    >
+    <button
+      class="btn small primary"
+      onclick={() => {
+        onApply(index, true)
+        onClose()
+      }}>Pop</button
+    >
+    <button
+      class="btn small"
+      onclick={() => {
+        onBranch(index)
+        onClose()
+      }}>⑂ Branch…</button
+    >
+    <button
+      class="btn small danger"
+      onclick={() => {
+        onDrop(index)
+        onClose()
+      }}>Verwerfen…</button
+    >
     <button class="btn small" onclick={onClose} title="Schließen (Esc)">✕</button>
   </div>
 
@@ -80,13 +106,7 @@
       </div>
       <div class="split-diff">
         {#if selFile}
-          <DiffView
-            title={selFile.path}
-            subtitle={`stash@{${index}}`}
-            diff={diffText}
-            loading={diffLoading}
-            onClose={onClose}
-          />
+          <DiffView title={selFile.path} subtitle={`stash@{${index}}`} diff={diffText} loading={diffLoading} {onClose} />
         {:else}
           <div class="empty">Datei auswählen</div>
         {/if}

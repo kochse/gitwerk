@@ -24,7 +24,10 @@
             <span class="log-ico">{m.ok ? '✓' : '⚠'}</span>
             <div class="log-body">
               <div class="log-text">{m.text}</div>
-              {#if m.detail}<details><summary>{tr('Meldung von Git')}</summary><pre>{m.detail}</pre></details>{/if}
+              {#if m.detail}<details>
+                  <summary>{tr('Meldung von Git')}</summary>
+                  <pre>{m.detail}</pre>
+                </details>{/if}
             </div>
             <span class="dim log-time" title={fullDate(m.time)}>{relTime(m.time)}</span>
           </div>

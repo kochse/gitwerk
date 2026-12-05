@@ -46,7 +46,14 @@
   <div class="modal" onmousedown={(e) => e.stopPropagation()}>
     <h2>{spec.title}</h2>
     {#if spec.hint}<p class="dim hint">{spec.hint}</p>{/if}
-    <input bind:this={input} class="input" type={spec.secret ? 'password' : 'text'} placeholder={spec.placeholder} bind:value onkeydown={onKey} />
+    <input
+      bind:this={input}
+      class="input"
+      type={spec.secret ? 'password' : 'text'}
+      placeholder={spec.placeholder}
+      bind:value
+      onkeydown={onKey}
+    />
     {#if spec.checkbox}
       <label class="check"><input type="checkbox" bind:checked /> {spec.checkbox}</label>
     {/if}

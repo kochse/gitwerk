@@ -62,7 +62,7 @@
       month: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
-      second: '2-digit',
+      second: '2-digit'
     })
   }
 </script>
@@ -74,7 +74,9 @@
     <div class="modal-head">
       <div>
         <h2>{tr('🛡 Sicherheitsnetz (Operation-Log)')}</h2>
-        <p class="dim">{tr('Automatische Snapshots vor riskanten Git-Aktionen – inkl. uncommitteter Änderungen, bleiben auch nach Neustart erhalten.')}</p>
+        <p class="dim">
+          {tr('Automatische Snapshots vor riskanten Git-Aktionen – inkl. uncommitteter Änderungen, bleiben auch nach Neustart erhalten.')}
+        </p>
       </div>
       <button class="iconbtn" onclick={onClose} title={tr('Schließen (Esc)')}>✕</button>
     </div>
@@ -96,7 +98,9 @@
     {:else if error}
       <div class="empty">{error}</div>
     {:else if entries.length === 0}
-      <div class="empty">{tr('Noch keine Snapshots gespeichert. Vor Commit, Reset, Rebase, Merge oder Verwerfen wird automatisch einer angelegt.')}</div>
+      <div class="empty">
+        {tr('Noch keine Snapshots gespeichert. Vor Commit, Reset, Rebase, Merge oder Verwerfen wird automatisch einer angelegt.')}
+      </div>
     {:else}
       <div class="snap-list">
         {#each entries as e (e.id)}
@@ -107,7 +111,9 @@
                 {#if e.branch}<span class="chip-mini">⎇ {e.branch}</span>{/if}
                 <span class="mono dim">{e.head.slice(0, 7)}</span>
                 {#if e.stashSha}
-                  <span class="badge-dirty" title={tr('Enthält gesicherte Änderungen aus dem Arbeitsverzeichnis')}>{tr('+ Arbeitsverzeichnis')}</span>
+                  <span class="badge-dirty" title={tr('Enthält gesicherte Änderungen aus dem Arbeitsverzeichnis')}
+                    >{tr('+ Arbeitsverzeichnis')}</span
+                  >
                 {/if}
               </div>
               <div class="dim snap-time">{formatTime(e.timestamp)}</div>

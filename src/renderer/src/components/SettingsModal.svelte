@@ -6,11 +6,30 @@
   import { tr } from '../i18n.svelte'
   import { untrack } from 'svelte'
   import { api } from '../api'
-  import type { AppSettings, EditorChoice, Language, SigningConfig, TerminalChoice, ToolSettings, UpdateChannel } from '../../../shared/types'
+  import type {
+    AppSettings,
+    EditorChoice,
+    Language,
+    SigningConfig,
+    TerminalChoice,
+    ToolSettings,
+    UpdateChannel
+  } from '../../../shared/types'
   import { lang, setLanguage } from '../i18n.svelte'
   import { unwrap } from '../util'
   import { setTheme, theme, THEME_LABEL, type ThemeMode } from '../theme.svelte'
-  import { ACCENTS, changeDiffSize, DIFF_SIZE_MAX, DIFF_SIZE_MIN, every, FETCH_MINUTES, prefs, setPref, type Accent, type PullPref } from '../prefs.svelte'
+  import {
+    ACCENTS,
+    changeDiffSize,
+    DIFF_SIZE_MAX,
+    DIFF_SIZE_MIN,
+    every,
+    FETCH_MINUTES,
+    prefs,
+    setPref,
+    type Accent,
+    type PullPref
+  } from '../prefs.svelte'
 
   interface Props {
     /** section to show first (e.g. "git" after a missing identity) */
@@ -29,7 +48,7 @@
     { id: 'signing', label: tr('Signieren') },
     { id: 'tools', label: tr('Werkzeuge') },
     { id: 'ai', label: tr('KI') },
-    { id: 'github', label: tr('GitHub') },
+    { id: 'github', label: tr('GitHub') }
   ])
   let active = $state<SettingsSection>(untrack(() => section))
 
@@ -70,24 +89,32 @@
   }
 
   const zoomPct = $derived(Math.round((s?.zoom ?? 1) * 100))
-  const setZoom = (z: number) => act(() => unwrap(api.setZoom(Math.round(z * 10) / 10)), tr('Textgröße {p0} %', { p0: Math.round(z * 100) }))
+  const setZoom = (z: number) =>
+    act(() => unwrap(api.setZoom(Math.round(z * 10) / 10)), tr('Textgröße {p0} %', { p0: Math.round(z * 100) }))
 
   const identityChanged = $derived(!!s && (name.trim() !== s.identity.name || email.trim() !== s.identity.email))
-  const setRerere = (on: boolean) => act(() => unwrap(api.setRerere(on)), on ? tr('Konfliktlösungen werden gemerkt (git rerere)') : tr('git rerere ausgeschaltet'))
+  const setRerere = (on: boolean) =>
+    act(() => unwrap(api.setRerere(on)), on ? tr('Konfliktlösungen werden gemerkt (git rerere)') : tr('git rerere ausgeschaltet'))
   const saveIdentity = () => act(() => unwrap(api.setGitIdentity(name, email)), tr('Git-Identität gespeichert'))
 
   const saveKey = (k: string) =>
-    act(async () => {
-      await unwrap(api.setAiKey(k))
-      aiKey = ''
-    }, k ? tr('API-Schlüssel gespeichert') : tr('API-Schlüssel entfernt'))
+    act(
+      async () => {
+        await unwrap(api.setAiKey(k))
+        aiKey = ''
+      },
+      k ? tr('API-Schlüssel gespeichert') : tr('API-Schlüssel entfernt')
+    )
 
   const saveToken = (t: string) =>
-    act(async () => {
-      await unwrap(api.setGithubToken(t))
-      ghToken = ''
-      onGithubChanged()
-    }, t ? tr('GitHub-Token gespeichert') : tr('GitHub-Token entfernt'))
+    act(
+      async () => {
+        await unwrap(api.setGithubToken(t))
+        ghToken = ''
+        onGithubChanged()
+      },
+      t ? tr('GitHub-Token gespeichert') : tr('GitHub-Token entfernt')
+    )
 
   const signingChanged = $derived(!!s && JSON.stringify(signing) !== JSON.stringify(s.signing))
   const saveSigning = () => act(() => unwrap(api.setSigning($state.snapshot(signing))), tr('Signier-Einstellungen gespeichert'))
@@ -104,45 +131,63 @@
     { id: 'webstorm', label: tr('WebStorm') },
     { id: 'idea', label: tr('IntelliJ IDEA') },
     { id: 'system', label: tr('Standard-App des Systems') },
-    { id: 'custom', label: tr('Eigener Befehl…') },
+    { id: 'custom', label: tr('Eigener Befehl…') }
   ])
-  const TERMINALS: { id: TerminalChoice; label: string }[] = $derived(isMac
-    ? [
-        { id: 'terminal', label: tr('Terminal') },
-        { id: 'iterm', label: tr('iTerm') },
-        { id: 'warp', label: tr('Warp') },
-        { id: 'ghostty', label: tr('Ghostty') },
-        { id: 'custom', label: tr('Eigener Befehl…') },
-      ]
-    : isWin
+  const TERMINALS: { id: TerminalChoice; label: string }[] = $derived(
+    isMac
       ? [
-          { id: 'auto', label: tr('Windows Terminal') },
-          { id: 'powershell', label: tr('PowerShell') },
-          { id: 'cmd', label: tr('Eingabeaufforderung') },
-          { id: 'custom', label: tr('Eigener Befehl…') },
+          { id: 'terminal', label: tr('Terminal') },
+          { id: 'iterm', label: tr('iTerm') },
+          { id: 'warp', label: tr('Warp') },
+          { id: 'ghostty', label: tr('Ghostty') },
+          { id: 'custom', label: tr('Eigener Befehl…') }
         ]
-      : [
-          { id: 'auto', label: tr('Automatisch') },
-          { id: 'custom', label: tr('Eigener Befehl…') },
-        ])
+      : isWin
+        ? [
+            { id: 'auto', label: tr('Windows Terminal') },
+            { id: 'powershell', label: tr('PowerShell') },
+            { id: 'cmd', label: tr('Eingabeaufforderung') },
+            { id: 'custom', label: tr('Eigener Befehl…') }
+          ]
+        : [
+            { id: 'auto', label: tr('Automatisch') },
+            { id: 'custom', label: tr('Eigener Befehl…') }
+          ]
+  )
   const ACCENT_LABEL: Record<Accent, string> = $derived({
-    blue: tr('Blau'), purple: tr('Lila'), pink: tr('Pink'), red: tr('Rot'), orange: tr('Orange'), green: tr('Grün'), teal: tr('Türkis'), graphite: tr('Graphit'),
+    blue: tr('Blau'),
+    purple: tr('Lila'),
+    pink: tr('Pink'),
+    red: tr('Rot'),
+    orange: tr('Orange'),
+    green: tr('Grün'),
+    teal: tr('Türkis'),
+    graphite: tr('Graphit')
   })
   /** swatch colors, independent of the current theme */
-  const SWATCH: Record<Accent, string> = { blue: '#3b82f6', purple: '#8b5cf6', pink: '#e2559a', red: '#e04652', orange: '#e9773d', green: '#2ea36b', teal: '#1fa6bb', graphite: '#7b8494' }
+  const SWATCH: Record<Accent, string> = {
+    blue: '#3b82f6',
+    purple: '#8b5cf6',
+    pink: '#e2559a',
+    red: '#e04652',
+    orange: '#e9773d',
+    green: '#2ea36b',
+    teal: '#1fa6bb',
+    graphite: '#7b8494'
+  }
   const LANGS: { id: Language; label: string }[] = $derived([
     { id: 'de', label: tr('Deutsch') },
-    { id: 'en', label: tr('English') },
+    { id: 'en', label: tr('English') }
   ])
   const PULL: { id: PullPref; label: string }[] = $derived([
     { id: 'ff', label: tr('Nur Fast-Forward') },
     { id: 'rebase', label: tr('Rebase') },
-    { id: 'merge', label: tr('Merge') },
+    { id: 'merge', label: tr('Merge') }
   ])
 
   const CHANNELS: { id: UpdateChannel; label: string }[] = $derived([
     { id: 'stable', label: tr('Stabil') },
-    { id: 'beta', label: tr('Beta') },
+    { id: 'beta', label: tr('Beta') }
   ])
   const setChannel = (c: UpdateChannel) =>
     act(() => unwrap(api.setUpdateChannel(c)), c === 'beta' ? tr('Update-Kanal: Beta') : tr('Update-Kanal: Stabil'))
@@ -169,7 +214,11 @@
   }
 
   const MODES: ThemeMode[] = ['system', 'light', 'dark']
-  const GH_SOURCE = $derived({ stored: tr('In Gitwerk gespeichert'), gh: tr('Von der GitHub CLI („gh auth token“)'), none: tr('Kein Token') } as const)
+  const GH_SOURCE = $derived({
+    stored: tr('In Gitwerk gespeichert'),
+    gh: tr('Von der GitHub CLI („gh auth token“)'),
+    none: tr('Kein Token')
+  } as const)
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onClose()} />
@@ -197,7 +246,14 @@
         <h3>{tr('Akzentfarbe')}</h3>
         <div class="accent-dots">
           {#each ACCENTS as a (a)}
-            <button class="accent-dot" class:on={prefs.accent === a} style:background={SWATCH[a]} title={ACCENT_LABEL[a]} aria-label={ACCENT_LABEL[a]} onclick={() => setPref('accent', a)}></button>
+            <button
+              class="accent-dot"
+              class:on={prefs.accent === a}
+              style:background={SWATCH[a]}
+              title={ACCENT_LABEL[a]}
+              aria-label={ACCENT_LABEL[a]}
+              onclick={() => setPref('accent', a)}
+            ></button>
           {/each}
         </div>
 
@@ -233,17 +289,31 @@
         <p class="dim st-hint">{tr('Rebase und Merge legen lokale Änderungen währenddessen beiseite (autostash).')}</p>
 
         <h3>{tr('Lokale Checks')}</h3>
-        <label class="st-check"><input type="checkbox" checked={prefs.checksBeforePush} onchange={(e) => setPref('checksBeforePush', e.currentTarget.checked)} /> {tr('Vor jedem Push die lokalen Checks ausführen (.gitwerk/checks.json)')}</label>
+        <label class="st-check"
+          ><input type="checkbox" checked={prefs.checksBeforePush} onchange={(e) => setPref('checksBeforePush', e.currentTarget.checked)} />
+          {tr('Vor jedem Push die lokalen Checks ausführen (.gitwerk/checks.json)')}</label
+        >
         <p class="dim st-hint">{tr('Schlägt ein Check fehl, fragt Gitwerk, ob trotzdem gepusht werden soll.')}</p>
 
         <h3>{tr('Benachrichtigungen')}</h3>
-        <label class="st-check"><input type="checkbox" checked={prefs.notify} onchange={(e) => setPref('notify', e.currentTarget.checked)} /> {tr('Systemhinweis bei neuen Commits und fertiger CI, wenn Gitwerk im Hintergrund ist')}</label>
+        <label class="st-check"
+          ><input type="checkbox" checked={prefs.notify} onchange={(e) => setPref('notify', e.currentTarget.checked)} />
+          {tr('Systemhinweis bei neuen Commits und fertiger CI, wenn Gitwerk im Hintergrund ist')}</label
+        >
 
         <h3>{tr('Automatischer Fetch')}</h3>
-        <label class="st-check"><input type="checkbox" checked={prefs.autoFetch} onchange={(e) => setPref('autoFetch', e.currentTarget.checked)} /> {tr('Remotes im Hintergrund abrufen')}</label>
+        <label class="st-check"
+          ><input type="checkbox" checked={prefs.autoFetch} onchange={(e) => setPref('autoFetch', e.currentTarget.checked)} />
+          {tr('Remotes im Hintergrund abrufen')}</label
+        >
         <div class="st-row">
           <span>{tr('Intervall')}</span>
-          <select class="btn small" disabled={!prefs.autoFetch} value={prefs.fetchMinutes} onchange={(e) => setPref('fetchMinutes', Number(e.currentTarget.value))}>
+          <select
+            class="btn small"
+            disabled={!prefs.autoFetch}
+            value={prefs.fetchMinutes}
+            onchange={(e) => setPref('fetchMinutes', Number(e.currentTarget.value))}
+          >
             {#each FETCH_MINUTES as n (n)}<option value={n}>{every(n)}</option>{/each}
           </select>
         </div>
@@ -254,7 +324,9 @@
             <button class:on={s?.updateChannel === c.id} disabled={busy || !s} onclick={() => setChannel(c.id)}>{c.label}</button>
           {/each}
         </div>
-        <p class="dim st-hint">{tr('Beta bekommt auch Vorabversionen (Prereleases auf GitHub). Sie sind früher dran, aber weniger erprobt.')}</p>
+        <p class="dim st-hint">
+          {tr('Beta bekommt auch Vorabversionen (Prereleases auf GitHub). Sie sind früher dran, aber weniger erprobt.')}
+        </p>
         <div class="st-row">
           <button class="btn small" disabled={checking} onclick={checkUpdates}>{tr('Jetzt nach Updates suchen')}</button>
           {#if s}<span class="dim st-hint">{tr('Installiert: {version}', { version: s.version })}</span>{/if}
@@ -275,7 +347,10 @@
         </div>
 
         <h3>{tr('Hervorhebung')}</h3>
-        <label class="st-check"><input type="checkbox" checked={prefs.wordDiff} onchange={(e) => setPref('wordDiff', e.currentTarget.checked)} /> {tr('Geänderte Wörter innerhalb einer Zeile markieren')}</label>
+        <label class="st-check"
+          ><input type="checkbox" checked={prefs.wordDiff} onchange={(e) => setPref('wordDiff', e.currentTarget.checked)} />
+          {tr('Geänderte Wörter innerhalb einer Zeile markieren')}</label
+        >
       {:else if active === 'git'}
         <h3>{tr('Name und E-Mail für Commits')}</h3>
         <p class="dim st-hint">{tr('Gilt für alle Repositories (globale Git-Einstellung). Ein Repository kann eigene Werte haben.')}</p>
@@ -283,9 +358,12 @@
           <p class="st-warn">{tr('Noch nicht vollständig eingerichtet – ohne Name und E-Mail kann Git nicht committen.')}</p>
         {/if}
         <label class="st-field">{tr('Name')} <input class="input" bind:value={name} placeholder={tr('Vorname Nachname')} /></label>
-        <label class="st-field">{tr('E-Mail')} <input class="input" type="email" bind:value={email} placeholder="name@beispiel.de" /></label>
+        <label class="st-field">{tr('E-Mail')} <input class="input" type="email" bind:value={email} placeholder="name@beispiel.de" /></label
+        >
         <div class="st-row">
-          <button class="btn primary small" disabled={busy || !identityChanged || !name.trim() || !email.trim()} onclick={saveIdentity}>{tr('Speichern')}</button>
+          <button class="btn primary small" disabled={busy || !identityChanged || !name.trim() || !email.trim()} onclick={saveIdentity}
+            >{tr('Speichern')}</button
+          >
         </div>
 
         <h3>{tr('Konflikte')}</h3>
@@ -293,12 +371,19 @@
           <input type="checkbox" checked={!!s?.rerere} disabled={busy || !s} onchange={(e) => setRerere(e.currentTarget.checked)} />
           {tr('Konfliktlösungen merken und wiederverwenden (git rerere)')}
         </label>
-        <p class="dim st-hint">{tr('Git merkt sich, wie du einen Konflikt gelöst hast, und wendet die Lösung beim nächsten gleichen Konflikt selbst an – etwa wenn du einen Branch erneut rebast. Gitwerk zeigt solche Dateien zum Prüfen an. Gilt für alle Repositories (globale Git-Einstellung).')}</p>
+        <p class="dim st-hint">
+          {tr(
+            'Git merkt sich, wie du einen Konflikt gelöst hast, und wendet die Lösung beim nächsten gleichen Konflikt selbst an – etwa wenn du einen Branch erneut rebast. Gitwerk zeigt solche Dateien zum Prüfen an. Gilt für alle Repositories (globale Git-Einstellung).'
+          )}
+        </p>
       {:else if active === 'signing'}
         <h3>{tr('Commits signieren')}</h3>
-        <p class="dim st-hint">{tr('Signierte Commits beweisen, dass sie von dir stammen. Gilt für alle Repositories (globale Git-Einstellung).')}</p>
+        <p class="dim st-hint">
+          {tr('Signierte Commits beweisen, dass sie von dir stammen. Gilt für alle Repositories (globale Git-Einstellung).')}
+        </p>
         <label class="st-check"><input type="checkbox" bind:checked={signing.commits} /> {tr('Commits signieren (commit.gpgsign)')}</label>
-        <label class="st-check"><input type="checkbox" bind:checked={signing.tags} /> {tr('Annotierte Tags signieren (tag.gpgsign)')}</label>
+        <label class="st-check"><input type="checkbox" bind:checked={signing.tags} /> {tr('Annotierte Tags signieren (tag.gpgsign)')}</label
+        >
         <h3>{tr('Format')}</h3>
         <div class="seg">
           <button class:on={signing.format === 'openpgp'} onclick={() => (signing.format = 'openpgp')}>{tr('GPG')}</button>
@@ -307,12 +392,22 @@
         </div>
         <label class="st-field">
           {signing.format === 'ssh' ? tr('Öffentlicher SSH-Schlüssel (Pfad)') : tr('Schlüssel-ID')}
-          <input class="input mono" bind:value={signing.key} placeholder={signing.format === 'ssh' ? '~/.ssh/id_ed25519.pub' : tr('leer = Standardschlüssel für deine E-Mail')} />
+          <input
+            class="input mono"
+            bind:value={signing.key}
+            placeholder={signing.format === 'ssh' ? '~/.ssh/id_ed25519.pub' : tr('leer = Standardschlüssel für deine E-Mail')}
+          />
         </label>
         {#if signing.format === 'openpgp'}
-          <p class="dim st-hint">{tr('Die Schlüssel-ID zeigt')} <code>{tr('gpg --list-secret-keys --keyid-format=long')}</code>{tr('. GnuPG muss installiert sein.')}</p>
+          <p class="dim st-hint">
+            {tr('Die Schlüssel-ID zeigt')} <code>{tr('gpg --list-secret-keys --keyid-format=long')}</code>{tr(
+              '. GnuPG muss installiert sein.'
+            )}
+          </p>
         {:else if signing.format === 'ssh'}
-          <p class="dim st-hint">{tr('Damit Gitwerk SSH-Signaturen prüfen kann, braucht Git eine Datei mit erlaubten Signierern (gpg.ssh.allowedSignersFile).')}</p>
+          <p class="dim st-hint">
+            {tr('Damit Gitwerk SSH-Signaturen prüfen kann, braucht Git eine Datei mit erlaubten Signierern (gpg.ssh.allowedSignersFile).')}
+          </p>
         {/if}
         <div class="st-row">
           <button class="btn primary small" disabled={busy || !signingChanged} onclick={saveSigning}>{tr('Speichern')}</button>
@@ -324,7 +419,10 @@
           {#each EDITORS as e (e.id)}<option value={e.id}>{e.label}</option>{/each}
         </select>
         {#if tools.editor === 'custom'}
-          <label class="st-field">{tr('Befehl')} <input class="input mono" bind:value={tools.editorCommand} placeholder={tr('z. B. nvim-qt oder /usr/local/bin/mate')} /></label>
+          <label class="st-field"
+            >{tr('Befehl')}
+            <input class="input mono" bind:value={tools.editorCommand} placeholder={tr('z. B. nvim-qt oder /usr/local/bin/mate')} /></label
+          >
           <p class="dim st-hint">{tr('Der Pfad der Datei wird angehängt.')}</p>
         {/if}
         <h3>{tr('Terminal')}</h3>
@@ -332,7 +430,9 @@
           {#each TERMINALS as t (t.id)}<option value={t.id}>{t.label}</option>{/each}
         </select>
         {#if tools.terminal === 'custom'}
-          <label class="st-field">{tr('Befehl')} <input class="input mono" bind:value={tools.terminalCommand} placeholder={tr('z. B. kitty')} /></label>
+          <label class="st-field"
+            >{tr('Befehl')} <input class="input mono" bind:value={tools.terminalCommand} placeholder={tr('z. B. kitty')} /></label
+          >
           <p class="dim st-hint">{tr('Startet im Ordner des Repositorys.')}</p>
         {/if}
         <div class="st-row">
@@ -340,21 +440,42 @@
         </div>
       {:else if active === 'ai'}
         <h3>{tr('Anthropic-API-Schlüssel')}</h3>
-        <p class="dim st-hint">{tr('Für KI-Commit-Nachrichten, Aufteilen, Konfliktvorschläge und Zusammenfassungen. Wird verschlüsselt im Schlüsselbund gespeichert.')}</p>
+        <p class="dim st-hint">
+          {tr(
+            'Für KI-Commit-Nachrichten, Aufteilen, Konfliktvorschläge und Zusammenfassungen. Wird verschlüsselt im Schlüsselbund gespeichert.'
+          )}
+        </p>
         <div class="st-status" class:ok={s?.aiKey}>{s ? (s.aiKey ? tr('● Schlüssel gespeichert') : tr('○ Kein Schlüssel')) : '…'}</div>
-        <label class="st-field">{tr('Neuer Schlüssel')} <input class="input" type="password" bind:value={aiKey} placeholder={tr('sk-ant-…')} autocomplete="off" /></label>
+        <label class="st-field"
+          >{tr('Neuer Schlüssel')}
+          <input class="input" type="password" bind:value={aiKey} placeholder={tr('sk-ant-…')} autocomplete="off" /></label
+        >
         <div class="st-row">
-          <button class="btn primary small" disabled={busy || !aiKey.trim()} onclick={() => saveKey(aiKey.trim())}>{tr('Speichern')}</button>
+          <button class="btn primary small" disabled={busy || !aiKey.trim()} onclick={() => saveKey(aiKey.trim())}>{tr('Speichern')}</button
+          >
           {#if s?.aiKey}<button class="btn small danger" disabled={busy} onclick={() => saveKey('')}>{tr('Entfernen')}</button>{/if}
         </div>
       {:else if active === 'github'}
         <h3>{tr('GitHub-Token')}</h3>
-        <p class="dim st-hint">{tr('Für Pull Requests und CI-Status, auch bei privaten Repositories. Ohne eigenen Token nutzt Gitwerk die angemeldete GitHub CLI.')}</p>
-        <div class="st-status" class:ok={s && s.githubToken !== 'none'}>{s ? `${s.githubToken === 'none' ? '○' : '●'} ${GH_SOURCE[s.githubToken]}` : '…'}</div>
-        <label class="st-field">{tr('Neuer Token')} <input class="input" type="password" bind:value={ghToken} placeholder={tr('github_pat_…')} autocomplete="off" /></label>
+        <p class="dim st-hint">
+          {tr(
+            'Für Pull Requests und CI-Status, auch bei privaten Repositories. Ohne eigenen Token nutzt Gitwerk die angemeldete GitHub CLI.'
+          )}
+        </p>
+        <div class="st-status" class:ok={s && s.githubToken !== 'none'}>
+          {s ? `${s.githubToken === 'none' ? '○' : '●'} ${GH_SOURCE[s.githubToken]}` : '…'}
+        </div>
+        <label class="st-field"
+          >{tr('Neuer Token')}
+          <input class="input" type="password" bind:value={ghToken} placeholder={tr('github_pat_…')} autocomplete="off" /></label
+        >
         <div class="st-row">
-          <button class="btn primary small" disabled={busy || !ghToken.trim()} onclick={() => saveToken(ghToken.trim())}>{tr('Speichern')}</button>
-          {#if s?.githubToken === 'stored'}<button class="btn small danger" disabled={busy} onclick={() => saveToken('')}>{tr('Entfernen')}</button>{/if}
+          <button class="btn primary small" disabled={busy || !ghToken.trim()} onclick={() => saveToken(ghToken.trim())}
+            >{tr('Speichern')}</button
+          >
+          {#if s?.githubToken === 'stored'}<button class="btn small danger" disabled={busy} onclick={() => saveToken('')}
+              >{tr('Entfernen')}</button
+            >{/if}
         </div>
       {/if}
 

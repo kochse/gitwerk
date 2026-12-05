@@ -79,7 +79,13 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div class="backdrop pal-backdrop" onmousedown={onClose}>
   <div class="palette" onmousedown={(e) => e.stopPropagation()}>
-    <input bind:this={input} class="pal-input" placeholder={tr('Befehl, Branch oder Commit suchen…')} bind:value={query} onkeydown={onKey} />
+    <input
+      bind:this={input}
+      class="pal-input"
+      placeholder={tr('Befehl, Branch oder Commit suchen…')}
+      bind:value={query}
+      onkeydown={onKey}
+    />
     <div class="pal-list" bind:this={list}>
       {#each shown as c, i (c.group + c.label + i)}
         <button class="pal-item" class:on={i === active} onmousemove={() => (active = i)} onclick={() => pick(c)}>

@@ -32,7 +32,7 @@
     ship = null,
     onOpenShip,
     onOpenUrl,
-    onClose,
+    onClose
   }: Props = $props()
 
   let details = $state<PullDetails | null>(null)
@@ -118,7 +118,7 @@
       const c = await onAddComment(prNumber, replyText.trim(), {
         path: replyLine.path,
         line: replyLine.line,
-        commitId: details.headSha,
+        commitId: details.headSha
       })
       if (c) {
         details = { ...details, comments: [...details.comments, c] }
@@ -157,7 +157,8 @@
     {#if details}
       <button class="btn small" class:on={viewTab === 'files'} onclick={() => (viewTab = 'files')}>
         {tr('Dateien ({n})', { n: details.files.length })}
-        {#if reviewed.size > 0} · ✓ {reviewed.size}/{details.files.length}{/if}
+        {#if reviewed.size > 0}
+          · ✓ {reviewed.size}/{details.files.length}{/if}
       </button>
       <button class="btn small" class:on={viewTab === 'conversation'} onclick={() => (viewTab = 'conversation')}>
         {tr('Kommentare ({n})', { n: details.comments.length })}
@@ -175,7 +176,12 @@
 
   {#if prShip}
     <div class="pr-ship" class:run={prShip.running}>
-      <span class="pr-ship-badge {prShip.running ? 'run' : prShip.outcome}">{#if prShip.running}<span class="spin"></span>{/if}{tr('Claude Code {cmd}: {outcome}', { cmd: shipLabel(prShip.command), outcome: shipOutcome(prShip) })}</span>
+      <span class="pr-ship-badge {prShip.running ? 'run' : prShip.outcome}"
+        >{#if prShip.running}<span class="spin"></span>{/if}{tr('Claude Code {cmd}: {outcome}', {
+          cmd: shipLabel(prShip.command),
+          outcome: shipOutcome(prShip)
+        })}</span
+      >
       <span class="pr-ship-line dim" title={shipSummary(prShip)}>{shipSummary(prShip)}</span>
       {#if onOpenShip}<button class="btn small" onclick={onOpenShip}>{tr('Verlauf öffnen')}</button>{/if}
     </div>
@@ -228,14 +234,17 @@
                     <button
                       class="pr-add-c"
                       title={tr('Inline-Kommentar an Zeile {line} schreiben', { line: l.b })}
-                      onclick={() => ((replyLine = { path: currentFile.filename, line: l.b! }), (replyText = ''))}
-                    >+</button>
+                      onclick={() => ((replyLine = { path: currentFile.filename, line: l.b! }), (replyText = ''))}>+</button
+                    >
                   {:else}
                     <span class="pr-add-c-sp"></span>
                   {/if}
                   <span class="tx">
                     {#if l.kind === 'add' || l.kind === 'del' || l.kind === 'ctx'}
-                      {l.text[0] ?? ''}{#each highlightLine(l.text.slice(1), currentFile.filename) as tk, j (j)}{#if tk.kind === 'plain'}{tk.text}{:else}<span class="tok-{tk.kind}">{tk.text}</span>{/if}{/each}
+                      {l.text[0] ??
+                        ''}{#each highlightLine(l.text.slice(1), currentFile.filename) as tk, j (j)}{#if tk.kind === 'plain'}{tk.text}{:else}<span
+                            class="tok-{tk.kind}">{tk.text}</span
+                          >{/if}{/each}
                     {:else}
                       {l.text}
                     {/if}
@@ -266,8 +275,12 @@
 
       <div class="pr-review-bar">
         <input class="input" bind:value={reviewBody} placeholder={tr('Zusammenfassung für dein Review (optional)…')} />
-        <button class="btn small" disabled={submittingReview || !reviewBody.trim()} onclick={() => submitReview('COMMENT')}>{tr('Kommentieren')}</button>
-        <button class="btn small danger" disabled={submittingReview} onclick={() => submitReview('REQUEST_CHANGES')}>{tr('Änderungen anfordern')}</button>
+        <button class="btn small" disabled={submittingReview || !reviewBody.trim()} onclick={() => submitReview('COMMENT')}
+          >{tr('Kommentieren')}</button
+        >
+        <button class="btn small danger" disabled={submittingReview} onclick={() => submitReview('REQUEST_CHANGES')}
+          >{tr('Änderungen anfordern')}</button
+        >
         <button class="btn small primary" disabled={submittingReview} onclick={() => submitReview('APPROVE')}>{tr('✓ Genehmigen')}</button>
       </div>
     {:else if viewTab === 'conversation'}
@@ -330,10 +343,42 @@
 </div>
 
 <style>
-  .pr-ship { display: flex; align-items: center; gap: 10px; padding: 5px 12px; border-bottom: 1px solid var(--line); font-size: 12px; min-width: 0 }
-  .pr-ship-badge { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line) }
-  .pr-ship-badge.run { color: var(--acc); border-color: var(--acc) }
-  .pr-ship-badge.success { color: var(--ok-fg); border-color: var(--ok-line) }
-  .pr-ship-badge.error, .pr-ship-badge.stopped { color: var(--err-fg); border-color: var(--err-line) }
-  .pr-ship-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .pr-ship {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 12px;
+    border-bottom: 1px solid var(--line);
+    font-size: 12px;
+    min-width: 0;
+  }
+  .pr-ship-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    padding: 1px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+  }
+  .pr-ship-badge.run {
+    color: var(--acc);
+    border-color: var(--acc);
+  }
+  .pr-ship-badge.success {
+    color: var(--ok-fg);
+    border-color: var(--ok-line);
+  }
+  .pr-ship-badge.error,
+  .pr-ship-badge.stopped {
+    color: var(--err-fg);
+    border-color: var(--err-line);
+  }
+  .pr-ship-line {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 </style>

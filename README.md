@@ -230,7 +230,7 @@ npm install          # Abhängigkeiten (Electron lädt sein Binary beim ersten S
 npm run dev          # starten, Änderungen an der Oberfläche laden sofort neu
 npm run typecheck    # TypeScript und Svelte prüfen (svelte-check)
 npm run lint         # Oxlint: Fehler im Code finden
-npm run format       # Oxfmt: Code formatieren, außer .svelte (prüfen: npm run format:check)
+npm run format       # Oxfmt: Code formatieren, auch .svelte (prüfen: npm run format:check)
 npm run build        # Haupt-, Preload- und Oberflächen-Code nach out/
 npm run dist         # fertige App lokal bauen, ohne Upload
 ```

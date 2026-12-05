@@ -26,9 +26,13 @@
   const ACTIONS: { value: RebaseAction; label: string; title: string }[] = $derived([
     { value: 'pick', label: tr('Behalten'), title: tr('Commit unverändert übernehmen') },
     { value: 'reword', label: tr('Umbenennen'), title: tr('Commit übernehmen, Nachricht ändern') },
-    { value: 'squash', label: tr('Zusammenfassen'), title: tr('Mit dem Commit darunter (älter) zusammenfassen, Nachrichten werden kombiniert') },
+    {
+      value: 'squash',
+      label: tr('Zusammenfassen'),
+      title: tr('Mit dem Commit darunter (älter) zusammenfassen, Nachrichten werden kombiniert')
+    },
     { value: 'fixup', label: tr('Fixup'), title: tr('Mit dem Commit darunter zusammenfassen, diese Nachricht verwerfen') },
-    { value: 'drop', label: tr('Löschen'), title: tr('Commit entfernen') },
+    { value: 'drop', label: tr('Löschen'), title: tr('Commit entfernen') }
   ])
 
   /** oldest first, as git applies them */
@@ -42,9 +46,7 @@
     if (rows.some((r) => r.action === 'reword' && !r.message.trim())) return tr('Umbenannte Commits brauchen eine Nachricht.')
     return null
   })
-  const changed = $derived(
-    rows.some((r, i) => r.action !== 'pick' || r.c.hash !== commits[commits.length - 1 - i].hash)
-  )
+  const changed = $derived(rows.some((r, i) => r.action !== 'pick' || r.c.hash !== commits[commits.length - 1 - i].hash))
   const dropped = $derived(rows.filter((r) => r.action === 'drop').length)
 
   function move(from: number, to: number) {
@@ -71,7 +73,9 @@
 <div class="backdrop" onmousedown={onClose}>
   <div class="modal wide" onmousedown={(e) => e.stopPropagation()}>
     <h2>{tr('Interaktiver Rebase auf „{branch}“', { branch })}</h2>
-    <p class="dim hint">{tr('Commits ziehen zum Umsortieren (oben = neuester). „Zusammenfassen“ verbindet einen Commit mit dem darunter.')}</p>
+    <p class="dim hint">
+      {tr('Commits ziehen zum Umsortieren (oben = neuester). „Zusammenfassen“ verbindet einen Commit mit dem darunter.')}
+    </p>
     <div class="rb-list">
       {#each rows as r, i (r.c.hash)}
         <div
@@ -110,11 +114,16 @@
         </div>
       {/each}
     </div>
-    {#if error}<p class="rb-error">{error}</p>{:else if dropped > 0}<p class="dim hint">{tr('{p0} entfernt – mit „Rückgängig“ zurückholbar.', { p0: dropped === 1 ? tr('1 Commit wird') : tr('{dropped} Commits werden', { dropped }) })}</p>{/if}
+    {#if error}<p class="rb-error">{error}</p>{:else if dropped > 0}<p class="dim hint">
+        {tr('{p0} entfernt – mit „Rückgängig“ zurückholbar.', {
+          p0: dropped === 1 ? tr('1 Commit wird') : tr('{dropped} Commits werden', { dropped })
+        })}
+      </p>{/if}
     <div class="row">
       <div class="spacer"></div>
       <button class="btn" onclick={onClose}>{tr('Abbrechen')}</button>
-      <button class="btn primary" disabled={!!error || !changed} onclick={() => (onSubmit(steps), onClose())}>{tr('Rebase starten')}</button>
+      <button class="btn primary" disabled={!!error || !changed} onclick={() => (onSubmit(steps), onClose())}>{tr('Rebase starten')}</button
+      >
     </div>
   </div>
 </div>

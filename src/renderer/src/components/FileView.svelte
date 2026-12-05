@@ -63,7 +63,10 @@
   <div class="dh">
     <span class="dh-title mono">{path}</span>
     <span class="seg">
-      <button class:on={mode === 'history'} onclick={() => (mode = 'history')}>{tr('Historie')}{#if log} ({log.length}){/if}</button>
+      <button class:on={mode === 'history'} onclick={() => (mode = 'history')}
+        >{tr('Historie')}{#if log}
+          ({log.length}){/if}</button
+      >
       <button class:on={mode === 'blame'} onclick={() => (mode = 'blame')}>{tr('Blame')}</button>
     </span>
     {#if mode === 'blame' && rev}
@@ -89,10 +92,32 @@
         <span class="dim fh-date" title={fullDate(c.date)}>{relTime(c.date)}</span>
         <span class="acts">
           {#if onRestore}
-            <button class="iconbtn" title={tr('Diese Version im Arbeitsverzeichnis wiederherstellen')} onclick={(e) => { e.stopPropagation(); onRestore(c.hash) }}>↺</button>
+            <button
+              class="iconbtn"
+              title={tr('Diese Version im Arbeitsverzeichnis wiederherstellen')}
+              onclick={(e) => {
+                e.stopPropagation()
+                onRestore(c.hash)
+              }}>↺</button
+            >
           {/if}
-          <button class="iconbtn" title={tr('Blame bei diesem Stand')} onclick={(e) => { e.stopPropagation(); rev = c.hash; mode = 'blame' }}>{tr('Blame')}</button>
-          <button class="iconbtn" title={tr('Im Verlauf zeigen')} onclick={(e) => { e.stopPropagation(); onCommit(c.hash) }}>⌖</button>
+          <button
+            class="iconbtn"
+            title={tr('Blame bei diesem Stand')}
+            onclick={(e) => {
+              e.stopPropagation()
+              rev = c.hash
+              mode = 'blame'
+            }}>{tr('Blame')}</button
+          >
+          <button
+            class="iconbtn"
+            title={tr('Im Verlauf zeigen')}
+            onclick={(e) => {
+              e.stopPropagation()
+              onCommit(c.hash)
+            }}>⌖</button
+          >
         </span>
       </div>
     {/each}
@@ -104,15 +129,23 @@
         <div class="bl-row" class:alt={shade.get(l.hash) === 1} class:first oncontextmenu={(e) => onLineMenu?.(l, rev, e)}>
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <span class="bl-info" title={l.hash === zero ? tr('Noch nicht committet') : `${l.summary}\n${l.author}, ${fullDate(l.date)}`}
-            onclick={() => l.hash !== zero && onCommit(l.hash)}>
+          <span
+            class="bl-info"
+            title={l.hash === zero ? tr('Noch nicht committet') : `${l.summary}\n${l.author}, ${fullDate(l.date)}`}
+            onclick={() => l.hash !== zero && onCommit(l.hash)}
+          >
             {#if first}
-              {#if l.hash === zero}<span class="dim">{tr('nicht committet')}</span>{:else}<span class="bl-sha">{l.hash.slice(0, 7)}</span> <span class="bl-author">{l.author}</span> <span class="dim">{relTime(l.date)}</span>{/if}
+              {#if l.hash === zero}<span class="dim">{tr('nicht committet')}</span>{:else}<span class="bl-sha">{l.hash.slice(0, 7)}</span>
+                <span class="bl-author">{l.author}</span> <span class="dim">{relTime(l.date)}</span>{/if}
             {/if}
           </span>
           <span class="ln">{l.line}</span>
           {#if onExplain && l.hash !== zero}
-            <button class="bl-explain" title={tr('✨ Was ist hier passiert? – Claude erklärt die Zeile anhand von Commit und Pull Request')} onclick={() => onExplain(l, rev)}>✨</button>
+            <button
+              class="bl-explain"
+              title={tr('✨ Was ist hier passiert? – Claude erklärt die Zeile anhand von Commit und Pull Request')}
+              onclick={() => onExplain(l, rev)}>✨</button
+            >
           {/if}
           <span class="tx">{l.text}</span>
         </div>

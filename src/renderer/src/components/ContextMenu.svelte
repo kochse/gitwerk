@@ -1,8 +1,5 @@
 <script lang="ts" module>
-  export type MenuItem =
-    | { label: string; action: () => void; danger?: boolean; disabled?: boolean }
-    | { sep: true }
-    | { heading: string }
+  export type MenuItem = { label: string; action: () => void; danger?: boolean; disabled?: boolean } | { sep: true } | { heading: string }
   export interface MenuSpec {
     x: number
     y: number
@@ -60,7 +57,9 @@
     {:else if 'heading' in it}
       <div class="ctx-head">{it.heading}</div>
     {:else}
-      <button class="ctx-item" class:danger={it.danger} disabled={it.disabled} role="menuitem" onclick={() => pick(it.action)}>{it.label}</button>
+      <button class="ctx-item" class:danger={it.danger} disabled={it.disabled} role="menuitem" onclick={() => pick(it.action)}
+        >{it.label}</button
+      >
     {/if}
   {/each}
 </div>

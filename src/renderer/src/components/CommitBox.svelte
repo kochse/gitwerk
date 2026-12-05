@@ -121,10 +121,20 @@
   async function submit() {
     if (!can) return
     if (untouched) {
-      const ok = await api.confirm(tr('Commit-Vorlage unverändert committen?'), tr('Die Nachricht entspricht noch genau der Vorlage aus commit.template.'), tr('Trotzdem committen'), tr('Bearbeiten'))
+      const ok = await api.confirm(
+        tr('Commit-Vorlage unverändert committen?'),
+        tr('Die Nachricht entspricht noch genau der Vorlage aus commit.template.'),
+        tr('Trotzdem committen'),
+        tr('Bearbeiten')
+      )
       if (!ok) return
     } else if (problems.length) {
-      const ok = await api.confirm(tr('Die Nachricht passt nicht zur Commit-Konvention'), problems.join('\n'), tr('Trotzdem committen'), tr('Korrigieren'))
+      const ok = await api.confirm(
+        tr('Die Nachricht passt nicht zur Commit-Konvention'),
+        problems.join('\n'),
+        tr('Trotzdem committen'),
+        tr('Korrigieren')
+      )
       if (!ok) return
     }
     const msg = body.trim() ? `${summary.trim()}\n\n${body.trim()}` : summary.trim()
@@ -139,16 +149,27 @@
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit()
   }
   const commitLabel = $derived(amend ? tr('Commit ändern') : tr('Commit auf {p0}', { p0: branch ?? 'HEAD' }))
-  const staged = $derived(stagedCount === 0 ? tr('nichts gestaged') : stagedCount === 1 ? tr('1 Datei gestaged') : tr('{n} Dateien gestaged', { n: stagedCount }))
+  const staged = $derived(
+    stagedCount === 0 ? tr('nichts gestaged') : stagedCount === 1 ? tr('1 Datei gestaged') : tr('{n} Dateien gestaged', { n: stagedCount })
+  )
 </script>
 
 <div class="commitbox" class:sized={height !== null} style:height={height ? `${height}px` : undefined} bind:this={box}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="cb-grip" title={tr('Ziehen, um die Commit-Box zu vergrößern – Doppelklick setzt zurück')} onmousedown={startResize} ondblclick={resetHeight}></div>
+  <div
+    class="cb-grip"
+    title={tr('Ziehen, um die Commit-Box zu vergrößern – Doppelklick setzt zurück')}
+    onmousedown={startResize}
+    ondblclick={resetHeight}
+  ></div>
   <div class="cb-target">
     <span class="cb-branch" title={branch ? tr('Commit auf {p0}', { p0: branch }) : tr('detached HEAD')}>⎇ {branch ?? 'HEAD'}</span>
     <span class="dim">· {staged}</span>
-    {#if summary.length > 0}<span class="cb-len" class:over={summary.length > 72} title={tr('Git-Konvention: Zusammenfassung höchstens 72 Zeichen')}>{summary.length}/72</span>{/if}
+    {#if summary.length > 0}<span
+        class="cb-len"
+        class:over={summary.length > 72}
+        title={tr('Git-Konvention: Zusammenfassung höchstens 72 Zeichen')}>{summary.length}/72</span
+      >{/if}
   </div>
   <input
     class="cb-summary"
@@ -161,7 +182,9 @@
   <textarea class="cb-body" placeholder={tr('Beschreibung (optional)…')} bind:value={body} onkeydown={onKey}></textarea>
   <div class="row cb-actions">
     <label class="switch"><input type="checkbox" bind:checked={amend} /><span class="sw"></span>{tr('Amend')}</label>
-    <label class="switch" title={tr('Commit mit GPG/SSH signieren (-S)')}><input type="checkbox" bind:checked={sign} /><span class="sw"></span>{tr('Signieren')}</label>
+    <label class="switch" title={tr('Commit mit GPG/SSH signieren (-S)')}
+      ><input type="checkbox" bind:checked={sign} /><span class="sw"></span>{tr('Signieren')}</label
+    >
     <div class="spacer"></div>
     <button
       class="btn ai icon-only"

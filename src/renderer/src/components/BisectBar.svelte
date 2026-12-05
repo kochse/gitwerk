@@ -21,7 +21,10 @@
   <b>{tr('Bisect')}</b>
   {#if bisect.found}
     {@const found = bisect.found}
-    <span>{tr('Erster schlechter Commit:')} <button class="link mono" onclick={() => onShow(found)}>{found.slice(0, 7)}</button> {foundSubject}</span>
+    <span
+      >{tr('Erster schlechter Commit:')} <button class="link mono" onclick={() => onShow(found)}>{found.slice(0, 7)}</button>
+      {foundSubject}</span
+    >
     <div class="spacer"></div>
     <button class="btn small" onclick={() => onExplain(found)}>{tr('✨ Erklären')}</button>
     <button class="btn small primary" disabled={busy} onclick={onReset}>{tr('Bisect beenden')}</button>
@@ -33,7 +36,12 @@
     <span>
       {tr('Teste den ausgecheckten Commit')}
       {#if bisect.current}{@const cur = bisect.current}<button class="link mono" onclick={() => onShow(cur)}>{cur.slice(0, 7)}</button>{/if}
-      {tr('– noch {bisectCount} {p0}, etwa {steps} {p1}', { bisectCount: count, p0: count === 1 ? tr('Kandidat') : tr('Kandidaten'), steps: bisect.steps, p1: bisect.steps === 1 ? tr('Schritt') : tr('Schritte') })}
+      {tr('– noch {bisectCount} {p0}, etwa {steps} {p1}', {
+        bisectCount: count,
+        p0: count === 1 ? tr('Kandidat') : tr('Kandidaten'),
+        steps: bisect.steps,
+        p1: bisect.steps === 1 ? tr('Schritt') : tr('Schritte')
+      })}
     </span>
     <div class="spacer"></div>
     <button class="btn small good" disabled={busy} onclick={() => onMark('good')}>{tr('✓ Gut')}</button>

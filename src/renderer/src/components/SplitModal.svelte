@@ -38,7 +38,9 @@
   <div class="modal wide" onmousedown={(e) => e.stopPropagation()}>
     <h2>{tr('✨ Vorschlag: {p0}', { p0: plan.length === 1 ? tr('1 Commit') : tr('{n} Commits', { n: plan.length }) })}</h2>
     <p class="dim hint">
-      {tr('Claude hat die Änderungen gruppiert. Nachrichten lassen sich bearbeiten, Hunks per Auswahl in einen anderen Commit verschieben. Die Commits entstehen von oben nach unten; „Rückgängig“ macht alle zusammen rückgängig.')}
+      {tr(
+        'Claude hat die Änderungen gruppiert. Nachrichten lassen sich bearbeiten, Hunks per Auswahl in einen anderen Commit verschieben. Die Commits entstehen von oben nach unten; „Rückgängig“ macht alle zusammen rückgängig.'
+      )}
       {#if truncated}<br />{tr('Sehr viele Änderungen – Claude hat nicht jeden Hunk vollständig gesehen.')}{/if}
     </p>
     <div class="split-list">
@@ -56,8 +58,15 @@
                 <span class="mono">{it?.path ?? id}</span>
                 <span class="dim mono">{it?.label}</span>
                 <span class="spacer"></span>
-                <select class="btn small" value={ci} onchange={(e) => moveItem(id, ci, Number(e.currentTarget.value))} title={tr('In einen anderen Commit verschieben')}>
-                  {#each plan as _, k (k)}{#if plan[k].items.length > 0 || k === ci}<option value={k}>{tr('Commit {p0}', { p0: k + 1 })}</option>{/if}{/each}
+                <select
+                  class="btn small"
+                  value={ci}
+                  onchange={(e) => moveItem(id, ci, Number(e.currentTarget.value))}
+                  title={tr('In einen anderen Commit verschieben')}
+                >
+                  {#each plan as _, k (k)}{#if plan[k].items.length > 0 || k === ci}<option value={k}
+                        >{tr('Commit {p0}', { p0: k + 1 })}</option
+                      >{/if}{/each}
                   <option value={plan.length}>{tr('Neuer Commit')}</option>
                 </select>
               </div>

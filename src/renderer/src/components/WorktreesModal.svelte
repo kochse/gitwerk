@@ -50,7 +50,13 @@
 
   const base = (p: string) => p.split(/[\\/]/).pop() ?? p
   const shipLabel = (s: NonNullable<WorktreeStatus['ship']>) =>
-    s.running ? tr('/ship läuft') : s.outcome === 'success' ? tr('/ship fertig') : s.outcome === 'stopped' ? tr('/ship abgebrochen') : tr('/ship mit Fehler')
+    s.running
+      ? tr('/ship läuft')
+      : s.outcome === 'success'
+        ? tr('/ship fertig')
+        : s.outcome === 'stopped'
+          ? tr('/ship abgebrochen')
+          : tr('/ship mit Fehler')
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onClose()} />
@@ -106,10 +112,19 @@
               {#if !w.current}
                 <button class="btn small" disabled={w.missing} onclick={() => onOpenTab(w.path)}>{tr('Als Tab öffnen')}</button>
               {/if}
-              <button class="btn small" disabled={w.missing} title={tr('Im Editor öffnen')} onclick={() => onOpenIn(w.path, 'editor')}>{tr('Editor')}</button>
-              <button class="btn small" disabled={w.missing} title={tr('Im Terminal öffnen')} onclick={() => onOpenIn(w.path, 'terminal')}>{tr('Terminal')}</button>
+              <button class="btn small" disabled={w.missing} title={tr('Im Editor öffnen')} onclick={() => onOpenIn(w.path, 'editor')}
+                >{tr('Editor')}</button
+              >
+              <button class="btn small" disabled={w.missing} title={tr('Im Terminal öffnen')} onclick={() => onOpenIn(w.path, 'terminal')}
+                >{tr('Terminal')}</button
+              >
               {#if !w.current}
-                <button class="btn small danger" disabled={!!blocker || busy !== null} title={blocker ?? tr('Worktree entfernen…')} onclick={() => remove(w)}>
+                <button
+                  class="btn small danger"
+                  disabled={!!blocker || busy !== null}
+                  title={blocker ?? tr('Worktree entfernen…')}
+                  onclick={() => remove(w)}
+                >
                   {#if busy === w.path}<span class="spin"></span>{:else}{tr('Entfernen')}{/if}
                 </button>
               {/if}
@@ -122,15 +137,66 @@
 </div>
 
 <style>
-  .modal-head { display: flex; align-items: flex-start; gap: 8px }
-  .modal-head > div { flex: 1 }
-  .wt-list { overflow: auto; display: flex; flex-direction: column; gap: 6px }
-  .wt-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px }
-  .wt-row.current { border-color: var(--sel-line); background: var(--sel-soft) }
-  .wt-main { flex: 1; min-width: 0 }
-  .wt-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
-  .wt-sub { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px }
-  .wt-acts { display: flex; gap: 4px; flex: none }
-  .wt-ship { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--purple-bg); color: var(--purple); display: inline-flex; gap: 4px; align-items: center }
-  .wt-ship.running { background: var(--ai-hover-bg); color: var(--ai-fg) }
+  .modal-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .modal-head > div {
+    flex: 1;
+  }
+  .wt-list {
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .wt-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .wt-row.current {
+    border-color: var(--sel-line);
+    background: var(--sel-soft);
+  }
+  .wt-main {
+    flex: 1;
+    min-width: 0;
+  }
+  .wt-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .wt-sub {
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-top: 2px;
+  }
+  .wt-acts {
+    display: flex;
+    gap: 4px;
+    flex: none;
+  }
+  .wt-ship {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--purple-bg);
+    color: var(--purple);
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+  }
+  .wt-ship.running {
+    background: var(--ai-hover-bg);
+    color: var(--ai-fg);
+  }
 </style>

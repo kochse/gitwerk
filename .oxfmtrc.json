@@ -4,5 +4,6 @@
   "semi": false,
   "singleQuote": true,
   "trailingComma": "none",
+  "svelte": true,
   "ignorePatterns": [".claude/**", "gitwerk/**", "mockup/**", "out/**", "dist/**", "build/**", "test-results/**", "package-lock.json"]
 }
