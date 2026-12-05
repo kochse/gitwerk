@@ -9,6 +9,8 @@ import { cleanTools, DEFAULT_TOOLS, openInEditor, openTerminal, showInFolder, wi
 import * as github from './github'
 import { onShipUpdate, setShipStore, shipResume, shipRunning, shipSessionId, shipStart, shipState, shipStop, stopAllShips } from './ship'
 import { SHIP_COMMANDS } from '../shared/ship.ts'
+import { localChecksInfo, localChecksStart, localChecksStop, onLocalChecksUpdate, reportWaitingChecks, saveLocalChecks, stopAllLocalChecks, type Reporter } from './localChecks'
+import { commitStatus, STATUS_CONTEXT } from '../shared/localChecks.ts'
 import { markSeen, newsText, SeenStore, whatsNew } from './whatsnew'
 import { removeBlocker } from '../shared/worktrees.ts'
 import { CHANNEL, type GitMethod, type ThemeMode } from '../shared/rpc'
@@ -374,6 +376,19 @@ async function githubInfo(): Promise<GitHubInfo | null> {
   return base
 }
 
+/** Reports a local checks run to GitHub as the commit status `gitwerk/local`, when it can. */
+function checksReporter(r: Repo): Reporter {
+  return async (run) => {
+    const gh = await githubRepo(r)
+    if (!gh) return { state: 'off', message: null }
+    if (!(await github.canWrite())) return { state: 'off', message: tr('Kein GitHub-Token: Das Ergebnis wird nicht an GitHub gemeldet.') }
+    if (!(await r.onRemote(run.sha))) return { state: 'waiting', message: tr('Der Commit ist noch nicht auf GitHub – das Ergebnis wird nach dem Push gemeldet.') }
+    const status = commitStatus(run)
+    await github.setCommitStatus(gh.owner, gh.repo, run.sha, status)
+    return { state: 'sent', message: tr('An GitHub gemeldet: {context} = {state}', { context: STATUS_CONTEXT, state: status.state }) }
+  }
+}
+
 function openUrl(url: string) {
   // only web pages, and only GitHub, so a crafted link cannot start other programs
   if (!/^https:\/\/github\.com\//.test(url)) throw new Error(tr('Nur GitHub-Links werden geöffnet.'))
@@ -522,6 +537,19 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   },
   shipStop: async () => (shipStop(needRepo().info.path), null),
   shipState: async () => (repo ? shipState(repo.info.path) : null),
+  localChecksInfo: async () => localChecksInfo(needRepo().info.path),
+  saveLocalChecks: async (checks: unknown) => saveLocalChecks(needRepo().info.path, checks),
+  localChecksStart: async (rev?: unknown) => {
+    const r = needRepo()
+    const info = await localChecksInfo(r.info.path)
+    if (info.configError) throw new Error(info.configError)
+    const ref = typeof rev === 'string' && rev.trim() ? arg(rev, tr('Commit')) : 'HEAD'
+    const sha = await r.refSha(`${ref}^{commit}`).catch(() => '')
+    if (!sha) throw new Error(tr('Es gibt noch keinen Commit, der geprüft werden kann.'))
+    const { branch } = await r.snap()
+    return localChecksStart({ path: r.info.path, sha, branch, checks: info.checks ?? [], report: checksReporter(r) })
+  },
+  localChecksStop: async () => (localChecksStop(needRepo().info.path), null),
   initDialog: async () => {
     const dir = await chooseFolder()
     if (!dir) return null
@@ -782,6 +810,8 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   push: async (force?: boolean) => {
     const r = needRepo()
     await remote(force ? tr('Force-Push') : tr('Push'), false, (o) => r.push(o, !!force))
+    // a local checks result that waited for its commit to reach GitHub
+    reportWaitingChecks(r.info.path)
     return null
   },
   pushTags: async (name: string | null) => {
@@ -1283,6 +1313,9 @@ onShipUpdate((s) => {
   win?.webContents.send(CHANNEL.ship, s)
   if (!s.running) notifyChanged()
 })
+
+onLocalChecksUpdate((r) => win?.webContents.send(CHANNEL.localChecks, r))
+app.on('will-quit', () => stopAllLocalChecks())
 
 // A running /ship would die with Gitwerk anyway: say so before quitting.
 let quitConfirmed = false

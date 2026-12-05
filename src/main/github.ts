@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { readSecret, writeSecret } from './secret'
 import type { ChecksInfo, FailedCheck, PullComment, PullDetails, PullFile, PullRequest, PullReviewEntry } from '../shared/types'
 import { tr } from '../shared/i18n'
+import { localStatusOf } from '../shared/localChecks.ts'
 
 /** owner/repo of a GitHub remote URL (https, ssh or scp-like), else null. */
 export function parseGitHubRemote(url: string): { owner: string; repo: string } | null {
@@ -104,7 +105,7 @@ interface ApiCheckRuns {
 }
 interface ApiStatus {
   state: string
-  statuses: { state: string }[]
+  statuses: { state: string; context: string; description: string | null }[]
 }
 
 /** Check runs and commit statuses of one commit, combined. */
@@ -132,7 +133,17 @@ export async function checks(owner: string, repo: string, sha: string): Promise<
     failed,
     pending,
     url: `https://github.com/${owner}/${repo}/commit/${sha}/checks`,
+    local: localStatusOf(status.data.statuses),
   }
+}
+
+/** Whether requests can write (a stored token or one from the gh CLI). */
+export const canWrite = async () => !!(await token())
+
+/** Sets a commit status (Commit Status API), e.g. `gitwerk/local` for the local checks. */
+export async function setCommitStatus(owner: string, repo: string, sha: string, status: { state: 'pending' | 'success' | 'failure' | 'error'; description: string; context: string }): Promise<void> {
+  if (!(await token())) throw new Error(tr('Zum Melden des Ergebnisses wird ein GitHub-Token benötigt (Einstellungen → GitHub oder „gh auth login“).'))
+  await api(`/repos/${owner}/${repo}/statuses/${sha}`, { method: 'POST', body: status })
 }
 
 /** Opens a pull request from `head` into `base`. */

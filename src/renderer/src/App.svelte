@@ -72,6 +72,8 @@
   import ReviewPanel from './components/ReviewPanel.svelte'
   import PrModal from './components/PrModal.svelte'
   import ShipPanel from './components/ShipPanel.svelte'
+  import LocalChecksPanel from './components/LocalChecksPanel.svelte'
+  import { checks as localChecks, checksBeforePush, loadChecks, onChecksUpdate, reloadChecks, saveChecks, startChecks, stopChecks } from './localChecks.svelte'
   import { shipLabel } from './ship'
   import WhatsNewBar from './components/WhatsNewBar.svelte'
   import WorktreesModal from './components/WorktreesModal.svelte'
@@ -334,6 +336,16 @@
       }
     }),
   )
+  // Local checks (.gitwerk/checks.json): runs live in the main process, one per repository
+  $effect(() => {
+    const path = repo?.path ?? null
+    untrack(() => loadChecks(path))
+  })
+  $effect(() => api.onLocalChecks(onChecksUpdate))
+  const openChecks = () => ((localChecks.open = true), reloadChecks())
+  /** HEAD's commit, so a run that already passed there is not repeated before a push */
+  const headSha = () => commits.find((c) => c.refs.some((r) => r === 'HEAD' || r.startsWith('HEAD -> ')))?.hash ?? null
+
   // "What's new since my last look": on opening a tab, after a fetch and when the window gets focus again
   let newsGen = 0 // a check that started before "Gesehen" must not bring the old news back
   async function checkNews() {
@@ -1414,14 +1426,14 @@
   const fetchNow = () => run(tr('Fetch…'), async () => (await unwrap(api.fetch()), loadGithub(), checkNews()), tr('Fetch abgeschlossen'))
   const PULL_LABEL = $derived({ ff: tr('Pull'), rebase: tr('Pull mit Rebase'), merge: tr('Pull mit Merge') } as const)
   const pullNow = (mode: PullMode = prefs.pullMode) => run(`${PULL_LABEL[mode]}…`, () => unwrap(api.pull(mode)), tr('{label} abgeschlossen', { label: PULL_LABEL[mode] }))
-  const pushNow = () => run(tr('Push…'), async () => (await unwrap(api.push()), loadGithub()), tr('Push abgeschlossen'))
+  const pushNow = async () => (await checksBeforePush(headSha())) && run(tr('Push…'), async () => (await unwrap(api.push()), loadGithub()), tr('Push abgeschlossen'))
   async function forcePush() {
     const ok = await api.confirm(
       tr('„{p0}“ auf dem Remote überschreiben?', { p0: current ?? 'HEAD' }),
       tr('Force-Push mit Lease: Der Remote-Branch wird durch deinen ersetzt – aber nur, wenn dort seit deinem letzten Fetch niemand etwas gepusht hat. So gehen keine fremden Commits verloren.'),
       tr('Überschreiben')
     )
-    if (ok) run(tr('Force-Push…'), async () => (await unwrap(api.push(true)), loadGithub()), tr('Force-Push abgeschlossen'))
+    if (ok && (await checksBeforePush(headSha()))) run(tr('Force-Push…'), async () => (await unwrap(api.push(true)), loadGithub()), tr('Force-Push abgeschlossen'))
   }
   const pushTags = (name: string | null) => run(tr('Push…'), () => unwrap(api.pushTags(name)), name ? tr('Tag {name} gepusht', { name }) : tr('Alle Tags gepusht'))
 
@@ -1445,6 +1457,7 @@
       if (hasRemote && status.branch && !status.detached) return pushNow()
       return fetchNow()
     }
+    if (status.ahead > 0 && !(await checksBeforePush(headSha()))) return
     const mode = prefs.pullMode
     let pulled = false
     let pushed = false
@@ -1959,6 +1972,11 @@
       } else list.push({ group: A, label: tr('Bisect starten: HEAD ist schlecht'), hint: tr('Fehlersuche'), run: () => bisectStart('HEAD') })
       if (current && commits.length) list.push({ group: A, label: tr('Branch „{current}“ zusammenfassen (KI)', { current }), run: () => aiSummarize({ kind: 'branch', branch: current! }, `Zusammenfassung: ${current}`) })
       if (current) list.push({ group: A, label: tr('Pull Request erstellen…'), hint: 'PR', run: () => (prOpen = true) })
+      list.push(
+        localChecks.run?.running
+          ? { group: A, label: tr('Lokale Checks anzeigen'), hint: tr('läuft'), run: openChecks }
+          : { group: A, label: tr('Lokale Checks ausführen'), hint: tr('Tests auf diesem Rechner statt in GitHub Actions'), run: () => (localChecks.info?.checks?.length ? startChecks() : openChecks()) },
+      )
       if (ship?.running) list.push({ group: A, label: tr('Claude-Code-Verlauf anzeigen ({cmd})', { cmd: shipLabel(ship.command) }), hint: ship.status ?? '', run: () => openShip(null) })
       else {
         list.push(
@@ -2337,6 +2355,8 @@
       {syncLabel}
       {identity}
       {ship}
+      checks={localChecks.run}
+      onChecks={openChecks}
       onShip={() => openShip(ship ? null : 'ship')}
       onShipMenu={shipMenu}
       onOpenUrl={openUrl}
@@ -2866,6 +2886,17 @@
       onOpenUrl={openUrl}
       onCopy={(t) => copy(t, tr('Verlauf'))}
       onClose={() => (shipOpen = false)}
+    />
+  {/if}
+  {#if localChecks.open && repo}
+    <LocalChecksPanel
+      info={localChecks.info}
+      run={localChecks.run}
+      onStart={startChecks}
+      onStop={stopChecks}
+      onSave={saveChecks}
+      onCopy={(t) => copy(t, tr('Log'))}
+      onClose={() => (localChecks.open = false)}
     />
   {/if}
   {#if textOut}

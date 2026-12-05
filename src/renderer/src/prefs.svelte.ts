@@ -15,6 +15,7 @@ const KEYS = {
   notify: 'gitwerk.notify',
   density: 'gitwerk.density',
   accent: 'gitwerk.accent',
+  checksBeforePush: 'gitwerk.checksBeforePush',
 } as const
 
 export const ACCENTS = ['blue', 'purple', 'pink', 'red', 'orange', 'green', 'teal', 'graphite'] as const
@@ -47,6 +48,8 @@ export const prefs = $state({
   density: pick<Density>(KEYS.density, ['comfortable', 'compact'], 'comfortable'),
   /** accent color for buttons, selection and focus */
   accent: pick<Accent>(KEYS.accent, ACCENTS, 'blue'),
+  /** run the local checks (.gitwerk/checks.json) before every push */
+  checksBeforePush: localStorage.getItem(KEYS.checksBeforePush) === '1',
 })
 
 /** Puts density and accent on <html> so the CSS can follow them. */
