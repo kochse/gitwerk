@@ -1,14 +1,30 @@
 name: CI
 
+# Kept cheap: everything runs on Linux (macOS minutes cost about ten times as much).
+# The macOS end-to-end run only starts by hand (Actions → CI → Run workflow); release.yml builds on all platforms anyway.
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'mockup/**', 'screenshot.png', 'LICENSE']
   pull_request:
     branches: [main]
+    paths-ignore: ['**.md', 'mockup/**', 'screenshot.png', 'LICENSE']
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: 'Also run the end-to-end tests on macOS'
+        type: boolean
+        default: false
+
+# a newer push to the same branch or PR cancels the run that is still going
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,7 +37,10 @@ jobs:
       - run: npm run build
 
   e2e:
-    runs-on: macos-latest
+    # on pushes to main the PR already ran them
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,13 +50,40 @@ jobs:
       - run: npm ci
       # make sure the Electron binary is there even if install scripts were skipped
       - run: node node_modules/electron/install.js
+      # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox needs
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Electron needs a display: a virtual one
+      - run: xvfb-run --auto-servernum -- npm run test:e2e
+        env:
+          CI: 'true'
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-results-linux
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7
+
+  e2e-macos:
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/electron/install.js
       - run: npm run test:e2e
         env:
           CI: 'true'
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: e2e-results
+          name: e2e-results-macos
           path: |
             test-results/
             playwright-report/
