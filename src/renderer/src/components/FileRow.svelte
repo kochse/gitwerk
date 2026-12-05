@@ -10,7 +10,8 @@
     oncontext?: (e: MouseEvent) => void
     /** stage checkbox: checked = staged */
     check?: { on: boolean; label: string; toggle: () => void }
-    onhover?: (inside: boolean) => void
+    /** mouse entered/left the row; `el` is the row, to place a preview next to it */
+    onhover?: (inside: boolean, el: HTMLElement) => void
     children?: Snippet
   }
   let { f, on, onclick, oncontext, check, onhover, children }: Props = $props()
@@ -20,7 +21,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div class="f" class:on {onclick} oncontextmenu={oncontext} title={f.from ? `${f.from} → ${f.path}` : f.path}
-  onmouseenter={() => onhover?.(true)} onmouseleave={() => onhover?.(false)}>
+  onmouseenter={(e) => onhover?.(true, e.currentTarget)} onmouseleave={(e) => onhover?.(false, e.currentTarget)}>
   {#if check}
     <input type="checkbox" class="stage-check" checked={check.on} aria-label={check.label} title={check.label}
       onclick={(e) => { e.stopPropagation(); e.preventDefault(); check.toggle() }} />
