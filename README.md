@@ -91,7 +91,7 @@ Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo n
   und Titelleiste den Schreibtisch durchscheinen (Vibrancy)
 - kurze Animationen für Dialoge, Menüs und Hinweise, abgeschaltet bei „Bewegung reduzieren“
 
-### Wie in GitKraken
+### Weiters
 
 - **Rechtsklick auf Commits:** Branch auschecken, Commit auschecken (detached), Branch oder Tag hier
   erstellen, Cherry-Pick, Revert, aktuellen Branch hierher zurücksetzen (soft / mixed / hard), SHA oder
