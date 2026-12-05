@@ -941,6 +941,11 @@ export class Repo {
     return this.g.raw(['remote', 'get-url', name]).then((x) => x.trim() || null, () => null)
   }
 
+  /** Whether a remote-tracking branch contains the commit (so it is on the remote). */
+  async onRemote(sha: string): Promise<boolean> {
+    return this.g.raw(['branch', '-r', '--contains', sha]).then((x) => x.trim() !== '', () => false)
+  }
+
   /** origin's default branch (origin/main), else a local main/master. */
   async defaultBranch(): Promise<string | null> {
     const head = await this.g.raw(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']).then((x) => x.trim(), () => '')

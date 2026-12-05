@@ -222,6 +222,7 @@
       <span class="ci-text">
         <b>{ci.state === 'success' ? tr('CI bestanden') : ci.state === 'failure' ? tr('CI fehlgeschlagen') : tr('CI läuft')}</b>
         <small>{ci.state === 'failure' ? tr('{failed} von {total} Checks fehlgeschlagen', { failed: ci.failed, total: ci.total }) : ci.state === 'pending' ? tr('{pending} von {total} Checks laufen', { pending: ci.pending, total: ci.total }) : ci.total === 1 ? tr('1 Check') : tr('{n} Checks', { n: ci.total })}</small>
+        {#if ci.local}<small class="ci-local ci-{ci.local.state}" title={ci.local.description}>{tr('Lokal: {state}', { state: ci.local.state === 'success' ? '✓' : ci.local.state === 'pending' ? '●' : '✕' })} {ci.local.description}</small>{/if}
       </span>
     </button>
   {/if}

@@ -134,6 +134,24 @@ niedriges Anfragelimit).
 Commits geschrieben) und Entwurf-Option. Gitwerk pusht den Branch vorher, falls nötig, und legt den Pull
 Request über die GitHub-API an (Token oder `gh auth login` nötig); „Im Browser erstellen…“ geht weiterhin.
 
+### Lokale Checks
+
+„✓ Checks“ in der Titelleiste (oder „Lokale Checks ausführen“ in der Befehlspalette) führt Tests und Builds
+auf dem eigenen Rechner aus statt in GitHub Actions. Die Kommandos stehen pro Repository in
+`.gitwerk/checks.json`:
+
+```json
+{ "checks": [{ "name": "typecheck", "run": "npm run typecheck" }, { "name": "test", "run": "npm test" }] }
+```
+
+Ohne Datei schlägt Gitwerk die `run:`-Schritte aus `.github/workflows/*.yml` vor (Actions mit `uses:` werden
+nicht ausgeführt). Die Checks laufen nacheinander in einem temporären Worktree am aktuellen Commit
+(`git worktree add --detach`), das Arbeitsverzeichnis bleibt unberührt; der erste Fehler beendet den Lauf.
+Mit einem GitHub-Remote und Token meldet Gitwerk das Ergebnis als Commit-Status `gitwerk/local`
+(pending → success/failure), der Pull Request zeigt dann einen grünen oder roten Haken. Ist der Commit noch
+nicht auf GitHub, wird das Ergebnis nach dem nächsten Push gemeldet. In den Einstellungen lassen sich die
+Checks vor jedem Push ausführen; schlägt einer fehl, fragt Gitwerk, ob trotzdem gepusht werden soll.
+
 ### KI-Commit-Nachrichten
 
 „✨ KI-Nachricht“ in der Commit-Box lässt Claude (Claude Opus 5.5 über die Anthropic API) Zusammenfassung

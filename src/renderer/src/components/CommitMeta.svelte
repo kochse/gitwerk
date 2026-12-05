@@ -38,7 +38,7 @@
     <span>{tr('Commit')}</span><span class="mono">{d.hash}</span>
     {#if checks && checks.state !== 'none'}
       <span>{tr('CI')}</span>
-      <span><button class="link ci-{checks.state}" onclick={() => onChecks(checks.url)} title={tr('{total} Checks, {failed} fehlgeschlagen, {pending} laufend – auf GitHub öffnen', { total: checks.total, failed: checks.failed, pending: checks.pending })}>{CHECK_LABEL[checks.state]} ({checks.total})</button></span>
+      <span><button class="link ci-{checks.state}" onclick={() => onChecks(checks.url)} title={tr('{total} Checks, {failed} fehlgeschlagen, {pending} laufend – auf GitHub öffnen', { total: checks.total, failed: checks.failed, pending: checks.pending })}>{CHECK_LABEL[checks.state]} ({checks.total})</button>{#if checks.local}<span class="ci-local ci-{checks.local.state}" title="gitwerk/local"> · {tr('Lokal: {state}', { state: checks.local.description })}</span>{/if}</span>
     {/if}
     {#if sig && signer}
       <span>{tr('Signatur')}</span>

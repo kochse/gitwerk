@@ -231,6 +231,10 @@
         </div>
         <p class="dim st-hint">{tr('Rebase und Merge legen lokale Änderungen währenddessen beiseite (autostash).')}</p>
 
+        <h3>{tr('Lokale Checks')}</h3>
+        <label class="st-check"><input type="checkbox" checked={prefs.checksBeforePush} onchange={(e) => setPref('checksBeforePush', e.currentTarget.checked)} /> {tr('Vor jedem Push die lokalen Checks ausführen (.gitwerk/checks.json)')}</label>
+        <p class="dim st-hint">{tr('Schlägt ein Check fehl, fragt Gitwerk, ob trotzdem gepusht werden soll.')}</p>
+
         <h3>{tr('Benachrichtigungen')}</h3>
         <label class="st-check"><input type="checkbox" checked={prefs.notify} onchange={(e) => setPref('notify', e.currentTarget.checked)} /> {tr('Systemhinweis bei neuen Commits und fertiger CI, wenn Gitwerk im Hintergrund ist')}</label>
 

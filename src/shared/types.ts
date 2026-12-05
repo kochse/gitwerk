@@ -316,6 +316,57 @@ export interface ShipEntry {
 /** What a Claude Code run does: /ship, /steward or fix the failed CI check. */
 export type ShipCommand = 'ship' | 'steward' | 'fixci' | 'resolve'
 
+/** One local check from `.gitwerk/checks.json`: a shell command run in a temporary worktree. */
+export interface LocalCheck {
+  name: string
+  run: string
+}
+
+export type LocalCheckStatus = 'pending' | 'running' | 'success' | 'failure' | 'skipped' | 'stopped'
+
+export interface LocalCheckResult extends LocalCheck {
+  status: LocalCheckStatus
+  startedAt: number | null
+  endedAt: number | null
+  exitCode: number | null
+}
+
+/** How the result of a local run reaches GitHub (commit status `gitwerk/local`). */
+export interface LocalChecksReport {
+  /** off: no GitHub remote or no token; waiting: the commit is not on GitHub yet, sent after the next push */
+  state: 'off' | 'waiting' | 'sent' | 'failed'
+  message: string | null
+}
+
+/** A run of the local checks of one repository, as the main process sees it. */
+export interface LocalChecksRun {
+  path: string
+  /** the commit that is checked */
+  sha: string
+  branch: string | null
+  running: boolean
+  startedAt: number
+  endedAt: number | null
+  outcome: 'success' | 'failure' | 'stopped' | 'error' | null
+  checks: LocalCheckResult[]
+  /** output of all checks, the newest part (older output drops off the top) */
+  log: string
+  /** set when the run could not start or broke (e.g. the worktree could not be created) */
+  error: string | null
+  report: LocalChecksReport
+}
+
+/** Configuration and last run of the local checks of the current repository. */
+export interface LocalChecksInfo {
+  /** checks from `.gitwerk/checks.json`; null when the file does not exist */
+  checks: LocalCheck[] | null
+  /** why the file could not be read */
+  configError: string | null
+  /** `run:` steps from `.github/workflows/*.yml`, offered when there is no configuration */
+  suggestion: LocalCheck[]
+  run: LocalChecksRun | null
+}
+
 /** A Claude Code /ship (or /steward, CI fix) run for one repository, as the main process sees it. */
 export interface ShipState {
   path: string
@@ -458,6 +509,8 @@ export interface ChecksInfo {
   pending: number
   /** page listing the checks */
   url: string
+  /** the commit status reported by Gitwerk's local checks (context `gitwerk/local`), if any */
+  local?: { state: 'success' | 'failure' | 'pending' | 'error'; description: string } | null
 }
 
 export interface GitHubInfo {
@@ -779,6 +832,15 @@ export interface GitApi {
   shipStop(): Promise<Result<null>>
   /** the last /ship run of the current repository, if any */
   shipState(): Promise<Result<ShipState | null>>
+  /** a local checks run changed (any repository) */
+  onLocalChecks(cb: (r: LocalChecksRun) => void): () => void
+  /** `.gitwerk/checks.json`, the suggestion from the workflows and the last run */
+  localChecksInfo(): Promise<Result<LocalChecksInfo>>
+  /** writes `.gitwerk/checks.json` */
+  saveLocalChecks(checks: LocalCheck[]): Promise<Result<LocalChecksInfo>>
+  /** runs the checks one after another in a temporary worktree at HEAD (or `rev`) */
+  localChecksStart(rev?: string): Promise<Result<LocalChecksRun>>
+  localChecksStop(): Promise<Result<null>>
   platform: string
   /** file system path of a dropped file or folder ("" if it has none) */
   pathOf(file: File): string
