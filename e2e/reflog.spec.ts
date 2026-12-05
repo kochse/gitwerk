@@ -16,7 +16,11 @@ test('Zeitmaschine: restore a deleted branch', async ({ start }) => {
   await waitForRepo(page)
   await expect(sidebarBranch(page, 'weg')).toHaveCount(0)
 
-  await page.locator('aside.side .item', { hasText: 'Zeitmaschine' }).click()
+  // the time machine is no longer in the sidebar: open it from the command palette
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+  await page.locator('.palette .pal-input').fill('zeitmaschine')
+  await expect(page.locator('.palette .pal-item.on')).toContainText('Zeitmaschine (Reflog)')
+  await page.keyboard.press('Enter')
   const modal = page.locator('.modal.reflog')
   await expect(modal.locator('h2')).toHaveText('Zeitmaschine')
   const row = modal.locator('.rl-deleted .rl-row', { hasText: '⑂ weg' })
