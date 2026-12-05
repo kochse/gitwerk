@@ -181,19 +181,35 @@ test('hover preview: floats over a scrolled list instead of moving the rows (no 
   const height = await list.evaluate((el) => el.scrollHeight)
 
   const peek = page.locator('.peek')
-  await expect(async () => {
-    await page.mouse.move(0, 0)
-    await row.hover()
-    await expect(peek.locator('.peek-head')).toContainText(names[37], { timeout: 1500 })
-  }).toPass({ timeout: 15000 })
+  const showPeek = () =>
+    expect(async () => {
+      await page.mouse.move(0, 0)
+      await row.hover()
+      await expect(peek.locator('.peek-head')).toContainText(names[37], { timeout: 1500 })
+    }).toPass({ timeout: 15000 })
+  await showPeek()
 
   // the preview takes no room in the list and the row stays under the mouse
   expect(await list.evaluate((el) => el.scrollHeight)).toBe(height)
   expect((await row.boundingBox())!.y).toBeCloseTo(before!.y, 0)
   expect(await peek.evaluate((el) => getComputedStyle(el).position)).toBe('fixed')
-  // and it stays on this file
+  // and it stays on this file: note every file the preview shows while the mouse rests on the row.
+  // The preview may close if another test's window covers this one (the mouse then leaves the
+  // window), but it must never show a different file.
+  await page.evaluate(() => {
+    const seen: string[] = ((window as unknown as { __peekSeen: string[] }).__peekSeen = [])
+    const note = () => {
+      const head = document.querySelector('.peek .peek-head span')
+      if (head?.textContent) seen.push(head.textContent)
+    }
+    note()
+    new MutationObserver(note).observe(document.body, { childList: true, subtree: true, characterData: true })
+  })
   await page.waitForTimeout(1200)
-  await expect(peek.locator('.peek-head')).toContainText(names[37])
+  const seen = await page.evaluate(() => (window as unknown as { __peekSeen: string[] }).__peekSeen)
+  expect(seen.length).toBeGreaterThan(0)
+  expect(new Set(seen)).toEqual(new Set([names[37]]))
+  if (!(await peek.isVisible())) await showPeek()
   // it floats next to the hovered row, inside the window
   const box = (await peek.boundingBox())!
   const r = (await row.boundingBox())!
