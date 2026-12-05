@@ -161,3 +161,43 @@ test('hover preview: shows the first changed lines as plain rows, not as floatin
   // context rows used to get the context menu's .ctx styles (fixed position, shadow)
   for (const pos of await lines.evaluateAll((els) => els.map((e) => getComputedStyle(e).position))) expect(pos).toBe('static')
 })
+
+test('hover preview: floats over a scrolled list instead of moving the rows (no jumping between files)', async ({ start }) => {
+  const names = Array.from({ length: 40 }, (_, i) => `datei-${String(i).padStart(2, '0')}.txt`)
+  const repo = makeRepo('peek-scroll', (d) => {
+    for (const n of names) write(d, n, 'eins\nzwei\ndrei\n')
+    git(d, 'add', '.')
+    git(d, 'commit', '-q', '-m', 'Viele Dateien')
+    for (const n of names) write(d, n, 'eins\nZWEI\ndrei\n')
+  })
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+  const list = page.locator('.files')
+  await expect(fileRow(page, names[39], false)).toBeVisible()
+  // scrolled to the very end: this is where a preview in the flow made the rows move
+  await list.evaluate((el) => (el.scrollTop = el.scrollHeight))
+  const row = fileRow(page, names[37], false)
+  const before = await row.boundingBox()
+  const height = await list.evaluate((el) => el.scrollHeight)
+
+  const peek = page.locator('.peek')
+  await expect(async () => {
+    await page.mouse.move(0, 0)
+    await row.hover()
+    await expect(peek.locator('.peek-head')).toContainText(names[37], { timeout: 1500 })
+  }).toPass({ timeout: 15000 })
+
+  // the preview takes no room in the list and the row stays under the mouse
+  expect(await list.evaluate((el) => el.scrollHeight)).toBe(height)
+  expect((await row.boundingBox())!.y).toBeCloseTo(before!.y, 0)
+  expect(await peek.evaluate((el) => getComputedStyle(el).position)).toBe('fixed')
+  // and it stays on this file
+  await page.waitForTimeout(1200)
+  await expect(peek.locator('.peek-head')).toContainText(names[37])
+  // it floats next to the hovered row, inside the window
+  const box = (await peek.boundingBox())!
+  const r = (await row.boundingBox())!
+  expect(box.y + box.height <= r.y + 1 || box.y >= r.y + r.height - 1).toBe(true)
+  expect(box.y).toBeGreaterThanOrEqual(0)
+  expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()?.height ?? 10_000)
+})

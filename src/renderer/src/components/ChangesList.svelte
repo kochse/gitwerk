@@ -55,9 +55,15 @@
   // Preview: the first changes of the file under the mouse, after a short pause
   type PeekLine = { kind: 'add' | 'del' | 'ctx'; text: string }
   let peek = $state.raw<{ path: string; line: number; lines: PeekLine[]; lang: string | null } | null>(null)
+  /**
+   * Where the preview floats (fixed, next to the hovered row). It must not take space in
+   * the list: when the list is scrolled to the end, a preview in the flow changed its
+   * height, the rows moved under the mouse and the preview jumped between files.
+   */
+  let peekPos = $state.raw<{ left: number; width: number; top?: number; bottom?: number }>({ left: 0, width: 0 })
   let peekTimer: ReturnType<typeof setTimeout> | undefined
   let peekSeq = 0
-  function hover(f: FileChange, staged: boolean, inside: boolean) {
+  function hover(f: FileChange, staged: boolean, inside: boolean, el: HTMLElement) {
     clearTimeout(peekTimer)
     const seq = ++peekSeq
     if (!inside || !loadPreview) {
@@ -66,9 +72,17 @@
     }
     peekTimer = setTimeout(async () => {
       const text = await loadPreview(f, staged).catch(() => '')
-      if (seq !== peekSeq) return
-      peek = firstChanges(f.path, text)
+      if (seq !== peekSeq || !el.isConnected) return
+      const next = firstChanges(f.path, text)
+      if (next) peekPos = placePeek(el.getBoundingClientRect(), next.lines.length)
+      peek = next
     }, 350)
+  }
+  /** below the row, or above it when there is not enough room below */
+  function placePeek(r: DOMRect, lines: number) {
+    const height = 34 + lines * 19
+    const pos = { left: r.left, width: Math.max(r.width, 280) }
+    return r.bottom + 4 + height <= window.innerHeight ? { ...pos, top: r.bottom + 4 } : { ...pos, bottom: window.innerHeight - r.top + 4 }
   }
   /** first hunk, trimmed to the lines around the first changes */
   function firstChanges(path: string, diff: string) {
@@ -318,7 +332,7 @@
     {/if}
     {#each status.staged as f ('s' + f.path)}
       <FileRow {f} on={isSel(f, true)} onclick={() => onSelect(f, true)} oncontext={(e) => onFileMenu(f, true, e)}
-        check={{ on: true, label: tr('Unstage'), toggle: () => onUnstage([f.path]) }} onhover={(i) => hover(f, true, i)} />
+        check={{ on: true, label: tr('Unstage'), toggle: () => onUnstage([f.path]) }} onhover={(i, el) => hover(f, true, i, el)} />
     {/each}
 
     <div class="sec">
@@ -329,14 +343,14 @@
     </div>
     {#each status.unstaged as f ('u' + f.path)}
       <FileRow {f} on={isSel(f, false)} onclick={() => onSelect(f, false)} oncontext={(e) => onFileMenu(f, false, e)}
-        check={{ on: false, label: tr('Stage'), toggle: () => onStage([f.path]) }} onhover={(i) => hover(f, false, i)}>
+        check={{ on: false, label: tr('Stage'), toggle: () => onStage([f.path]) }} onhover={(i, el) => hover(f, false, i, el)}>
         <button class="iconbtn" title={tr('Änderungen verwerfen')} onclick={(e) => { e.stopPropagation(); onDiscard(f) }}>↺</button>
       </FileRow>
     {/each}
   {/if}
 
   {#if peek}
-    <div class="peek">
+    <div class="peek" style:left="{peekPos.left}px" style:width="{peekPos.width}px" style:top={peekPos.top === undefined ? null : `${peekPos.top}px`} style:bottom={peekPos.bottom === undefined ? null : `${peekPos.bottom}px`}>
       <div class="peek-head"><span>{peek.path.split('/').pop()}</span><span class="dim">{tr('ab Zeile {n}', { n: peek.line })}</span></div>
       {#each peek.lines as l, i (i)}
         <div class="peek-line peek-{l.kind}"><span class="peek-sign">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>{#each tokenize(l.text, peek.lang) as t, j (j)}<span class={t.kind ? `sy-${t.kind}` : undefined}>{t.text}</span>{/each}</div>
