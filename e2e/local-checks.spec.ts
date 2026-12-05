@@ -13,10 +13,14 @@ const config = (checks: { name: string; run: string }[]) => JSON.stringify({ che
 test('local checks: run one after another in a temporary worktree, working tree untouched', async ({ start }) => {
   test.skip(process.platform === 'win32', 'commands use a POSIX shell')
   const repo = makeRepo('checks', (d) => {
-    write(d, '.gitwerk/checks.json', config([
-      { name: 'hallo', run: 'echo "hallo-$GITWERK_CHECK" && echo marker > marker.txt' },
-      { name: 'zweiter', run: 'node -e "console.log(6 * 7)"' },
-    ]))
+    write(
+      d,
+      '.gitwerk/checks.json',
+      config([
+        { name: 'hallo', run: 'echo "hallo-$GITWERK_CHECK" && echo marker > marker.txt' },
+        { name: 'zweiter', run: 'node -e "console.log(6 * 7)"' }
+      ])
+    )
     git(d, 'add', '.')
     git(d, 'commit', '-q', '-m', 'Checks eingerichtet')
     // not committed: must neither be checked nor touched
@@ -51,11 +55,15 @@ test('local checks: a failing check before a push asks whether to push anyway', 
     git(d, 'init', '-q', '--bare', origin)
     git(d, 'remote', 'add', 'origin', origin)
     git(d, 'push', '-q', '-u', 'origin', 'main')
-    write(d, '.gitwerk/checks.json', config([
-      { name: 'gut', run: 'echo ok' },
-      { name: 'kaputt', run: 'echo "etwas ging schief" >&2; exit 3' },
-      { name: 'danach', run: 'echo nie' },
-    ]))
+    write(
+      d,
+      '.gitwerk/checks.json',
+      config([
+        { name: 'gut', run: 'echo ok' },
+        { name: 'kaputt', run: 'echo "etwas ging schief" >&2; exit 3' },
+        { name: 'danach', run: 'echo nie' }
+      ])
+    )
     git(d, 'add', '.')
     git(d, 'commit', '-q', '-m', 'Checks mit Fehler')
   })
@@ -89,19 +97,23 @@ test('local checks: a failing check before a push asks whether to push anyway', 
 
 test('local checks: without a configuration the run: steps of the workflows are suggested', async ({ start }) => {
   const repo = makeRepo('checks-suggest', (d) => {
-    write(d, '.github/workflows/ci.yml', [
-      'name: CI',
-      'on: [push]',
-      'jobs:',
-      '  check:',
-      '    runs-on: ubuntu-latest',
-      '    steps:',
-      '      - uses: actions/checkout@v4',
-      '      - run: npm ci',
-      '      - name: Typen',
-      '        run: npm run typecheck',
-      '',
-    ].join('\n'))
+    write(
+      d,
+      '.github/workflows/ci.yml',
+      [
+        'name: CI',
+        'on: [push]',
+        'jobs:',
+        '  check:',
+        '    runs-on: ubuntu-latest',
+        '    steps:',
+        '      - uses: actions/checkout@v4',
+        '      - run: npm ci',
+        '      - name: Typen',
+        '        run: npm run typecheck',
+        ''
+      ].join('\n')
+    )
   })
   const { page } = await start({ open: repo })
   await waitForRepo(page)
@@ -119,7 +131,7 @@ test('local checks: without a configuration the run: steps of the workflows are 
   expect(JSON.parse(readFileSync(join(repo, '.gitwerk/checks.json'), 'utf8'))).toEqual({
     checks: [
       { name: 'npm ci', run: 'npm ci' },
-      { name: 'Typen', run: 'npm run typecheck' },
-    ],
+      { name: 'Typen', run: 'npm run typecheck' }
+    ]
   })
 })

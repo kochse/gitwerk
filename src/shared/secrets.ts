@@ -9,7 +9,7 @@ const SECRET_PATTERNS: { re: RegExp; what: string }[] = [
   { re: /\bsk-(proj-)?[A-Za-z0-9]{32,}\b/, what: 'OpenAI-API-Schlüssel' },
   { re: /\bxox[baprs]-[A-Za-z0-9-]{10,}/, what: 'Slack-Token' },
   { re: /\bAIza[0-9A-Za-z_-]{35}\b/, what: 'Google-API-Schlüssel' },
-  { re: /\b(?:password|passwd|secret|api[_-]?key|token)\s*[:=]\s*["'][^"'\s]{8,}["']/i, what: 'Mögliches Passwort oder Schlüssel' },
+  { re: /\b(?:password|passwd|secret|api[_-]?key|token)\s*[:=]\s*["'][^"'\s]{8,}["']/i, what: 'Mögliches Passwort oder Schlüssel' }
 ]
 
 /** Scans the added lines of a unified diff for secrets; line numbers refer to the new file. */
@@ -38,4 +38,3 @@ export function scanSecrets(diff: string): ReviewFinding[] {
   }
   return out
 }
-

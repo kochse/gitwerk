@@ -34,7 +34,7 @@ export class SnapshotStore {
     const full: SnapshotEntry = {
       ...entry,
       id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-      timestamp: Date.now(),
+      timestamp: Date.now()
     }
     const next = [full, ...items].slice(0, MAX_SNAPSHOTS)
     await mkdir(join(this.file, '..'), { recursive: true })

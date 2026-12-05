@@ -26,7 +26,7 @@ if (process.platform === 'darwin') {
   if (!match) {
     console.error(
       `Kein gültiges Signier-Zertifikat „${name}“ im Schlüsselbund gefunden (security find-identity -v -p codesigning).\n` +
-        'Lege es in Xcode unter Settings → Accounts an oder setze CSC_NAME auf ein vorhandenes Zertifikat.',
+        'Lege es in Xcode unter Settings → Accounts an oder setze CSC_NAME auf ein vorhandenes Zertifikat.'
     )
     process.exit(1)
   }

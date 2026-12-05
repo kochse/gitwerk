@@ -8,7 +8,9 @@ import { localStatusOf } from '../shared/localChecks.ts'
 
 /** owner/repo of a GitHub remote URL (https, ssh or scp-like), else null. */
 export function parseGitHubRemote(url: string): { owner: string; repo: string } | null {
-  const m = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.trim())
+  const m = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(
+    url.trim()
+  )
   return m ? { owner: m[1], repo: m[2] } : null
 }
 
@@ -46,7 +48,8 @@ async function token(): Promise<string | null> {
 
 async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ data: T; auth: boolean }> {
   const t = await token()
-  if (init.method && !t) throw new Error(tr('Zum Erstellen eines Pull Requests wird ein GitHub-Token benötigt (Einstellungen → GitHub oder „gh auth login“).'))
+  if (init.method && !t)
+    throw new Error(tr('Zum Erstellen eines Pull Requests wird ein GitHub-Token benötigt (Einstellungen → GitHub oder „gh auth login“).'))
   const res = await fetch(`https://api.github.com${path}`, {
     method: init.method ?? 'GET',
     ...(init.body ? { body: JSON.stringify(init.body) } : {}),
@@ -55,17 +58,28 @@ async function api<T>(path: string, init: { method?: string; body?: unknown } = 
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': 'Gitwerk',
-      ...(t ? { Authorization: `Bearer ${t}` } : {}),
+      ...(t ? { Authorization: `Bearer ${t}` } : {})
     },
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(15000)
   })
   if (res.status === 401) throw new Error(tr('GitHub hat den Token abgelehnt.'))
   if (res.status === 403 || res.status === 429)
-    throw new Error(t ? tr('GitHub-Anfragelimit erreicht.') : tr('GitHub-Anfragelimit erreicht – mit Token (oder gh auth login) gibt es mehr.'))
-  if (res.status === 404) throw new Error(t ? tr('Repository auf GitHub nicht gefunden.') : tr('Repository nicht gefunden – für private Repositories wird ein Token benötigt.'))
+    throw new Error(
+      t ? tr('GitHub-Anfragelimit erreicht.') : tr('GitHub-Anfragelimit erreicht – mit Token (oder gh auth login) gibt es mehr.')
+    )
+  if (res.status === 404)
+    throw new Error(
+      t ? tr('Repository auf GitHub nicht gefunden.') : tr('Repository nicht gefunden – für private Repositories wird ein Token benötigt.')
+    )
   if (res.status === 422) {
     const body = (await res.json().catch(() => null)) as { message?: string; errors?: { message?: string }[] } | null
-    const msg = body?.errors?.map((e) => e.message).filter(Boolean).join('; ') || body?.message || ''
+    const msg =
+      body?.errors
+        ?.map((e) => e.message)
+        .filter(Boolean)
+        .join('; ') ||
+      body?.message ||
+      ''
     if (/pull request already exists/i.test(msg)) throw new Error(tr('Für diesen Branch gibt es schon einen Pull Request.'))
     if (/no commits between/i.test(msg)) throw new Error(tr('Zwischen den Branches gibt es keine Unterschiede.'))
     if (/head.*invalid|not found/i.test(msg)) throw new Error(tr('Der Branch ist auf GitHub nicht bekannt – erst pushen.'))
@@ -92,7 +106,7 @@ const toPull = (p: ApiPull): PullRequest => ({
   branch: p.head.ref,
   base: p.base.ref,
   author: p.user?.login ?? '',
-  draft: p.draft,
+  draft: p.draft
 })
 
 export async function pulls(owner: string, repo: string): Promise<{ pulls: PullRequest[]; auth: boolean }> {
@@ -112,7 +126,7 @@ interface ApiStatus {
 export async function checks(owner: string, repo: string, sha: string): Promise<ChecksInfo> {
   const [runs, status] = await Promise.all([
     api<ApiCheckRuns>(`/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=100`),
-    api<ApiStatus>(`/repos/${owner}/${repo}/commits/${sha}/status`),
+    api<ApiStatus>(`/repos/${owner}/${repo}/commits/${sha}/status`)
   ])
   let failed = 0
   let pending = 0
@@ -133,7 +147,7 @@ export async function checks(owner: string, repo: string, sha: string): Promise<
     failed,
     pending,
     url: `https://github.com/${owner}/${repo}/commit/${sha}/checks`,
-    local: localStatusOf(status.data.statuses),
+    local: localStatusOf(status.data.statuses)
   }
 }
 
@@ -141,13 +155,23 @@ export async function checks(owner: string, repo: string, sha: string): Promise<
 export const canWrite = async () => !!(await token())
 
 /** Sets a commit status (Commit Status API), e.g. `gitwerk/local` for the local checks. */
-export async function setCommitStatus(owner: string, repo: string, sha: string, status: { state: 'pending' | 'success' | 'failure' | 'error'; description: string; context: string }): Promise<void> {
-  if (!(await token())) throw new Error(tr('Zum Melden des Ergebnisses wird ein GitHub-Token benötigt (Einstellungen → GitHub oder „gh auth login“).'))
+export async function setCommitStatus(
+  owner: string,
+  repo: string,
+  sha: string,
+  status: { state: 'pending' | 'success' | 'failure' | 'error'; description: string; context: string }
+): Promise<void> {
+  if (!(await token()))
+    throw new Error(tr('Zum Melden des Ergebnisses wird ein GitHub-Token benötigt (Einstellungen → GitHub oder „gh auth login“).'))
   await api(`/repos/${owner}/${repo}/statuses/${sha}`, { method: 'POST', body: status })
 }
 
 /** Opens a pull request from `head` into `base`. */
-export async function createPull(owner: string, repo: string, pr: { title: string; body: string; head: string; base: string; draft: boolean }): Promise<PullRequest> {
+export async function createPull(
+  owner: string,
+  repo: string,
+  pr: { title: string; body: string; head: string; base: string; draft: boolean }
+): Promise<PullRequest> {
   const r = await api<ApiPull>(`/repos/${owner}/${repo}/pulls`, { method: 'POST', body: pr })
   return toPull(r.data)
 }
@@ -171,15 +195,24 @@ export async function pullDetails(owner: string, repo: string, number: number): 
     api<{ filename: string; status: string; additions: number; deletions: number; patch?: string }[]>(
       `/repos/${owner}/${repo}/pulls/${number}/files?per_page=100`
     ),
-    api<{ id: number; user: { login: string } | null; body: string; path: string; line: number | null; original_line: number | null; created_at: string; html_url: string }[]>(
-      `/repos/${owner}/${repo}/pulls/${number}/comments?per_page=100`
-    ),
+    api<
+      {
+        id: number
+        user: { login: string } | null
+        body: string
+        path: string
+        line: number | null
+        original_line: number | null
+        created_at: string
+        html_url: string
+      }[]
+    >(`/repos/${owner}/${repo}/pulls/${number}/comments?per_page=100`),
     api<{ id: number; user: { login: string } | null; body: string; created_at: string; html_url: string }[]>(
       `/repos/${owner}/${repo}/issues/${number}/comments?per_page=100`
     ),
     api<{ user: { login: string } | null; state: string; body: string; submitted_at: string }[]>(
       `/repos/${owner}/${repo}/pulls/${number}/reviews?per_page=50`
-    ),
+    )
   ])
 
   const files: PullFile[] = filesRes.data.map((f) => ({
@@ -187,7 +220,7 @@ export async function pullDetails(owner: string, repo: string, number: number): 
     status: f.status,
     additions: f.additions,
     deletions: f.deletions,
-    patch: f.patch ?? '',
+    patch: f.patch ?? ''
   }))
 
   const comments: PullComment[] = [
@@ -198,7 +231,7 @@ export async function pullDetails(owner: string, repo: string, number: number): 
       path: c.path,
       line: c.line ?? c.original_line ?? null,
       createdAt: c.created_at,
-      url: c.html_url,
+      url: c.html_url
     })),
     ...issueCommentsRes.data.map((c) => ({
       id: c.id,
@@ -207,8 +240,8 @@ export async function pullDetails(owner: string, repo: string, number: number): 
       path: null,
       line: null,
       createdAt: c.created_at,
-      url: c.html_url,
-    })),
+      url: c.html_url
+    }))
   ].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 
   const reviews: PullReviewEntry[] = reviewsRes.data
@@ -217,7 +250,7 @@ export async function pullDetails(owner: string, repo: string, number: number): 
       author: r.user?.login ?? '',
       state: r.state,
       body: r.body ?? '',
-      submittedAt: r.submitted_at ?? '',
+      submittedAt: r.submitted_at ?? ''
     }))
 
   return {
@@ -227,7 +260,7 @@ export async function pullDetails(owner: string, repo: string, number: number): 
     mergeable: prRes.data.mergeable ?? null,
     files,
     comments,
-    reviews,
+    reviews
   }
 }
 
@@ -241,13 +274,18 @@ export async function addPullComment(
 ): Promise<PullComment> {
   if (!body.trim()) throw new Error(tr('Kommentar darf nicht leer sein.'))
   if (opts?.path && opts?.line && opts?.commitId) {
-    const r = await api<{ id: number; user: { login: string } | null; body: string; path: string; line: number | null; created_at: string; html_url: string }>(
-      `/repos/${owner}/${repo}/pulls/${number}/comments`,
-      {
-        method: 'POST',
-        body: { body, commit_id: opts.commitId, path: opts.path, line: opts.line, side: 'RIGHT' },
-      }
-    )
+    const r = await api<{
+      id: number
+      user: { login: string } | null
+      body: string
+      path: string
+      line: number | null
+      created_at: string
+      html_url: string
+    }>(`/repos/${owner}/${repo}/pulls/${number}/comments`, {
+      method: 'POST',
+      body: { body, commit_id: opts.commitId, path: opts.path, line: opts.line, side: 'RIGHT' }
+    })
     return {
       id: r.data.id,
       author: r.data.user?.login ?? '',
@@ -255,7 +293,7 @@ export async function addPullComment(
       path: r.data.path,
       line: r.data.line ?? opts.line,
       createdAt: r.data.created_at,
-      url: r.data.html_url,
+      url: r.data.html_url
     }
   }
   const r = await api<{ id: number; user: { login: string } | null; body: string; created_at: string; html_url: string }>(
@@ -269,7 +307,7 @@ export async function addPullComment(
     path: null,
     line: null,
     createdAt: r.data.created_at,
-    url: r.data.html_url,
+    url: r.data.html_url
   }
 }
 
@@ -283,7 +321,7 @@ export async function submitPullReview(
 ): Promise<void> {
   await api(`/repos/${owner}/${repo}/pulls/${number}/reviews`, {
     method: 'POST',
-    body: { event, body },
+    body: { event, body }
   })
 }
 
@@ -291,7 +329,7 @@ export async function submitPullReview(
 export async function updatePullBase(owner: string, repo: string, number: number, base: string): Promise<void> {
   await api(`/repos/${owner}/${repo}/pulls/${number}`, {
     method: 'PATCH',
-    body: { base },
+    body: { base }
   })
 }
 
@@ -322,9 +360,9 @@ export async function failedChecks(owner: string, repo: string, sha: string): Pr
             Accept: 'application/vnd.github+json',
             'X-GitHub-Api-Version': '2022-11-28',
             'User-Agent': 'Gitwerk',
-            Authorization: `Bearer ${t}`,
+            Authorization: `Bearer ${t}`
           },
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(15000)
         })
         if (res.ok) {
           const full = await res.text()
@@ -341,9 +379,8 @@ export async function failedChecks(owner: string, repo: string, sha: string): Pr
       conclusion: r.conclusion ?? 'failure',
       url: r.html_url ?? `https://github.com/${owner}/${repo}/commit/${sha}/checks`,
       summary: r.output?.title || r.output?.summary || r.conclusion || 'failure',
-      log: log || tr('Kein Log verfügbar – auf GitHub öffnen für Details.'),
+      log: log || tr('Kein Log verfügbar – auf GitHub öffnen für Details.')
     })
   }
   return out
 }
-

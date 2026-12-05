@@ -14,7 +14,7 @@ export const checks = $state({
   info: null as LocalChecksInfo | null,
   run: null as LocalChecksRun | null,
   open: false,
-  path: null as string | null,
+  path: null as string | null
 })
 
 const waiting: ((r: LocalChecksRun) => void)[] = []
@@ -51,7 +51,8 @@ export function onChecksUpdate(r: LocalChecksRun) {
   checks.run = r
   if (!r.running) {
     for (const done of waiting.splice(0)) done(r)
-    if (was && !checks.open) toast(checksSummary(r), r.outcome === 'success', { actions: [{ label: tr('Log'), run: () => (checks.open = true) }] })
+    if (was && !checks.open)
+      toast(checksSummary(r), r.outcome === 'success', { actions: [{ label: tr('Log'), run: () => (checks.open = true) }] })
   }
 }
 
@@ -90,7 +91,8 @@ export async function checksBeforePush(head: string | null): Promise<boolean> {
   if (head && last && !last.running && last.outcome === 'success' && last.sha === head) return true
   if (!last?.running) {
     const started = await startChecks()
-    if (!started) return api.confirm(tr('Lokale Checks konnten nicht starten. Trotzdem pushen?'), '', tr('Trotzdem pushen'), tr('Nicht pushen'))
+    if (!started)
+      return api.confirm(tr('Lokale Checks konnten nicht starten. Trotzdem pushen?'), '', tr('Trotzdem pushen'), tr('Nicht pushen'))
   }
   checks.open = true
   const r = await untilDone()

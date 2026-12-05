@@ -25,7 +25,10 @@ test('sortWorktrees: current, then running /ship, then newest commit', () => {
     { path: '/a', current: false, ship: null, date: 100 },
     { path: '/b', current: false, ship: null, date: 300 },
     { path: '/c', current: false, ship: ship(true), date: 1 },
-    { path: '/d', current: true, ship: null, date: 0 },
+    { path: '/d', current: true, ship: null, date: 0 }
   ]
-  assert.deepEqual(sortWorktrees(list).map((x) => x.path), ['/d', '/c', '/b', '/a'])
+  assert.deepEqual(
+    sortWorktrees(list).map((x) => x.path),
+    ['/d', '/c', '/b', '/a']
+  )
 })

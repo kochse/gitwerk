@@ -12,7 +12,7 @@ test('finds secrets on added lines with the line number of the new file', () => 
     '-const old = 2',
     '+const key = "AKIAABCDEFGHIJKLMNOP"',
     ' const b = 3',
-    '+const fine = "hello"',
+    '+const fine = "hello"'
   ].join('\n')
   const f = scanSecrets(diff)
   assert.equal(f.length, 1)

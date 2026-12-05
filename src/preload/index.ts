@@ -24,7 +24,7 @@ const bridge: Bridge = {
     } catch {
       return ''
     }
-  },
+  }
 }
 
 contextBridge.exposeInMainWorld('gitwerk', bridge)

@@ -14,7 +14,7 @@ test('langFor knows extensions and special file names', () => {
 
 test('tokenize: keywords, strings, numbers, functions, comments', () => {
   const t = tokenize("const x = foo('a b', 42) // done", 'js')
-  assert.deepEqual(kinds(t), ['kw:const', "fn:foo", "str:'a b'", 'num:42', 'com:// done'])
+  assert.deepEqual(kinds(t), ['kw:const', 'fn:foo', "str:'a b'", 'num:42', 'com:// done'])
   assert.equal(t.map((x) => x.text).join(''), "const x = foo('a b', 42) // done")
 })
 
@@ -43,7 +43,7 @@ test('overlay keeps both token kinds and the changed flag', () => {
   const tokens = tokenize('return a + b', 'js')
   const pieces = overlay(tokens, [
     { text: 'return a + ', changed: false },
-    { text: 'b', changed: true },
+    { text: 'b', changed: true }
   ])
   assert.equal(pieces.map((p) => p.text).join(''), 'return a + b')
   assert.deepEqual(pieces[0], { text: 'return', kind: 'kw', changed: false })

@@ -185,7 +185,7 @@ export const api: GitApi = {
   onShip: (cb) => bridge.onShip(cb),
   onChanged: (cb) => bridge.onChanged(cb),
   platform: bridge.platform,
-  pathOf: (f: File) => bridge.pathOf(f),
+  pathOf: (f: File) => bridge.pathOf(f)
 }
 
 // native parts of the window (macOS vibrancy) follow the app's appearance, not the system's

@@ -61,7 +61,9 @@ test('tabs: open a second repo, switch, start page, close, restore after restart
   await page.locator('.rtab.on .rtab-x').click()
   await expect(page.locator('.welcome h1')).toBeVisible()
   await expect(tabs(page)).toHaveCount(0)
-  await expect.poll(() => page.locator('.recent .recent-card').evaluateAll((els) => els.map((e) => e.getAttribute('title')))).toEqual([two, one])
+  await expect
+    .poll(() => page.locator('.recent .recent-card').evaluateAll((els) => els.map((e) => e.getAttribute('title'))))
+    .toEqual([two, one])
   // with branch and last commit
   await expect(page.locator('.recent .recent-card').first()).toContainText('Nur im zweiten Repo')
   await expect.poll(() => JSON.parse(readFileSync(join(second.userData, 'tabs.json'), 'utf8'))).toEqual({ open: [], active: null })

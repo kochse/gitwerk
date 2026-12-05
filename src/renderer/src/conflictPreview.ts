@@ -19,9 +19,14 @@ export function describePreview(p: ConflictPreview): string {
   const shown = p.files.slice(0, MAX_LISTED).join(', ')
   const more = p.files.length > MAX_LISTED ? tr(' und {n} weitere', { n: p.files.length - MAX_LISTED }) : ''
   const head =
-    p.files.length === 1 ? tr('Wird in 1 Datei Konflikte haben: {files}', { files: shown + more }) : tr('Wird in {n} Dateien Konflikte haben: {files}', { n: p.files.length, files: shown + more })
+    p.files.length === 1
+      ? tr('Wird in 1 Datei Konflikte haben: {files}', { files: shown + more })
+      : tr('Wird in {n} Dateien Konflikte haben: {files}', { n: p.files.length, files: shown + more })
   const parts = [head]
-  if (p.stoppedAt) parts.push(tr('Der Rebase hält bei Commit {short} „{subject}“ an.', { short: p.stoppedAt.hash.slice(0, 7), subject: p.stoppedAt.subject }))
+  if (p.stoppedAt)
+    parts.push(
+      tr('Der Rebase hält bei Commit {short} „{subject}“ an.', { short: p.stoppedAt.hash.slice(0, 7), subject: p.stoppedAt.subject })
+    )
   if (p.approximate) parts.push(tr('Näherung über Merge-Base und Spitze – einzelne Commits können anders ausgehen.'))
   return parts.join('\n')
 }
@@ -30,7 +35,12 @@ export function describePreview(p: ConflictPreview): string {
  * Checks before the operation starts. Without expected conflicts (or without a preview) it
  * returns true right away; otherwise the user decides in a dialog.
  */
-export async function confirmConflicts(op: ConflictPreviewOp, source: string, target: string | undefined, okLabel: string): Promise<boolean> {
+export async function confirmConflicts(
+  op: ConflictPreviewOp,
+  source: string,
+  target: string | undefined,
+  okLabel: string
+): Promise<boolean> {
   const p = await previewConflicts(op, source, target)
   if (!p || !p.files.length) return true
   return api.confirm(tr('Konflikte erwartet'), describePreview(p), okLabel)

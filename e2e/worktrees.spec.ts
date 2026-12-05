@@ -65,7 +65,10 @@ test('worktrees: shows a /ship run that is going on in another worktree', async 
   test.skip(process.platform === 'win32', 'fake claude is a shell script')
   // Claude Code is replaced by a script that starts and then waits
   const bin = tempDir('bin')
-  writeFileSync(join(bin, 'claude'), `#!/usr/bin/env node\nconsole.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's-wt' }))\nsetInterval(() => {}, 1000)\n`)
+  writeFileSync(
+    join(bin, 'claude'),
+    `#!/usr/bin/env node\nconsole.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's-wt' }))\nsetInterval(() => {}, 1000)\n`
+  )
   chmodSync(join(bin, 'claude'), 0o755)
   process.env.PATH = `${bin}:${process.env.PATH}`
 

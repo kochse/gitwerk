@@ -20,7 +20,7 @@ export const CHANNEL = {
   /** main → renderer: a Claude Code /ship run changed */
   ship: 'gitwerk:ship',
   /** main → renderer: a local checks run changed */
-  localChecks: 'gitwerk:local-checks',
+  localChecks: 'gitwerk:local-checks'
 } as const
 
 /** What the preload script exposes as window.gitwerk. */

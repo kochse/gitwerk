@@ -13,7 +13,7 @@ export const THEME_LABEL: Record<ThemeMode, string> = {
   },
   get dark() {
     return tr('Dunkel')
-  },
+  }
 }
 
 function load(): ThemeMode {

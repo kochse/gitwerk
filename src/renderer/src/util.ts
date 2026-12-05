@@ -73,7 +73,10 @@ export function dayLabel(ms: number, now = Date.now()): string {
 
 /** Up to two initials of a name ("Ada Lovelace" → "AL", "octocat" → "O"). */
 export function initials(name: string): string {
-  const parts = name.trim().split(/[\s._-]+/).filter(Boolean)
+  const parts = name
+    .trim()
+    .split(/[\s._-]+/)
+    .filter(Boolean)
   if (parts.length === 0) return '?'
   const first = [...parts[0]][0] ?? '?'
   const last = parts.length > 1 ? ([...parts[parts.length - 1]][0] ?? '') : ''

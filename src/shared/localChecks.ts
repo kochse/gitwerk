@@ -45,7 +45,13 @@ export function parseChecksConfig(text: string): LocalCheck[] {
     throw new Error(tr('{file} ist kein gültiges JSON: {error}', { file: CONFIG_PATH, error: e instanceof Error ? e.message : String(e) }))
   }
   const list = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as { checks?: unknown }).checks : undefined
-  if (!Array.isArray(list)) throw new Error(tr('{file} braucht eine Liste „checks“, z. B. {example}', { file: CONFIG_PATH, example: '{ "checks": [{ "name": "test", "run": "npm test" }] }' }))
+  if (!Array.isArray(list))
+    throw new Error(
+      tr('{file} braucht eine Liste „checks“, z. B. {example}', {
+        file: CONFIG_PATH,
+        example: '{ "checks": [{ "name": "test", "run": "npm test" }] }'
+      })
+    )
   if (list.length > MAX_CHECKS) throw new Error(tr('Höchstens {n} Checks pro Repository.', { n: MAX_CHECKS }))
   const out = list.map((c, i): LocalCheck => {
     const o = (c && typeof c === 'object' ? c : {}) as { name?: unknown; run?: unknown }
@@ -164,7 +170,7 @@ export function newChecksRun(path: string, sha: string, branch: string | null, c
     checks: checks.map((c) => ({ name: c.name, run: c.run, status: 'pending', startedAt: null, endedAt: null, exitCode: null })),
     log: '',
     error: null,
-    report: { state: 'off', message: null },
+    report: { state: 'off', message: null }
   }
 }
 
@@ -213,7 +219,9 @@ export function checksSummary(r: LocalChecksRun): string {
   const passed = r.checks.filter((c) => c.status === 'success').length
   if (r.running) {
     const cur = r.checks.find((c) => c.status === 'running')
-    return cur ? tr('Lokale Checks laufen: {name} ({n}/{total})', { name: cur.name, n: r.checks.indexOf(cur) + 1, total }) : tr('Lokale Checks laufen…')
+    return cur
+      ? tr('Lokale Checks laufen: {name} ({n}/{total})', { name: cur.name, n: r.checks.indexOf(cur) + 1, total })
+      : tr('Lokale Checks laufen…')
   }
   if (r.outcome === 'success') return total === 1 ? tr('1 lokaler Check bestanden') : tr('{n} lokale Checks bestanden', { n: total })
   if (r.outcome === 'failure') {
@@ -225,13 +233,19 @@ export function checksSummary(r: LocalChecksRun): string {
 }
 
 /** The commit status for GitHub (Commit Status API: pending, success, failure or error; description ≤ 140 characters). */
-export function commitStatus(r: LocalChecksRun): { state: 'pending' | 'success' | 'failure' | 'error'; description: string; context: string } {
+export function commitStatus(r: LocalChecksRun): {
+  state: 'pending' | 'success' | 'failure' | 'error'
+  description: string
+  context: string
+} {
   const state = r.running ? 'pending' : r.outcome === 'success' ? 'success' : r.outcome === 'failure' ? 'failure' : 'error'
   return { state, description: clip(checksSummary(r).replace(/\s+/g, ' '), 140), context: STATUS_CONTEXT }
 }
 
 /** The `gitwerk/local` status among the statuses of a commit (GitHub lists the newest first). */
-export function localStatusOf(statuses: { context?: string; state?: string; description?: string | null }[]): { state: 'success' | 'failure' | 'pending' | 'error'; description: string } | null {
+export function localStatusOf(
+  statuses: { context?: string; state?: string; description?: string | null }[]
+): { state: 'success' | 'failure' | 'pending' | 'error'; description: string } | null {
   const s = statuses.find((x) => x.context === STATUS_CONTEXT)
   if (!s) return null
   const state = (['success', 'failure', 'pending', 'error'] as const).find((x) => x === s.state) ?? 'error'

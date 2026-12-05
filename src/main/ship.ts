@@ -106,7 +106,7 @@ function spawnRun(path: string, run: Run, args: string[]) {
     cwd: path,
     env: process.env,
     stdio: ['ignore', 'pipe', 'pipe'],
-    shell: process.platform === 'win32',
+    shell: process.platform === 'win32'
   })
   run.child = child
 
@@ -135,13 +135,17 @@ function spawnRun(path: string, run: Run, args: string[]) {
     if (ended) return
     ended = true
     if (buf.trim()) applyShipLine(run.state, buf.trim())
-    const missing = (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT' || (process.platform === 'win32' && code === 1 && /not recognized/i.test(stderr))
+    const missing =
+      (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT' ||
+      (process.platform === 'win32' && code === 1 && /not recognized/i.test(stderr))
     if (missing) {
       run.state.outcome = 'error'
       run.state.entries.push({
         kind: 'error',
-        text: tr('Claude Code (claude) wurde nicht gefunden. Installiere es von https://claude.com/claude-code und melde dich einmal im Terminal mit „claude“ an.'),
-        time: Date.now(),
+        text: tr(
+          'Claude Code (claude) wurde nicht gefunden. Installiere es von https://claude.com/claude-code und melde dich einmal im Terminal mit „claude“ an.'
+        ),
+        time: Date.now()
       })
     } else if (err) {
       run.state.outcome = 'error'

@@ -62,7 +62,8 @@ export function conventionPrompt(conv: CommitConvention | null | undefined, temp
         (conv.help.trim() ? `\nThe team describes the rule as: ${conv.help.trim()}` : '')
     )
   }
-  if (template.trim()) parts.push(`The repository has a commit message template; follow its structure:\n<template>\n${template.trim()}\n</template>`)
+  if (template.trim())
+    parts.push(`The repository has a commit message template; follow its structure:\n<template>\n${template.trim()}\n</template>`)
   return parts.join('\n\n')
 }
 

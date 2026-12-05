@@ -15,7 +15,7 @@ const KEYS = {
   notify: 'gitwerk.notify',
   density: 'gitwerk.density',
   accent: 'gitwerk.accent',
-  checksBeforePush: 'gitwerk.checksBeforePush',
+  checksBeforePush: 'gitwerk.checksBeforePush'
 } as const
 
 export const ACCENTS = ['blue', 'purple', 'pink', 'red', 'orange', 'green', 'teal', 'graphite'] as const
@@ -41,7 +41,9 @@ export const prefs = $state({
   /** highlight the changed words inside changed lines */
   wordDiff: localStorage.getItem(KEYS.wordDiff) !== '0',
   /** what the Pull button does */
-  pullMode: (['ff', 'rebase', 'merge'].includes(localStorage.getItem(KEYS.pullMode) ?? '') ? localStorage.getItem(KEYS.pullMode) : 'ff') as PullPref,
+  pullMode: (['ff', 'rebase', 'merge'].includes(localStorage.getItem(KEYS.pullMode) ?? '')
+    ? localStorage.getItem(KEYS.pullMode)
+    : 'ff') as PullPref,
   /** system notifications while the window is in the background */
   notify: localStorage.getItem(KEYS.notify) !== '0',
   /** row height in the history and lists */
@@ -49,7 +51,7 @@ export const prefs = $state({
   /** accent color for buttons, selection and focus */
   accent: pick<Accent>(KEYS.accent, ACCENTS, 'blue'),
   /** run the local checks (.gitwerk/checks.json) before every push */
-  checksBeforePush: localStorage.getItem(KEYS.checksBeforePush) === '1',
+  checksBeforePush: localStorage.getItem(KEYS.checksBeforePush) === '1'
 })
 
 /** Puts density and accent on <html> so the CSS can follow them. */

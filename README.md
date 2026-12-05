@@ -149,7 +149,12 @@ und den CI-Status von HEAD sowie des ausgewählten Commits.
 Kommandos stehen pro Repository in `.gitwerk/checks.json`:
 
 ```json
-{ "checks": [{ "name": "typecheck", "run": "npm run typecheck" }, { "name": "test", "run": "npm test" }] }
+{
+  "checks": [
+    { "name": "typecheck", "run": "npm run typecheck" },
+    { "name": "test", "run": "npm test" }
+  ]
+}
 ```
 
 Ohne Datei schlägt Gitwerk die `run:`-Schritte aus `.github/workflows/*.yml` vor (Actions mit `uses:` werden
@@ -224,6 +229,8 @@ Oberfläche (gebaut mit electron-vite), Git über simple-git.
 npm install          # Abhängigkeiten (Electron lädt sein Binary beim ersten Start)
 npm run dev          # starten, Änderungen an der Oberfläche laden sofort neu
 npm run typecheck    # TypeScript und Svelte prüfen (svelte-check)
+npm run lint         # Oxlint: Fehler im Code finden
+npm run format       # Oxfmt: Code formatieren, außer .svelte (prüfen: npm run format:check)
 npm run build        # Haupt-, Preload- und Oberflächen-Code nach out/
 npm run dist         # fertige App lokal bauen, ohne Upload
 ```

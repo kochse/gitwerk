@@ -35,13 +35,45 @@ const ext = (path: string) => {
 }
 
 /** JSON files that allow comments and trailing commas, so a strict parse would be wrong. */
-const looseJson = (path: string) => /(^|\/)(tsconfig|jsconfig)[^/]*\.json$|(^|\/)\.vscode\/|\.jsonc$|(^|\/)\.(eslintrc|babelrc)(\.json)?$/.test(path)
+const looseJson = (path: string) =>
+  /(^|\/)(tsconfig|jsconfig)[^/]*\.json$|(^|\/)\.vscode\/|\.jsonc$|(^|\/)\.(eslintrc|babelrc)(\.json)?$/.test(path)
 
 type Family = 'c' | 'hash' | null
 /** Comment style for the bracket scanner; null = no bracket or declaration checks. */
 function family(path: string): Family {
   const e = ext(path)
-  if (['js', 'mjs', 'cjs', 'jsx', 'ts', 'mts', 'cts', 'tsx', 'java', 'kt', 'kts', 'swift', 'go', 'rs', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'scala', 'dart', 'php', 'css', 'scss', 'less', 'json'].includes(e)) return 'c'
+  if (
+    [
+      'js',
+      'mjs',
+      'cjs',
+      'jsx',
+      'ts',
+      'mts',
+      'cts',
+      'tsx',
+      'java',
+      'kt',
+      'kts',
+      'swift',
+      'go',
+      'rs',
+      'c',
+      'h',
+      'cc',
+      'cpp',
+      'hpp',
+      'cs',
+      'scala',
+      'dart',
+      'php',
+      'css',
+      'scss',
+      'less',
+      'json'
+    ].includes(e)
+  )
+    return 'c'
   if (['py', 'rb', 'sh', 'bash', 'zsh', 'pl', 'r'].includes(e)) return 'hash'
   return null
 }
@@ -140,7 +172,7 @@ const DECL = [
   /^(\s*)(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/,
   /^(\s*)class\s+([A-Za-z_]\w*)\s*[:(]/,
   /^()func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(/,
-  /^(\s*)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)/,
+  /^(\s*)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)/
 ]
 
 /** Declarations keyed by indentation and name (methods of different classes share a name but not usually with the same body twice). */
@@ -221,7 +253,8 @@ export function checkResolved(path: string, result: string, sides: Sides): Issue
       if (err) issues.push(err)
       else {
         const before = new Set(sideTexts.flatMap((s) => duplicateJsonKeys(s).map((d) => d.key)))
-        for (const d of duplicateJsonKeys(result)) if (!before.has(d.key)) issues.push({ kind: 'duplicate-key', line: d.line, detail: d.key })
+        for (const d of duplicateJsonKeys(result))
+          if (!before.has(d.key)) issues.push({ kind: 'duplicate-key', line: d.line, detail: d.key })
       }
     }
     return issues
@@ -230,13 +263,15 @@ export function checkResolved(path: string, result: string, sides: Sides): Issue
   const most = <T extends { n: number }>(maps: Map<string, T>[], k: string) => Math.max(0, ...maps.map((m) => m.get(k)?.n ?? 0))
 
   const sideImports = sideTexts.map(importCounts)
-  for (const [k, v] of importCounts(result)) if (v.n > 1 && v.n > most(sideImports, k)) issues.push({ kind: 'duplicate-import', line: v.line, detail: k })
+  for (const [k, v] of importCounts(result))
+    if (v.n > 1 && v.n > most(sideImports, k)) issues.push({ kind: 'duplicate-import', line: v.line, detail: k })
 
   const fam = family(path)
   if (!fam) return issues
 
   const sideDecls = sideTexts.map(declCounts)
-  for (const [k, v] of declCounts(result)) if (v.n > 1 && v.n > most(sideDecls, k)) issues.push({ kind: 'duplicate-decl', line: v.line, detail: v.name })
+  for (const [k, v] of declCounts(result))
+    if (v.n > 1 && v.n > most(sideDecls, k)) issues.push({ kind: 'duplicate-decl', line: v.line, detail: v.name })
 
   if (sideTexts.length && sideTexts.every((s) => balanced(bracketBalance(s, fam)))) {
     const b = bracketBalance(result, fam)

@@ -3,7 +3,15 @@ import assert from 'node:assert/strict'
 import { headChain, layoutGraph } from './graph.ts'
 import type { Commit } from '../../shared/types.ts'
 
-const c = (hash: string, parents: string[], refs: string[] = []): Commit => ({ hash, parents, refs, author: 'a', email: '', date: 0, subject: hash })
+const c = (hash: string, parents: string[], refs: string[] = []): Commit => ({
+  hash,
+  parents,
+  refs,
+  author: 'a',
+  email: '',
+  date: 0,
+  subject: hash
+})
 
 test('only the line HEAD really follows is highlighted, not a side branch waiting for the same commit', () => {
   // H → A → B on the checked-out branch; F branched off B and sits between them in the list.

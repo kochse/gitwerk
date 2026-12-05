@@ -34,7 +34,8 @@ export function parseDiff(diff: string): DiffLine[] {
     }
     if (!inHunk) {
       if (raw.startsWith('Binary files')) out.push({ kind: 'meta', text: tr('Binärdatei – keine Textansicht'), idx, hunk: -1 })
-      else if (/^(similarity|rename from|rename to|new file|deleted file|old mode|new mode)/.test(raw)) out.push({ kind: 'meta', text: raw, idx, hunk: -1 })
+      else if (/^(similarity|rename from|rename to|new file|deleted file|old mode|new mode)/.test(raw))
+        out.push({ kind: 'meta', text: raw, idx, hunk: -1 })
       return
     }
     if (raw.startsWith('+')) out.push({ kind: 'add', text: raw, b: b++, idx, hunk })
@@ -167,7 +168,7 @@ export function wordDiff(a: string, b: string): [Span[], Span[]] {
  */
 export function pairLines(lines: DiffLine[]): Map<number, number> {
   const pairs = new Map<number, number>()
-  for (let i = 0; i < lines.length; ) {
+  for (let i = 0; i < lines.length;) {
     if (lines[i].kind !== 'del') {
       i++
       continue
@@ -184,14 +185,12 @@ export function pairLines(lines: DiffLine[]): Map<number, number> {
   return pairs
 }
 
-export type SideRow =
-  | { kind: 'full'; line: DiffLine }
-  | { kind: 'pair'; left: DiffLine | null; right: DiffLine | null }
+export type SideRow = { kind: 'full'; line: DiffLine } | { kind: 'pair'; left: DiffLine | null; right: DiffLine | null }
 
 /** Rows for the side-by-side view: old version left, new version right. */
 export function sideBySide(lines: DiffLine[]): SideRow[] {
   const rows: SideRow[] = []
-  for (let i = 0; i < lines.length; ) {
+  for (let i = 0; i < lines.length;) {
     const l = lines[i]
     if (l.kind === 'h' || l.kind === 'meta') {
       rows.push({ kind: 'full', line: l })
@@ -204,7 +203,8 @@ export function sideBySide(lines: DiffLine[]): SideRow[] {
       while (i < lines.length && lines[i].kind === 'del') dels.push(lines[i++])
       const adds: DiffLine[] = []
       while (i < lines.length && lines[i].kind === 'add') adds.push(lines[i++])
-      for (let k = 0; k < Math.max(dels.length, adds.length); k++) rows.push({ kind: 'pair', left: dels[k] ?? null, right: adds[k] ?? null })
+      for (let k = 0; k < Math.max(dels.length, adds.length); k++)
+        rows.push({ kind: 'pair', left: dels[k] ?? null, right: adds[k] ?? null })
     }
   }
   return rows
@@ -220,12 +220,12 @@ export function sideBySide(lines: DiffLine[]): SideRow[] {
 export function detectMovedLines(lines: DiffLine[]): Set<number> {
   const moved = new Set<number>()
   const norm = (l: DiffLine) => l.text.slice(1).trim()
-  const meaningful = (s: string) => s.length >= 3 && !/^[{}\[\]();,]+$/.test(s)
+  const meaningful = (s: string) => s.length >= 3 && !/^[{}[\]();,]+$/.test(s)
 
   // Collect contiguous runs of del and add lines
   const delRuns: DiffLine[][] = []
   const addRuns: DiffLine[][] = []
-  for (let i = 0; i < lines.length; ) {
+  for (let i = 0; i < lines.length;) {
     const k = lines[i].kind
     if (k === 'del' || k === 'add') {
       const run: DiffLine[] = []
@@ -313,7 +313,6 @@ export function extractDiffSymbols(lines: DiffLine[]): DiffSymbol[] {
   }
   return out
 }
-
 
 /**
  * Word-level highlighting for the two sides of a conflict block: lines equal on both

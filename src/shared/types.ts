@@ -484,9 +484,7 @@ export interface SplitItem {
   /** hunk header or what happens to the whole file */
   label: string
 }
-export type AiSplitResult =
-  | { commits: SplitCommit[]; items: SplitItem[]; truncated: boolean }
-  | { needKey: true; invalid: boolean }
+export type AiSplitResult = { commits: SplitCommit[]; items: SplitItem[]; truncated: boolean } | { needKey: true; invalid: boolean }
 
 export type AiTextResult = { text: string; truncated: boolean } | { needKey: true; invalid: boolean }
 

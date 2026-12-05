@@ -73,7 +73,9 @@ test('merge cockpit: progress over all files, trivial blocks, commit context, ke
   // the commit message is prefilled with how each file was resolved
   const modal = page.locator('.modal', { hasText: 'Merge abschließen' })
   const msg = modal.locator('textarea')
-  await expect(msg).toHaveValue(/^Merge branch 'feat'\n\nKonflikte gelöst:\n- app\.txt: 1× deren\n- imports\.ts: trivial\n- notes\.txt: 1× unsere\n$/)
+  await expect(msg).toHaveValue(
+    /^Merge branch 'feat'\n\nKonflikte gelöst:\n- app\.txt: 1× deren\n- imports\.ts: trivial\n- notes\.txt: 1× unsere\n$/
+  )
   await modal.getByRole('button', { name: 'Committen & fortsetzen' }).click()
   await expect(cockpit).toHaveCount(0)
   expect(gitMaybe(repo, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')).toBeNull()
@@ -86,20 +88,20 @@ function fakeResolvingClaude(): { log: string } {
   const log = join(bin, 'calls.txt')
   const files = {
     'notes.txt': 'erste\nzweite (main + Feature)\ndritte\n',
-    'imports.ts': "import { a } from 'a'\nimport { m } from 'm'\nimport { f } from 'f'\nexport const x = 1\n",
+    'imports.ts': "import { a } from 'a'\nimport { m } from 'm'\nimport { f } from 'f'\nexport const x = 1\n"
   }
   const lines = [
     { type: 'system', subtype: 'init', session_id: 'r-1' },
     { type: 'system', subtype: 'task_summary', detail: 'Resolving notes.txt' },
     { type: 'assistant', message: { content: [{ type: 'text', text: 'notes.txt: kept both. imports.ts: all imports.' }] } },
-    { type: 'result', subtype: 'success', is_error: false, result: 'Resolved 2 files.', total_cost_usd: 0.1 },
+    { type: 'result', subtype: 'success', is_error: false, result: 'Resolved 2 files.', total_cost_usd: 0.1 }
   ]
   const script = [
     '#!/usr/bin/env node',
     "const fs = require('fs')",
     `fs.appendFileSync(${JSON.stringify(log)}, process.cwd() + ' ' + process.argv.slice(2).join(' ') + '\\n')`,
     `for (const [f, t] of Object.entries(${JSON.stringify(files)})) fs.writeFileSync(f, t)`,
-    `for (const l of ${JSON.stringify(lines)}) console.log(JSON.stringify(l))`,
+    `for (const l of ${JSON.stringify(lines)}) console.log(JSON.stringify(l))`
   ].join('\n')
   const file = join(bin, 'claude')
   writeFileSync(file, script)
@@ -171,7 +173,11 @@ test('merge cockpit: word-level differences, editing a block, Claude Code resolv
 function signatureConflict() {
   return makeRepo('extras', (d) => {
     write(d, 'package.json', JSON.stringify({ name: 'extras', private: true, scripts: { typecheck: 'node check.js' } }, null, 2) + '\n')
-    write(d, 'check.js', "const t = require('fs').readFileSync('code.ts', 'utf8')\nif (t.includes('x = 0')) { console.log('Fehler: code.ts:3 – x ist unbekannt'); process.exit(1) }\nconsole.log('ok')\n")
+    write(
+      d,
+      'check.js',
+      "const t = require('fs').readFileSync('code.ts', 'utf8')\nif (t.includes('x = 0')) { console.log('Fehler: code.ts:3 – x ist unbekannt'); process.exit(1) }\nconsole.log('ok')\n"
+    )
     write(d, 'code.ts', "import { a } from 'a'\n\nexport function load() {\n  return 0\n}\n")
     git(d, 'add', '.')
     git(d, 'commit', '-q', '-m', 'Basis')

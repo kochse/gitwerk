@@ -59,7 +59,7 @@ export function parseConflicts(content: string): Part[] {
       ...(hasBase ? { base } : {}),
       theirs,
       oursLabel: l.slice(7).trim() || 'HEAD',
-      theirsLabel: lines[end].slice(7).trim() || 'eingehend',
+      theirsLabel: lines[end].slice(7).trim() || 'eingehend'
     })
     i = end + 1
   }
@@ -144,7 +144,8 @@ export interface Trivial {
   text: string
 }
 
-export const IMPORT = /^\s*(import\s|from\s+\S+\s+import\s|export\s+(\*|\{[^}]*\})\s+from\s|const\s+\w+\s*=\s*require\(|use\s+[\w:]+;|#include\s|require\s|require_relative\s)/
+export const IMPORT =
+  /^\s*(import\s|from\s+\S+\s+import\s|export\s+(\*|\{[^}]*\})\s+from\s|const\s+\w+\s*=\s*require\(|use\s+[\w:]+;|#include\s|require\s|require_relative\s)/
 const noWs = (s: string) => s.replace(/\s+/g, '')
 const splitLines = (s: string) => (s ? s.replace(/\n$/, '').split('\n') : [])
 
@@ -202,12 +203,18 @@ export interface LockfileTool {
 }
 
 const LOCKFILES: Record<string, LockfileTool> = {
-  'package-lock.json': { manifest: 'package.json', cmd: ['npm', 'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'] },
-  'npm-shrinkwrap.json': { manifest: 'package.json', cmd: ['npm', 'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'] },
+  'package-lock.json': {
+    manifest: 'package.json',
+    cmd: ['npm', 'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund']
+  },
+  'npm-shrinkwrap.json': {
+    manifest: 'package.json',
+    cmd: ['npm', 'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund']
+  },
   'pnpm-lock.yaml': { manifest: 'package.json', cmd: ['pnpm', 'install', '--lockfile-only', '--ignore-scripts'] },
   'yarn.lock': { manifest: 'package.json', cmd: ['yarn', 'install', '--mode', 'update-lockfile'] },
   'bun.lock': { manifest: 'package.json', cmd: ['bun', 'install', '--lockfile-only', '--ignore-scripts'] },
-  'Cargo.lock': { manifest: 'Cargo.toml', cmd: ['cargo', 'generate-lockfile'] },
+  'Cargo.lock': { manifest: 'Cargo.toml', cmd: ['cargo', 'generate-lockfile'] }
 }
 
 /** How to regenerate a lockfile at `path`, or null if it is not a known lockfile. */

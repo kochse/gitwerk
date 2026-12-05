@@ -7,10 +7,13 @@ import { cleanup, launch, type Gitwerk, type LaunchOptions } from './helpers'
  */
 export const test = base.extend<{ start: (opts?: LaunchOptions) => Promise<Gitwerk> }, { tempRoot: void }>({
   // throwaway repositories and settings folders are removed when the worker ends
-  tempRoot: [async ({}, use) => {
-    await use()
-    cleanup()
-  }, { scope: 'worker', auto: true }],
+  tempRoot: [
+    async ({}, use) => {
+      await use()
+      cleanup()
+    },
+    { scope: 'worker', auto: true }
+  ],
   start: async ({}, use, testInfo) => {
     const running: Gitwerk[] = []
     await use(async (opts) => {
@@ -25,7 +28,7 @@ export const test = base.extend<{ start: (opts?: LaunchOptions) => Promise<Gitwe
       }
       await gw.close()
     }
-  },
+  }
 })
 
 export { expect } from '@playwright/test'

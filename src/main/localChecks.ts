@@ -3,7 +3,17 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { LocalCheck, LocalChecksInfo, LocalChecksReport, LocalChecksRun } from '../shared/types'
-import { appendLog, CONFIG_PATH, endCheck, finishRun, newChecksRun, parseChecksConfig, serializeChecksConfig, startCheck, suggestFromWorkflows } from '../shared/localChecks.ts'
+import {
+  appendLog,
+  CONFIG_PATH,
+  endCheck,
+  finishRun,
+  newChecksRun,
+  parseChecksConfig,
+  serializeChecksConfig,
+  startCheck,
+  suggestFromWorkflows
+} from '../shared/localChecks.ts'
 import { tr } from '../shared/i18n'
 
 /**
@@ -53,7 +63,9 @@ function flush() {
 
 function git(cwd: string, args: string[]): Promise<string> {
   return new Promise((done, fail) =>
-    execFile('git', args, { cwd, env: process.env, maxBuffer: 4 * 1024 * 1024 }, (err, out, errOut) => (err ? fail(new Error(String(errOut || err.message).trim())) : done(out)))
+    execFile('git', args, { cwd, env: process.env, maxBuffer: 4 * 1024 * 1024 }, (err, out, errOut) =>
+      err ? fail(new Error(String(errOut || err.message).trim())) : done(out)
+    )
   )
 }
 
@@ -135,7 +147,7 @@ function runCommand(path: string, run: Run, i: number): Promise<number | null> {
       // its own process group, so stopping ends the whole tree of processes
       detached: process.platform !== 'win32',
       env: { ...process.env, GITWERK_CHECK: check.name, GITWERK_SHA: run.state.sha },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe']
     })
     run.child = child
     const out = (chunk: string) => {
@@ -194,10 +206,23 @@ async function execute(path: string, run: Run) {
   await removeWorktree(path, dir)
 }
 
-export async function localChecksStart(opts: { path: string; sha: string; branch: string | null; checks: LocalCheck[]; report?: Reporter }): Promise<LocalChecksRun> {
+export async function localChecksStart(opts: {
+  path: string
+  sha: string
+  branch: string | null
+  checks: LocalCheck[]
+  report?: Reporter
+}): Promise<LocalChecksRun> {
   if (runs.get(opts.path)?.state.running) throw new Error(tr('Die lokalen Checks laufen in diesem Repository bereits.'))
   if (!opts.checks.length) throw new Error(tr('Keine lokalen Checks eingerichtet ({file}).', { file: CONFIG_PATH }))
-  const run: Run = { state: newChecksRun(opts.path, opts.sha, opts.branch, opts.checks), child: null, stopped: false, dir: null, report: opts.report ?? null, reporting: Promise.resolve() }
+  const run: Run = {
+    state: newChecksRun(opts.path, opts.sha, opts.branch, opts.checks),
+    child: null,
+    stopped: false,
+    dir: null,
+    report: opts.report ?? null,
+    reporting: Promise.resolve()
+  }
   runs.set(opts.path, run)
   queueReport(opts.path, run)
   void execute(opts.path, run)
