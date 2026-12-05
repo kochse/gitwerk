@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tr } from '../i18n.svelte'
-  import type { MergeOverview, Operation } from '../../../shared/types'
+  import type { MergeCheckResult, MergeOverview, Operation } from '../../../shared/types'
 
   interface Props {
     operation: NonNullable<Operation>
@@ -18,13 +18,19 @@
     onShowRun?: () => void
     onAbort: () => void
     onContinue: () => void
+    /** the project check once all conflicts are solved: running, or its last result */
+    check?: { running: true } | MergeCheckResult | null
+    onCheck?: () => void
+    onShowCheck?: (r: MergeCheckResult) => void
+    /** turns git rerere on (offered while it is off) */
+    onEnableRerere?: () => void
   }
-  let { operation, overview, conflicted, current, busy, onOpen, onApplyTrivial, resolving, onResolveAll, onShowRun, onAbort, onContinue }: Props = $props()
+  let { operation, overview, conflicted, current, busy, onOpen, onApplyTrivial, resolving, onResolveAll, onShowRun, onAbort, onContinue, check, onCheck, onShowCheck, onEnableRerere }: Props = $props()
 
   const OP_LABEL = $derived({ merge: tr('Merge'), rebase: tr('Rebase'), 'cherry-pick': tr('Cherry-Pick'), revert: tr('Revert') } as const)
 
   const files = $derived(
-    conflicted.map((path) => overview?.files.find((f) => f.path === path) ?? { path, blocks: 0, trivial: 0, lockfile: false }),
+    conflicted.map((path) => overview?.files.find((f) => f.path === path) ?? { path, blocks: 0, trivial: 0, lockfile: false, reused: false }),
   )
   const open = $derived(files.reduce((n, f) => n + f.blocks, 0))
   const trivial = $derived(files.reduce((n, f) => n + f.trivial, 0))
@@ -36,6 +42,9 @@
   })
   const solved = $derived(Math.max(0, most - open))
   const pct = $derived(most ? Math.round((solved / most) * 100) : conflicted.length ? 0 : 100)
+
+  const reused = $derived(files.filter((f) => f.reused).length)
+  const result = $derived(check && !('running' in check) ? check : null)
 
   const step = $derived(overview?.step ?? null)
   const name = (p: string) => p.split('/').pop() ?? p
@@ -68,6 +77,20 @@
       {/if}
     {:else}
       <span>{tr('Alle Konflikte gelöst')}</span>
+      {#if overview?.check && onCheck}
+        {#if check && 'running' in check}
+          <span class="ck-check"><span class="spin"></span> {tr('Prüfe: {command}', { command: overview.check })}</span>
+        {:else if result}
+          <button class="btn small" class:good={result.ok} class:danger={!result.ok} onclick={() => onShowCheck?.(result)} title={tr('Ausgabe ansehen')}>
+            {result.ok ? tr('✓ Prüfung bestanden') : tr('✗ Prüfung fehlgeschlagen')}
+          </button>
+          <button class="btn small" disabled={busy} onclick={onCheck} title={overview.check}>{tr('Erneut prüfen')}</button>
+        {:else}
+          <button class="btn small" disabled={busy} onclick={onCheck} title={tr('Vor dem Fortsetzen prüfen, ob das Projekt mit den gelösten Konflikten noch baut: {command}', { command: overview.check })}>
+            {tr('▶ Prüfen: {command}', { command: overview.check })}
+          </button>
+        {/if}
+      {/if}
     {/if}
     <button class="btn" disabled={busy} onclick={onAbort}>{tr('Abbrechen')}</button>
     <button class="btn primary" disabled={busy || conflicted.length > 0} onclick={onContinue}>{tr('Fortsetzen')}</button>
@@ -88,10 +111,17 @@
         <button class="ck-file" class:on={f.path === current} onclick={() => onOpen(f.path)} title={f.path}>
           {name(f.path)}
           {#if f.lockfile}<span class="ck-tag">{tr('Lockfile')}</span>{/if}
+          {#if f.reused}<span class="ck-reused" title={tr('Wie beim letzten Mal gelöst (git rerere) – prüfen')}>↻</span>{/if}
           {#if f.blocks}<span class="ck-n">{f.blocks}</span>{:else}<span class="ck-review" title={tr('Keine Konfliktmarker mehr – prüfen und als gelöst markieren')}>{tr('prüfen')}</span>{/if}
           {#if f.trivial}<span class="ck-triv" title={tr('davon trivial')}>≡{f.trivial}</span>{/if}
         </button>
       {/each}
+      {#if reused}
+        <span class="ck-note" title={tr('git rerere hat Lösungen von früher wiederverwendet. Jede Datei prüfen und übernehmen.')}>{reused === 1 ? tr('↻ 1 Datei wie zuvor gelöst') : tr('↻ {n} Dateien wie zuvor gelöst', { n: reused })}</span>
+      {/if}
+      {#if overview && !overview.rerere && onEnableRerere}
+        <button class="btn small ck-rerere" disabled={busy} onclick={onEnableRerere} title={tr('git rerere merkt sich, wie du einen Konflikt gelöst hast, und wendet die Lösung beim nächsten gleichen Konflikt selbst an – etwa bei wiederholten Rebases.')}>{tr('↻ Lösungen merken')}</button>
+      {/if}
       {#if !current}
         <button class="btn small primary" onclick={() => onOpen(files[0].path)}>{tr('Konflikte lösen ⇥')}</button>
       {/if}
@@ -117,5 +147,9 @@
   .ck-review { color: var(--acc); font-size: 11px; font-weight: 600 }
   .ck-run { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   .ck-triv { color: var(--green); font-size: 11px }
+  .ck-reused { color: var(--acc); font-weight: 600 }
+  .ck-note { font-size: 12px; color: var(--acc) }
+  .ck-rerere { margin-left: auto }
+  .ck-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap }
   .ck-tag { font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--hover); color: var(--dim) }
 </style>

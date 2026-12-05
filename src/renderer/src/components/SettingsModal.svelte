@@ -73,6 +73,7 @@
   const setZoom = (z: number) => act(() => unwrap(api.setZoom(Math.round(z * 10) / 10)), tr('Textgröße {p0} %', { p0: Math.round(z * 100) }))
 
   const identityChanged = $derived(!!s && (name.trim() !== s.identity.name || email.trim() !== s.identity.email))
+  const setRerere = (on: boolean) => act(() => unwrap(api.setRerere(on)), on ? tr('Konfliktlösungen werden gemerkt (git rerere)') : tr('git rerere ausgeschaltet'))
   const saveIdentity = () => act(() => unwrap(api.setGitIdentity(name, email)), tr('Git-Identität gespeichert'))
 
   const saveKey = (k: string) =>
@@ -282,6 +283,13 @@
         <div class="st-row">
           <button class="btn primary small" disabled={busy || !identityChanged || !name.trim() || !email.trim()} onclick={saveIdentity}>{tr('Speichern')}</button>
         </div>
+
+        <h3>{tr('Konflikte')}</h3>
+        <label class="st-check">
+          <input type="checkbox" checked={!!s?.rerere} disabled={busy || !s} onchange={(e) => setRerere(e.currentTarget.checked)} />
+          {tr('Konfliktlösungen merken und wiederverwenden (git rerere)')}
+        </label>
+        <p class="dim st-hint">{tr('Git merkt sich, wie du einen Konflikt gelöst hast, und wendet die Lösung beim nächsten gleichen Konflikt selbst an – etwa wenn du einen Branch erneut rebast. Gitwerk zeigt solche Dateien zum Prüfen an. Gilt für alle Repositories (globale Git-Einstellung).')}</p>
       {:else if active === 'signing'}
         <h3>{tr('Commits signieren')}</h3>
         <p class="dim st-hint">{tr('Signierte Commits beweisen, dass sie von dir stammen. Gilt für alle Repositories (globale Git-Einstellung).')}</p>

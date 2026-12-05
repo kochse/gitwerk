@@ -1,11 +1,11 @@
-import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
-import { execFile } from 'node:child_process'
+import { exec, execFile } from 'node:child_process'
 import { simpleGit, type SimpleGit, type SimpleGitOptions } from 'simple-git'
 import { tr } from '../shared/i18n.ts'
 import { cleanTemplate, DEFAULT_TYPES, parseTypes } from '../shared/convention.ts'
-import { blockRanges, lockfileTool, messageWithNotes, parseConflicts, prNumberIn, resolveTrivial, trivialResolution } from '../shared/conflict.ts'
+import { blockBases, blockRanges, conflictKind, lockfileTool, messageWithNotes, parseConflicts, prNumberIn, resolveTrivial, trivialResolution, type Part } from '../shared/conflict.ts'
 import type {
   RepoSummary,
   BisectInfo,
@@ -19,6 +19,7 @@ import type {
   ConflictStages,
   ConflictContext,
   CommitRef,
+  MergeCheckResult,
   MergeOverview,
   DiffOptions,
   ImagePair,
@@ -715,6 +716,8 @@ export class Repo {
 
   /** Puts the conflict markers back into a file (discards its resolution). */
   async restoreConflict(path: string): Promise<void> {
+    // a resolution git rerere replayed would come back with the next identical conflict
+    await this.g.raw(['rerere', 'forget', '--', path]).catch(() => '')
     await this.g.raw(['checkout', '-m', '--', path])
     await this.addMergeNote(path, null)
   }
@@ -1612,24 +1615,118 @@ export class Repo {
   async mergeOverview(): Promise<MergeOverview> {
     const operation = await this.operation()
     const st = await this.g.raw(['diff', '--name-only', '--diff-filter=U']).then((x) => x.split('\n').filter(Boolean), () => [] as string[])
-    const files = await Promise.all(
-      st.map(async (path) => {
-        const content = await this.readWorkFile(path).catch(() => '')
-        const blocks = parseConflicts(content).filter((p) => p.kind === 'conflict')
-        return {
-          path,
-          blocks: blocks.length,
-          trivial: blocks.filter((b) => b.kind === 'conflict' && trivialResolution(b)).length,
-          lockfile: !!lockfileTool(path),
+    const contents = await Promise.all(st.map(async (path) => ({ path, content: await this.readWorkFile(path).catch(() => '') })))
+    const [rerere, check] = await Promise.all([this.rerereEnabled(), this.mergeCheckCommand()])
+    const reused = rerere ? await this.rerereReused(contents) : new Set<string>()
+    const files = contents.map(({ path, content }) => {
+      const blocks = parseConflicts(content).filter((p) => p.kind === 'conflict')
+      return {
+        path,
+        blocks: blocks.length,
+        trivial: blocks.filter((b) => b.kind === 'conflict' && trivialResolution(b)).length,
+        lockfile: !!lockfileTool(path),
+        reused: reused.has(path),
+      }
+    })
+    return { operation, step: operation === 'rebase' ? await this.rebaseStep() : null, files, rerere, check }
+  }
+
+  // ---- git rerere ---------------------------------------------------------------
+  // With rerere on, git records how each conflict was resolved (at commit / --continue) and
+  // replays it the next time the same conflict appears. A replayed file keeps its unmerged
+  // state but has no markers left; its content is exactly a recorded postimage, which is how
+  // Gitwerk tells it apart from a file someone else resolved.
+
+  private async commonDir(): Promise<string> {
+    return (await this.g.raw(['rev-parse', '--path-format=absolute', '--git-common-dir'])).trim()
+  }
+
+  /** Same rule as git: rerere.enabled, or when unset, an existing rr-cache folder. */
+  async rerereEnabled(): Promise<boolean> {
+    const v = await this.g.raw(['config', '--bool', '--get', 'rerere.enabled']).then((x) => x.trim(), () => '')
+    if (v) return v === 'true'
+    // the settings write to GITWERK_GIT_CONFIG when it is set (tests), which git here does not read
+    if (process.env.GITWERK_GIT_CONFIG && (await rerereGlobal())) return true
+    return stat(join(await this.commonDir(), 'rr-cache')).then((x) => x.isDirectory(), () => false)
+  }
+
+  /** Records the conflicts that are open now, e.g. right after turning rerere on in the middle of a merge. */
+  async rerereRecord(): Promise<void> {
+    // explicit: called right after turning rerere on, before every git here may see that setting
+    if (await this.operation()) await this.g.raw(['-c', 'rerere.enabled=true', 'rerere']).catch(() => '')
+  }
+
+  /** The files (without markers) whose content is a resolution rerere recorded earlier. */
+  private async rerereReused(files: { path: string; content: string }[]): Promise<Set<string>> {
+    const out = new Set<string>()
+    const cands = files.filter((f) => f.content && !/^<{7}/m.test(f.content))
+    if (!cands.length) return out
+    const cache = join(await this.commonDir(), 'rr-cache')
+    const ids = (await readdir(cache).catch(() => [] as string[])).slice(0, 5000)
+    const bySize = new Map<number, string[]>()
+    for (const id of ids) {
+      for (const name of await readdir(join(cache, id)).catch(() => [] as string[])) {
+        if (!name.startsWith('postimage')) continue
+        const file = join(cache, id, name)
+        const size = await stat(file).then((x) => x.size, () => -1)
+        if (size >= 0) bySize.set(size, [...(bySize.get(size) ?? []), file])
+      }
+    }
+    for (const f of cands) {
+      for (const file of bySize.get(Buffer.byteLength(f.content)) ?? []) {
+        if ((await readFile(file, 'utf8').catch(() => null)) === f.content) {
+          out.add(f.path)
+          break
         }
+      }
+    }
+    return out
+  }
+
+  // ---- project check after resolving ------------------------------------------------
+
+  /**
+   * The command that checks the project once the conflicts are solved: `gitwerk.mergeCheck`
+   * from the git config, else a typecheck/check/lint script of package.json, `cargo check`
+   * or `go build ./...`. Null if there is nothing to run.
+   */
+  async mergeCheckCommand(): Promise<string | null> {
+    const custom = await this.g.raw(['config', '--get', 'gitwerk.mergeCheck']).then((x) => x.trim(), () => '')
+    if (custom) return custom
+    const has = (f: string) => access(join(this.info.path, f)).then(() => true, () => false)
+    // package.json may itself be conflicted (markers) or broken: then there is no script to offer yet
+    const pkg = await readFile(join(this.info.path, 'package.json'), 'utf8')
+      .then((x) => JSON.parse(x) as { scripts?: Record<string, string> })
+      .catch(() => null)
+    const script = ['typecheck', 'check', 'lint'].find((n) => typeof pkg?.scripts?.[n] === 'string')
+    if (script) {
+      const pm = (await has('pnpm-lock.yaml')) ? 'pnpm' : (await has('yarn.lock')) ? 'yarn' : (await has('bun.lockb')) || (await has('bun.lock')) ? 'bun' : 'npm'
+      return `${pm} run ${script}`
+    }
+    if (await has('Cargo.toml')) return 'cargo check'
+    if (await has('go.mod')) return 'go build ./...'
+    return null
+  }
+
+  /** Runs the project check in the working tree; the result carries the last lines of output. */
+  async runMergeCheck(): Promise<MergeCheckResult> {
+    const command = await this.mergeCheckCommand()
+    if (!command) throw new Error(tr('Kein Prüfbefehl gefunden. Lege einen fest mit: git config gitwerk.mergeCheck "<Befehl>"'))
+    return new Promise((done) => {
+      exec(command, { cwd: this.info.path, timeout: 10 * 60_000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+        const text = `${stdout}${stderr ? (stdout ? '\n' : '') + stderr : ''}`.replace(/\x1b\[[0-9;]*m/g, '').trimEnd()
+        const tail = text.split('\n').slice(-80).join('\n')
+        const why = err && (err as { killed?: boolean }).killed ? tr('Abgebrochen nach 10 Minuten.') : ''
+        done({ ok: !err, command, output: [tail, why].filter(Boolean).join('\n') })
       })
-    )
-    return { operation, step: operation === 'rebase' ? await this.rebaseStep() : null, files }
+    })
   }
 
   /**
-   * Who changed the lines of each conflict block, per side: `git blame` of the block's lines
-   * in the HEAD version and in the incoming version, keeping only commits after the merge base.
+   * Why each conflict block of a file conflicts: the block's text in the merge base, what kind
+   * of conflict it is, and who changed its lines per side – `git blame` of the block's lines in
+   * the HEAD version and in the incoming version, keeping only commits after the merge base.
+   * A side that deleted the lines has nothing to blame; it lists the commits that touched the file.
    */
   async conflictContext(path: string): Promise<ConflictContext> {
     const content = await this.readWorkFile(path)
@@ -1650,9 +1747,10 @@ export class Repo {
       if (info.has(hash)) return info.get(hash)!
       let ref: CommitRef | null = null
       if (!base || fresh.has(hash)) {
-        const line = await this.g.raw(['log', '-1', '--format=%h%x1f%an%x1f%at%x1f%s', hash]).then((x) => x.trim(), () => '')
-        const [short, author, at, subject] = line.split('\x1f')
-        if (short) ref = { hash, short, author, date: Number(at) * 1000, subject, pr: prNumberIn(subject) }
+        const line = await this.g.raw(['log', '-1', '--format=%h%x1f%an%x1f%at%x1f%s%x1f%b', hash]).then((x) => x.trim(), () => '')
+        const [short, author, at, subject, body = ''] = line.split('\x1f')
+        const rest = body.trim().slice(0, 600)
+        if (short) ref = { hash, short, author, date: Number(at) * 1000, subject, pr: prNumberIn(subject), ...(rest ? { body: rest } : {}) }
       }
       info.set(hash, ref)
       return ref
@@ -1669,13 +1767,56 @@ export class Repo {
       }
       return refs.sort((a, b) => b.n - a.n || b.ref.date - a.ref.date).slice(0, 3).map((x) => x.ref)
     }
+    const touched = new Map<string, Promise<CommitRef[]>>()
+    const fileCommits = (rev: string | null): Promise<CommitRef[]> => {
+      if (!rev || !base) return Promise.resolve([])
+      if (!touched.has(rev)) {
+        touched.set(
+          rev,
+          this.g
+            .raw(['log', '-3', '--format=%H', `${base}..${rev}`, '--', path])
+            .then(async (out) => (await Promise.all(out.split('\n').filter(Boolean).map((h) => describe(h.trim())))).filter((r): r is CommitRef => !!r), () => []),
+        )
+      }
+      return touched.get(rev)!
+    }
+    const bases = blockBases(parts, (await this.diff3Parts(path)) ?? [])
     const blocks: ConflictContext['blocks'] = []
-    for (const r of ranges) {
-      if (!r) continue
-      const [o, t] = await Promise.all([blame('HEAD', r.ours), blame(theirs, r.theirs)])
-      blocks.push({ ours: o, theirs: t })
+    let n = 0
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i]
+      const r = ranges[i]
+      if (p.kind !== 'conflict' || !r) continue
+      const b = p.base ?? bases[n] ?? null
+      n++
+      let [o, t] = await Promise.all([blame('HEAD', r.ours), blame(theirs, r.theirs)])
+      const oursFile = !r.ours && !o.length
+      const theirsFile = !r.theirs && !t.length
+      if (oursFile) o = await fileCommits('HEAD')
+      if (theirsFile) t = await fileCommits(theirs)
+      blocks.push({ ours: o, theirs: t, base: b, kind: conflictKind(p.ours, p.theirs, b), ...(oursFile ? { oursFile } : {}), ...(theirsFile ? { theirsFile } : {}) })
     }
     return { blocks }
+  }
+
+  /** The conflict rendered again with the merge base of each block (`git merge-file --zdiff3` on the three stages). */
+  private async diff3Parts(path: string): Promise<Part[] | null> {
+    const show = (n: 1 | 2 | 3) => this.g.raw(['show', `:${n}:${path}`]).catch(() => null)
+    const [b, o, t] = await Promise.all([show(1), show(2), show(3)])
+    if (o === null || t === null) return null
+    const dir = await mkdtemp(join(tmpdir(), 'gitwerk-diff3-'))
+    try {
+      await Promise.all([writeFile(join(dir, 'ours'), o), writeFile(join(dir, 'base'), b ?? ''), writeFile(join(dir, 'theirs'), t)])
+      const out = await new Promise<string>((done) =>
+        // exit code = number of conflicts; only a signal or a negative code is a real failure
+        execFile('git', ['merge-file', '-p', '--zdiff3', '-L', 'ours', '-L', 'base', '-L', 'theirs', join(dir, 'ours'), join(dir, 'base'), join(dir, 'theirs')], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout) =>
+          done(!err || (typeof err.code === 'number' && err.code > 0) ? stdout : ''),
+        ),
+      )
+      return out ? parseConflicts(out) : null
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   }
 
   /**
@@ -2027,6 +2168,17 @@ export async function setSigningConfig(c: SigningConfig): Promise<void> {
   await set('user.signingkey', key)
   await set('commit.gpgsign', c.commits ? 'true' : '')
   await set('tag.gpgsign', c.tags ? 'true' : '')
+}
+
+/** rerere.enabled in the global git config. */
+export async function rerereGlobal(): Promise<boolean> {
+  const v = await simpleGit().raw(['config', ...identityScope(), '--bool', '--get', 'rerere.enabled']).then((o) => o.trim(), () => '')
+  return v === 'true'
+}
+
+/** Turns rerere on or off globally. Off is written as false: with the setting unset git would still use an existing rr-cache. */
+export async function setRerereGlobal(on: boolean): Promise<void> {
+  await simpleGit().raw(['config', ...identityScope(), 'rerere.enabled', on ? 'true' : 'false'])
 }
 
 /** A quick look at a repository for the start page: branch, ahead/behind, changes and the last commit. */

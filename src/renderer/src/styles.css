@@ -341,6 +341,10 @@ textarea.input { height: 58px; resize: none }
 textarea.input.text-out { flex: 1; height: auto; min-height: 200px; resize: none; font-size: 12.5px; line-height: 1.5 }
 .suggest-edit { width: 100%; min-height: 60vh; background: var(--bg); color: var(--text); border: 0; padding: 10px 14px; resize: vertical; outline: none; font-size: var(--diff-size, 12px); line-height: 1.6 }
 .ai-bar { background: var(--ai-hover-bg); color: var(--ai-fg) }
+/* the review bar above a whole-file result keeps its buttons in view; the long hint shortens instead */
+.ai-bar { min-width: 0 }
+.ai-bar > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ai-bar > .btn { flex: none }
 
 /* file history and blame */
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden }

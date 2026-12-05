@@ -104,7 +104,26 @@ Ein Repository kann beim Start übergeben werden: `GITWERK_OPEN=/pfad/zum/repo n
   Merge, Rebase, Cherry-Pick, Revert und Reset. Nur solange HEAD seitdem unverändert ist; der Verlauf
   gilt für die laufende Sitzung.
 - **Konflikte:** Banner bei laufendem Merge, Rebase, Cherry-Pick oder Revert mit „Abbrechen“ und „Fortsetzen“;
-  Konflikt-Editor je Datei (unsere / deren / beide pro Konfliktblock) oder ganze Datei übernehmen
+  Konflikt-Editor je Datei (unsere / deren / beide pro Konfliktblock) oder ganze Datei übernehmen.
+  - *Warum kollidiert das?* Je Block steht die Art des Konflikts („beide haben diese Zeilen geändert“,
+    „an derselben Stelle eingefügt“, „eine Seite hat gelöscht“), dazu die Commits jeder Seite (Hover zeigt
+    die ganze Nachricht) und auf Wunsch die Merge-Base des Blocks („◆ Basis zeigen“, berechnet mit
+    `git merge-file --zdiff3`, auch ohne `merge.conflictStyle=diff3`). Hat eine Seite gelöscht, stehen dort
+    die Commits, die die Datei geändert haben.
+  - *Prüfen vor dem Speichern:* Bevor eine Datei als gelöst markiert wird, prüft Gitwerk das Ergebnis
+    (`src/shared/mergecheck.ts`): übrige Konfliktmarker, JSON, das nicht mehr parst oder doppelte Schlüssel
+    hat, doppelte Imports, zweimal deklarierte Funktionen/Klassen/Konstanten (typisch nach „Beide“) und
+    Klammern, die nicht mehr aufgehen. Verglichen wird mit beiden Seiten, Eigenheiten der Datei von vorher
+    zählen also nicht. Bei Funden: „Zurück zum Bearbeiten“ oder „Trotzdem speichern“.
+  - *Projekt prüfen:* Sind alle Konflikte gelöst, bietet das Cockpit „▶ Prüfen“ an: das Skript `typecheck`,
+    `check` oder `lint` aus `package.json` (mit npm, pnpm, yarn oder bun je nach Lockfile), sonst
+    `cargo check` bzw. `go build ./...`. Eigener Befehl: `git config gitwerk.mergeCheck "make test"`.
+    Bei Fehlern zeigt Gitwerk die Ausgabe; fortsetzen kann man trotzdem.
+  - *Lösungen merken (git rerere):* In den Einstellungen unter „Git-Identität → Konflikte“ oder mit
+    „↻ Lösungen merken“ im Cockpit (setzt `rerere.enabled` global). Git merkt sich dann jede Lösung und
+    wendet sie beim nächsten gleichen Konflikt selbst an, etwa bei wiederholten Rebases. Solche Dateien
+    tragen im Cockpit ein ↻ und werden zum Prüfen angezeigt; „Verwerfen“ holt die Konfliktmarker zurück und
+    vergisst die gemerkte Lösung (`git rerere forget`).
 - **Fehlersuche mit Bisect:** Rechtsklick auf einen Commit → „Hier ist der Fehler“ bzw. „Hier war noch alles
   gut“. Gitwerk checkt die Kandidaten aus; mit „✓ Gut“ / „✕ Schlecht“ / „Überspringen“ in der Leiste über dem
   Verlauf wird eingegrenzt, bis der erste schlechte Commit markiert ist

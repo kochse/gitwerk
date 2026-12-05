@@ -153,6 +153,8 @@ export const api: GitApi = {
   conflictStages: call('conflictStages'),
   mergeOverview: call('mergeOverview'),
   conflictContext: call('conflictContext'),
+  runMergeCheck: call('runMergeCheck'),
+  setRerere: call('setRerere'),
   applyTrivial: call('applyTrivial'),
   regenerateLockfile: call('regenerateLockfile'),
   snapshots: call('snapshots'),

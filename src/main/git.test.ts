@@ -233,6 +233,84 @@ describe('conflicts', () => {
     assert.equal(subjects(dir).length, 4)
   })
 
+  /** main and other change the same lines of f.txt; returns the repo in the middle of `git merge other` */
+  async function conflicted(files: Record<string, [string, string, string]>, setup?: (dir: string) => void) {
+    const base = Object.fromEntries(Object.entries(files).map(([f, v]) => [f, v[0]]))
+    const { dir, repo } = await makeRepo([{ msg: 'base', files: base }])
+    setup?.(dir)
+    sh(dir, 'checkout', '-q', '-b', 'other')
+    for (const [f, v] of Object.entries(files)) await writeFile(join(dir, f), v[2])
+    sh(dir, 'commit', '-q', '-am', 'other: change')
+    sh(dir, 'checkout', '-q', 'main')
+    for (const [f, v] of Object.entries(files)) await writeFile(join(dir, f), v[1])
+    sh(dir, 'commit', '-q', '-am', 'main: change')
+    await repo.merge('other').catch(() => {})
+    return { dir, repo }
+  }
+
+  test('rerere: a resolution is remembered, replayed and recognised; restoring forgets it', async () => {
+    const f: Record<string, [string, string, string]> = { 'f.txt': ['a\nb\nc\n', 'a\nmain\nc\n', 'a\nother\nc\n'] }
+    const { dir, repo } = await conflicted(f, (d) => sh(d, 'config', 'rerere.enabled', 'true'))
+    let m = await repo.mergeOverview()
+    assert.equal(m.rerere, true)
+    assert.deepEqual(m.files.map((x) => [x.path, x.blocks, x.reused]), [['f.txt', 1, false]])
+    await repo.saveResolved('f.txt', 'a\nboth\nc\n')
+    await repo.continueOperation()
+
+    // the same conflict again: git replays the resolution, the file stays unmerged without markers
+    sh(dir, 'reset', '-q', '--hard', 'HEAD~1')
+    await repo.merge('other').catch(() => {})
+    assert.equal(await readFile(join(dir, 'f.txt'), 'utf8'), 'a\nboth\nc\n')
+    m = await repo.mergeOverview()
+    assert.deepEqual(m.files.map((x) => [x.path, x.blocks, x.reused]), [['f.txt', 0, true]])
+
+    // discarding it brings the markers back and forgets the recorded resolution
+    await repo.restoreConflict('f.txt')
+    assert.match(await readFile(join(dir, 'f.txt'), 'utf8'), /^<{7}/m)
+    await repo.saveResolved('f.txt', 'a\nnew\nc\n')
+    await repo.continueOperation()
+    sh(dir, 'reset', '-q', '--hard', 'HEAD~1')
+    await repo.merge('other').catch(() => {})
+    assert.equal(await readFile(join(dir, 'f.txt'), 'utf8'), 'a\nnew\nc\n')
+  })
+
+  test('rerere off: nothing is reported as reused', async () => {
+    const { repo } = await conflicted({ 'f.txt': ['a\n', 'b\n', 'c\n'] }, (d) => sh(d, 'config', 'rerere.enabled', 'false'))
+    const m = await repo.mergeOverview()
+    assert.equal(m.rerere, false)
+    assert.equal(m.files[0].reused, false)
+  })
+
+  test('conflictContext: base text and kind per block, commits per side, file commits for a deletion', async () => {
+    const gap = lines(6, 'gap')
+    const base = `one\ntwo\n${gap}six\nseven\n`
+    const { repo } = await conflicted({
+      'f.txt': [base, `one\nTWO main\n${gap}seven\n`, `one\nTWO other\n${gap}SIX other\nseven\n`],
+    })
+    const c = await repo.conflictContext('f.txt')
+    assert.equal(c.blocks.length, 2)
+    assert.deepEqual([c.blocks[0].base, c.blocks[0].kind], ['two\n', 'both-changed'])
+    assert.deepEqual([c.blocks[1].base, c.blocks[1].kind], ['six\n', 'deleted-ours'])
+    assert.deepEqual(c.blocks[0].ours.map((r) => r.subject), ['main: change'])
+    assert.deepEqual(c.blocks[0].theirs.map((r) => r.subject), ['other: change'])
+    // our side deleted "six": nothing to blame, so the commits that touched the file
+    assert.equal(c.blocks[1].oursFile, true)
+    assert.deepEqual(c.blocks[1].ours.map((r) => r.subject), ['main: change'])
+  })
+
+  test('merge check: gitwerk.mergeCheck wins, package.json scripts are detected, the result carries the output', async () => {
+    const { dir, repo } = await makeRepo([{ msg: 'init', files: { 'package.json': '{"scripts":{"lint":"x","typecheck":"y"}}\n', 'yarn.lock': '' } }])
+    assert.equal(await repo.mergeCheckCommand(), 'yarn run typecheck')
+    sh(dir, 'config', 'gitwerk.mergeCheck', 'echo geprüft && exit 3')
+    const r = await repo.runMergeCheck()
+    assert.deepEqual([r.ok, r.command, r.output], [false, 'echo geprüft && exit 3', 'geprüft'])
+    sh(dir, 'config', 'gitwerk.mergeCheck', 'echo gut')
+    assert.equal((await repo.runMergeCheck()).ok, true)
+    const { repo: empty } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
+    assert.equal(await empty.mergeCheckCommand(), null)
+    await assert.rejects(empty.runMergeCheck(), /gitwerk\.mergeCheck/)
+  })
+
   test('safePath rejects paths outside the repository', async () => {
     const { repo } = await makeRepo([{ msg: 'init', files: { 'a.txt': 'a\n' } }])
     await assert.rejects(repo.readWorkFile('../outside.txt'), /Ungültiger Pfad/)
@@ -1067,7 +1145,7 @@ describe('merge cockpit', () => {
     const o = await repo.mergeOverview()
     assert.equal(o.operation, 'merge')
     assert.equal(o.step, null)
-    assert.deepEqual(o.files, [{ path: 'a.ts', blocks: 1, trivial: 0, lockfile: false }])
+    assert.deepEqual(o.files, [{ path: 'a.ts', blocks: 1, trivial: 0, lockfile: false, reused: false }])
   })
 
   test('context names the commit of each side, with its PR number', async () => {

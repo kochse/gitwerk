@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, shel
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
-import { globalIdentity, Repo, repoSummary, setGlobalIdentity, setSigningConfig, signingConfig, type RemoteOpts, type Snap } from './git'
+import { globalIdentity, Repo, repoSummary, rerereGlobal, setGlobalIdentity, setRerereGlobal, setSigningConfig, signingConfig, type RemoteOpts, type Snap } from './git'
 import { diagnoseCi, explain, explainGitError, generateCommitMessage, getStoredKey, proposeSplit, resolveConflict, resolveConflictBlock, review, setStoredKey, summarize } from './ai'
 import { SnapshotStore } from './snapshots'
 import { cleanTools, DEFAULT_TOOLS, openInEditor, openTerminal, showInFolder, widenPath } from './tools'
@@ -708,6 +708,13 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   conflictStages: (path: string) => needRepo().conflictStages(arg(path, tr('Pfad'))),
   mergeOverview: () => needRepo().mergeOverview(),
   conflictContext: (path: string) => needRepo().conflictContext(arg(path, tr('Pfad'))),
+  runMergeCheck: () => needRepo().runMergeCheck(),
+  setRerere: async (on: boolean) => {
+    await setRerereGlobal(!!on)
+    // during a merge: record the conflicts that are open now, so their resolution is remembered too
+    if (on && repo) await repo.rerereRecord()
+    return null
+  },
   applyTrivial: async (paths?: string[]) => {
     const r = needRepo()
     await autoSnapshot(r, tr('Triviale Konflikte lösen'))
@@ -932,8 +939,8 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     return null
   },
   appSettings: async (): Promise<AppSettings> => {
-    const [key, gh, identity, signing] = await Promise.all([getStoredKey().catch(() => null), github.tokenSource(), globalIdentity(), signingConfig()])
-    return { zoom, aiKey: !!key, githubToken: gh, identity, signing, tools, language, updateChannel, version: app.getVersion() }
+    const [key, gh, identity, signing, rerere] = await Promise.all([getStoredKey().catch(() => null), github.tokenSource(), globalIdentity(), signingConfig(), rerereGlobal()])
+    return { zoom, aiKey: !!key, githubToken: gh, identity, signing, tools, language, rerere, updateChannel, version: app.getVersion() }
   },
   setZoom: async (value: number) => (setZoom(Number(value) || 1), null),
   setGitIdentity: async (name: string, email: string) => (await setGlobalIdentity(String(name ?? ''), String(email ?? '')), null),

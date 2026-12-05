@@ -3,6 +3,7 @@
   import { untrack } from 'svelte'
   import type {
     AiSplitResult,
+    MergeCheckResult,
     MergeOverview,
     ShipCommand,
     ShipState,
@@ -117,6 +118,8 @@
   let conflict = $state<string | null>(null) // conflicted file open in the editor
   /** merge cockpit: open blocks per file and rebase progress while an operation runs */
   let mergeInfo = $state.raw<MergeOverview | null>(null)
+  /** the project check after resolving: running, or its last result */
+  let mergeCheck = $state.raw<{ running: true } | MergeCheckResult | null>(null)
   let tick = $state(0) // bumps whenever the working tree was re-read
 
   let tabsInfo = $state.raw<Tabs>({ tabs: [], active: null })
@@ -622,6 +625,34 @@
       )
     })
   }
+  /** a check result belongs to the resolved state it ran on: new conflicts or the end of the operation clear it */
+  $effect(() => {
+    if (!status?.operation || status.conflicted.length) mergeCheck = null
+  })
+  async function runMergeCheck() {
+    mergeCheck = { running: true }
+    try {
+      const r = await unwrap(api.runMergeCheck())
+      mergeCheck = r
+      if (r.ok) toast(tr('Prüfung bestanden: {command}', { command: r.command }), true)
+      else showMergeCheck(r)
+    } catch (e) {
+      mergeCheck = null
+      toast((e as Error).message)
+    }
+  }
+  function showMergeCheck(r: MergeCheckResult) {
+    textOut = {
+      title: r.ok ? tr('Prüfung bestanden: {command}', { command: r.command }) : tr('Prüfung fehlgeschlagen: {command}', { command: r.command }),
+      text: r.output || tr('(keine Ausgabe)'),
+      hint: r.ok ? undefined : tr('Lies dir die Fehler an, bevor du fortsetzt – der Merge-Commit enthielte sie.'),
+    }
+  }
+  async function enableRerere() {
+    if (await run(tr('Schalte git rerere ein…'), () => unwrap(api.setRerere(true)), tr('Konfliktlösungen werden ab jetzt gemerkt (git rerere)')))
+      unwrap(api.mergeOverview()).then((m) => (mergeInfo = m)).catch(() => {})
+  }
+
   async function regenerateLock(path: string) {
     await run(tr('Erzeuge Lockfile neu…'), async () => {
       const cmd = await unwrap(api.regenerateLockfile(path))
@@ -2334,6 +2365,10 @@
         onShowRun={() => openShip(null)}
         onAbort={abortOp}
         onContinue={continueOp}
+        check={mergeCheck}
+        onCheck={runMergeCheck}
+        onShowCheck={showMergeCheck}
+        onEnableRerere={enableRerere}
       />
     {/if}
 
@@ -2455,6 +2490,7 @@
               onNextFile={() => nextConflict(conflict)}
               onRegenerate={() => regenerateLock(conflict!)}
               resolvedBy={ship?.command === 'resolve' ? 'Claude Code' : tr('einem anderen Programm')}
+              reused={!!mergeInfo?.files.find((f) => f.path === conflict)?.reused}
               onRestore={async () => {
                 const p = conflict!
                 if (await run(tr('Stelle wieder her…'), () => unwrap(api.restoreConflict(p)), tr('Konfliktmarker wiederhergestellt'))) conflictLoad++
