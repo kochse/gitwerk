@@ -141,14 +141,6 @@
     >
     <button class="btn" disabled={!!busy} onclick={onNewBranch}>{tr('⑂ Branch')}</button>
     <button class="btn" disabled={!!busy || changeCount === 0} onclick={onStash}>{tr('⊟ Stash')}</button>
-    <button
-      class="btn checks-btn {checks ? (checks.running ? 'running' : checks.outcome) : ''}"
-      onclick={onChecks}
-      title={checks ? checksSummary(checks) : tr('Lokale Checks: Tests und Builds auf diesem Rechner statt in GitHub Actions')}
-    >
-      {#if checks?.running}<span class="ship-dot"></span>{/if}{checks && !checks.running ? (checks.outcome === 'success' ? '✓' : '✕') : '✓'}
-      {tr('Checks')}
-    </button>
     <span class="ship-split">
       <button
         class="btn ship-btn"
