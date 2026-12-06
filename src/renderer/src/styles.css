@@ -3293,6 +3293,16 @@ kbd {
 .tb-tools > * {
   -webkit-app-region: no-drag;
 }
+.tb-lead {
+  display: none;
+  -webkit-app-region: drag;
+}
+.tb-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
 .titlebar.stacked .tb-tabs {
   flex: none;
   width: 100%;
@@ -3303,18 +3313,30 @@ kbd {
   padding-left: 84px;
 }
 .titlebar.stacked .tb-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 380px) minmax(max-content, 1fr);
+  align-items: center;
+  gap: 8px;
   flex: none;
   width: 100%;
   height: 44px;
   padding: 0 12px;
   border-top: 1px solid var(--line);
 }
+.titlebar.stacked .tb-tools .tb-lead {
+  display: block;
+}
 .titlebar.stacked .tb-tools .cmdbar {
-  flex: 1 1 280px;
-  max-width: 440px;
+  width: 100%;
+  max-width: 380px;
+  min-width: 0;
+  justify-self: center;
 }
 .titlebar.stacked .tb-tools .spacer {
-  flex: 1 1 0%;
+  display: none;
+}
+.titlebar.stacked .tb-tools .tb-actions {
+  justify-self: end;
 }
 .titlebar .btn {
   height: 32px;
@@ -3569,13 +3591,22 @@ kbd {
   box-shadow: 0 0 0 3px var(--hover2);
 }
 @media (max-width: 960px) {
-  .cmd-text {
+  .titlebar:not(.stacked) .cmd-text {
     display: none;
   }
-  .cmdbar {
+  .titlebar:not(.stacked) .cmdbar {
     flex: none;
     width: auto;
     min-width: 0;
+    padding: 0 7px;
+  }
+}
+@media (max-width: 680px) {
+  .titlebar.stacked .cmd-text {
+    display: none;
+  }
+  .titlebar.stacked .tb-tools .cmdbar {
+    width: auto;
     padding: 0 7px;
   }
 }
