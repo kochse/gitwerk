@@ -719,39 +719,43 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
 :root[data-theme="light"] { --chrome: #eef0f4; --panel: #f7f8fa; --card: #ffffff; --card-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .07) }
 
 /* title bar */
-.titlebar { height: 52px; background: var(--chrome); gap: 8px }
-.titlebar .btn { height: 32px; border-radius: var(--radius); background: var(--card); box-shadow: var(--card-shadow); padding: 0 12px; font-weight: 500 }
+.titlebar { height: 52px; background: var(--chrome); gap: 6px; overflow: hidden }
+.titlebar .btn { height: 32px; border-radius: var(--radius); background: var(--card); box-shadow: var(--card-shadow); padding: 0 11px; font-weight: 500; flex: none; white-space: nowrap }
 .titlebar .btn.icon-only { width: 32px; padding: 0; justify-content: center; font-size: 15px }
 .titlebar .btn.ghost { background: none; border-color: transparent; box-shadow: none }
 .titlebar .btn.ghost:hover:not(:disabled) { background: var(--hover) }
-.rtabs { max-width: none; flex: none; gap: 2px }
-.rtab { padding: 6px 6px 6px 10px; font-weight: 500 }
-.crumb { padding: 0; gap: 0; background: var(--card) !important; border: 1px solid var(--line) !important; border-radius: var(--radius); box-shadow: var(--card-shadow); height: 32px; max-width: 420px; margin-right: 4px; position: relative }
-.crumb-part { display: flex; align-items: center; gap: 7px; height: 100%; padding: 0 10px; background: none; border: 0; font-weight: 600; color: var(--text-strong); min-width: 0; white-space: nowrap }
+.titlebar .spacer { flex: 0 1 12px; min-width: 0 }
+.rtabs-wrap { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1 1 0%; -webkit-app-region: drag }
+.rtabs-wrap > * { -webkit-app-region: no-drag }
+.rtabs { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto; max-width: 100%; overflow-x: auto; scrollbar-width: none; padding: 8px 8px 8px 0; margin: -8px 0 }
+.rtab { padding: 6px 6px 6px 10px; font-weight: 500; flex: 0 1 auto; min-width: 72px; max-width: 155px }
+.crumb { padding: 0; gap: 0; background: var(--card) !important; border: 1px solid var(--line) !important; border-radius: var(--radius); box-shadow: var(--card-shadow); height: 32px; flex: 0 0 auto; min-width: 0; max-width: 310px; margin-right: 4px; position: relative }
+.crumb-part { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 9px; background: none; border: 0; font-weight: 600; color: var(--text-strong); min-width: 0; white-space: nowrap; overflow: hidden }
 .crumb-part:hover { background: var(--hover) }
-.crumb-part:first-child { border-radius: var(--radius) 0 0 var(--radius) }
+.crumb-part:first-child { border-radius: var(--radius) 0 0 var(--radius); max-width: 190px }
 .crumb-part + .crumb-part { border-left: 1px solid var(--line) }
-.crumb-branch { color: var(--acc); border-radius: 0 var(--radius) var(--radius) 0 }
+.crumb-branch { color: var(--acc); border-radius: 0 var(--radius) var(--radius) 0; max-width: 130px }
+.crumb-br-text { overflow: hidden; text-overflow: ellipsis }
 .crumb-branch.detached { color: var(--yellow) }
-.crumb .chev { color: var(--dim); font-size: 9px; font-weight: 400 }
+.crumb .chev { color: var(--dim); font-size: 9px; font-weight: 400; flex: none }
 .crumb .rtab-x { position: absolute; top: -7px; right: -7px; width: 16px; height: 16px; border-radius: 50%; background: var(--card); border: 1px solid var(--line); font-size: 11px; opacity: 0 }
 .rtab.on.crumb .rtab-x { opacity: 0 }
 .rtab.on.crumb:hover .rtab-x { opacity: 1 }
 .repo-ic { width: 18px; height: 18px; border-radius: 5px; color: #fff; display: grid; place-items: center; font-size: 11px; font-weight: 700; flex: none }
-.cmdbar { display: flex; align-items: center; gap: 8px; width: min(420px, 32vw); min-width: 140px; height: 32px; padding: 0 6px 0 10px; border-radius: var(--radius); background: var(--panel2); border: 1px solid var(--line); color: var(--dim); text-align: left; overflow: hidden }
+.cmdbar { display: flex; align-items: center; gap: 6px; flex: 0 1 260px; width: auto; min-width: 68px; height: 32px; padding: 0 6px 0 10px; border-radius: var(--radius); background: var(--panel2); border: 1px solid var(--line); color: var(--dim); text-align: left; overflow: hidden }
 :root[data-theme="light"] .cmdbar { background: #f7f8fa }
 .cmdbar:hover { border-color: var(--line-strong); color: var(--text) }
 .cmd-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .cmdbar kbd { flex: none; font-family: inherit }
 /* split buttons in the title bar (Ship ▾, Synchronisieren ▾): one card, two halves */
-.titlebar .ship-split { display: flex; border-radius: var(--radius); box-shadow: var(--card-shadow) }
+.titlebar .ship-split { display: flex; flex: none; border-radius: var(--radius); box-shadow: var(--card-shadow) }
 .titlebar .ship-split .btn { box-shadow: none }
 .titlebar .ship-split .ship-btn { border-radius: var(--radius) 0 0 var(--radius) }
-.titlebar .ship-split .ship-more { border-radius: 0 var(--radius) var(--radius) 0; border-left: 0; padding: 0 9px; color: var(--dim) }
-.sync { display: flex; border-radius: var(--radius); box-shadow: var(--card-shadow) }
+.titlebar .ship-split .ship-more { border-radius: 0 var(--radius) var(--radius) 0; border-left: 0; padding: 0 8px; color: var(--dim) }
+.sync { display: flex; flex: none; border-radius: var(--radius); box-shadow: var(--card-shadow) }
 .titlebar .sync .btn { box-shadow: none }
 .sync .sync-main { border-radius: var(--radius) 0 0 var(--radius) }
-.sync .sync-more { border-radius: 0 var(--radius) var(--radius) 0; border-left: 0; padding: 0 9px; color: var(--dim) }
+.sync .sync-more { border-radius: 0 var(--radius) var(--radius) 0; border-left: 0; padding: 0 8px; color: var(--dim) }
 .sync.due .btn { background: var(--acc); border-color: var(--acc); color: var(--on-acc) }
 .sync.due .btn:hover:not(:disabled) { background: var(--acc-hover) }
 .sync.due .sync-more { border-left: 1px solid color-mix(in srgb, var(--on-acc) 25%, transparent); color: var(--on-acc) }
@@ -759,7 +763,7 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
 .sync.due .pill { background: color-mix(in srgb, var(--on-acc) 22%, transparent); color: var(--on-acc) }
 .me { width: 28px; height: 28px; border-radius: 50%; border: 0; color: #fff; font-size: 11px; font-weight: 700; flex: none; margin-left: 2px; text-shadow: 0 1px 1px rgba(0, 0, 0, .2) }
 .me:hover { box-shadow: 0 0 0 3px var(--hover2) }
-@media (max-width: 1180px) { .cmd-text { display: none } .cmdbar { width: auto; min-width: 0 } }
+@media (max-width: 1280px) { .cmd-text { display: none } .cmdbar { flex: none; width: auto; min-width: 0; padding: 0 7px } }
 
 /* sidebar */
 .side { background: var(--chrome); padding: 0; display: flex; flex-direction: column; overflow: hidden }
