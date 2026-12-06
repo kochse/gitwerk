@@ -2,13 +2,47 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, shel
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
-import { globalIdentity, Repo, repoSummary, setGlobalIdentity, setSigningConfig, signingConfig, type RemoteOpts, type Snap } from './git'
-import { diagnoseCi, explain, explainGitError, generateCommitMessage, getStoredKey, proposeSplit, resolveConflict, resolveConflictBlock, review, setStoredKey, summarize } from './ai'
+import {
+  globalIdentity,
+  Repo,
+  repoSummary,
+  rerereGlobal,
+  setGlobalIdentity,
+  setRerereGlobal,
+  setSigningConfig,
+  signingConfig,
+  type RemoteOpts,
+  type Snap
+} from './git'
+import {
+  diagnoseCi,
+  explain,
+  explainGitError,
+  generateCommitMessage,
+  getStoredKey,
+  proposeSplit,
+  resolveConflict,
+  resolveConflictBlock,
+  review,
+  setStoredKey,
+  summarize
+} from './ai'
 import { SnapshotStore } from './snapshots'
 import { cleanTools, DEFAULT_TOOLS, openInEditor, openTerminal, showInFolder, widenPath } from './tools'
 import * as github from './github'
 import { onShipUpdate, setShipStore, shipResume, shipRunning, shipSessionId, shipStart, shipState, shipStop, stopAllShips } from './ship'
 import { SHIP_COMMANDS } from '../shared/ship.ts'
+import {
+  localChecksInfo,
+  localChecksStart,
+  localChecksStop,
+  onLocalChecksUpdate,
+  reportWaitingChecks,
+  saveLocalChecks,
+  stopAllLocalChecks,
+  type Reporter
+} from './localChecks'
+import { commitStatus, STATUS_CONTEXT } from '../shared/localChecks.ts'
 import { markSeen, newsText, SeenStore, whatsNew } from './whatsnew'
 import { removeBlocker } from '../shared/worktrees.ts'
 import { CHANNEL, type GitMethod, type ThemeMode } from '../shared/rpc'
@@ -42,7 +76,7 @@ import type {
   Tabs,
   WorktreeStatus,
   UpdateChannel,
-  UpdateCheck,
+  UpdateCheck
 } from '../shared/types'
 
 let win: BrowserWindow | null = null
@@ -243,7 +277,7 @@ async function setRepo(next: Repo | null) {
       // Inside .git only refs, HEAD and the index matter for the UI.
       const rel = p.slice(gitDir.length)
       return rel.startsWith('objects') || rel.startsWith('logs') || rel.startsWith('hooks') || rel.endsWith('.lock')
-    },
+    }
   })
   watcher.on('all', notifyChanged)
   watcher.on('error', () => {})
@@ -301,8 +335,7 @@ async function splitFiles(r: Repo) {
   const { diff, untracked } = await r.workingChanges()
   const files = parsePatch(diff)
   const tracked = new Set(files.map((f) => f.path))
-  for (const path of untracked)
-    if (!tracked.has(path)) files.push({ path, header: [], hunks: [], whole: true, kind: 'neu' })
+  for (const path of untracked) if (!tracked.has(path)) files.push({ path, header: [], hunks: [], whole: true, kind: 'neu' })
   return { diff, untracked, files }
 }
 
@@ -355,7 +388,17 @@ async function githubInfo(): Promise<GitHubInfo | null> {
   const r = needRepo()
   const gh = await githubRepo(r)
   if (!gh) return null
-  const base: GitHubInfo = { ...gh, url: `https://github.com/${gh.owner}/${gh.repo}`, auth: false, pulls: [], current: null, compareUrl: null, defaultBranch: null, checks: null, error: null }
+  const base: GitHubInfo = {
+    ...gh,
+    url: `https://github.com/${gh.owner}/${gh.repo}`,
+    auth: false,
+    pulls: [],
+    current: null,
+    compareUrl: null,
+    defaultBranch: null,
+    checks: null,
+    error: null
+  }
   const [{ branch, head }, status, def] = await Promise.all([r.snap(), r.status(), r.defaultBranch()])
   const defName = def?.replace(/^origin\//, '') ?? null
   base.defaultBranch = defName
@@ -374,9 +417,23 @@ async function githubInfo(): Promise<GitHubInfo | null> {
   return base
 }
 
+/** Reports a local checks run to GitHub as the commit status `gitwerk/local`, when it can. */
+function checksReporter(r: Repo): Reporter {
+  return async (run) => {
+    const gh = await githubRepo(r)
+    if (!gh) return { state: 'off', message: null }
+    if (!(await github.canWrite())) return { state: 'off', message: tr('Kein GitHub-Token: Das Ergebnis wird nicht an GitHub gemeldet.') }
+    if (!(await r.onRemote(run.sha)))
+      return { state: 'waiting', message: tr('Der Commit ist noch nicht auf GitHub – das Ergebnis wird nach dem Push gemeldet.') }
+    const status = commitStatus(run)
+    await github.setCommitStatus(gh.owner, gh.repo, run.sha, status)
+    return { state: 'sent', message: tr('An GitHub gemeldet: {context} = {state}', { context: STATUS_CONTEXT, state: status.state }) }
+  }
+}
+
 function openUrl(url: string) {
   // only web pages, and only GitHub, so a crafted link cannot start other programs
-  if (!/^https:\/\/github\.com\//.test(url)) throw new Error(tr('Nur GitHub-Links werden geöffnet.'))
+  if (!url.startsWith('https://github.com/')) throw new Error(tr('Nur GitHub-Links werden geöffnet.'))
   return shell.openExternal(url)
 }
 
@@ -419,7 +476,7 @@ async function explainSpec(spec: ExplainSpec) {
           `branch: ${s.detached ? '(detached HEAD)' : s.branch}`,
           s.tracking ? `upstream: ${s.tracking}, ahead ${s.ahead}, behind ${s.behind}` : 'no upstream',
           `staged: ${s.staged.length}, unstaged: ${s.unstaged.length}, conflicts: ${s.conflicted.length}`,
-          s.operation ? `in progress: ${s.operation}` : '',
+          s.operation ? `in progress: ${s.operation}` : ''
         ]
           .filter(Boolean)
           .join('\n')
@@ -438,7 +495,7 @@ async function explainSpec(spec: ExplainSpec) {
     const [text, t, pr] = await Promise.all([
       r.fileText(path, spec.rev ? arg(spec.rev, tr('Commit')) : undefined).catch(() => ''),
       r.commitText(hash, path),
-      pullText(r, hash),
+      pullText(r, hash)
     ])
     const lines = text.split('\n')
     const from = Math.max(0, line - 16)
@@ -487,7 +544,7 @@ async function worktreeStatus(r: Repo): Promise<WorktreeStatus[]> {
         behind: s.behind,
         subject: s.subject,
         date: s.date,
-        ship: ship ? { running: ship.running, outcome: ship.outcome, status: ship.status, prUrl: ship.prUrl } : null,
+        ship: ship ? { running: ship.running, outcome: ship.outcome, status: ship.status, prUrl: ship.prUrl } : null
       }
     })
   )
@@ -522,6 +579,19 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   },
   shipStop: async () => (shipStop(needRepo().info.path), null),
   shipState: async () => (repo ? shipState(repo.info.path) : null),
+  localChecksInfo: async () => localChecksInfo(needRepo().info.path),
+  saveLocalChecks: async (checks: unknown) => saveLocalChecks(needRepo().info.path, checks),
+  localChecksStart: async (rev?: unknown) => {
+    const r = needRepo()
+    const info = await localChecksInfo(r.info.path)
+    if (info.configError) throw new Error(info.configError)
+    const ref = typeof rev === 'string' && rev.trim() ? arg(rev, tr('Commit')) : 'HEAD'
+    const sha = await r.refSha(`${ref}^{commit}`).catch(() => '')
+    if (!sha) throw new Error(tr('Es gibt noch keinen Commit, der geprüft werden kann.'))
+    const { branch } = await r.snap()
+    return localChecksStart({ path: r.info.path, sha, branch, checks: info.checks ?? [], report: checksReporter(r) })
+  },
+  localChecksStop: async () => (localChecksStop(needRepo().info.path), null),
   initDialog: async () => {
     const dir = await chooseFolder()
     if (!dir) return null
@@ -580,7 +650,11 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     if (!Array.isArray(paths) || paths.length === 0) throw new Error(tr('Keine Dateien im Bucket ausgewählt.'))
     if (!String(msg ?? '').trim()) throw new Error(tr('Die Commit-Nachricht ist leer.'))
     return record(newBranch ? tr('Bucket als Branch „{name}“', { name: newBranch }) : tr('Bucket-Commit'), async (r, before) => {
-      await r.commitPaths(paths.map((p) => arg(p, tr('Pfad'))), String(msg), newBranch ? arg(newBranch, tr('Branch-Name')) : undefined)
+      await r.commitPaths(
+        paths.map((p) => arg(p, tr('Pfad'))),
+        String(msg),
+        newBranch ? arg(newBranch, tr('Branch-Name')) : undefined
+      )
       const old = before.head
       return newBranch ? null : old ? (r) => r.reset(old, 'soft') : null
     })
@@ -641,7 +715,8 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
       return m === 'squash' ? null : moveBack(r, before)
     })
   },
-  cherryPick: (hash: string) => record(tr('Cherry-Pick'), async (r, before) => (await r.cherryPick(arg(hash, tr('Commit'))), moveBack(r, before))),
+  cherryPick: (hash: string) =>
+    record(tr('Cherry-Pick'), async (r, before) => (await r.cherryPick(arg(hash, tr('Commit'))), moveBack(r, before))),
   revert: (hash: string) => record(tr('Revert'), async (r, before) => (await r.revert(arg(hash, tr('Commit'))), moveBack(r, before))),
   rebase: (onto: string) => record(tr('Rebase'), async (r, before) => (await r.rebase(arg(onto, tr('Branch'))), moveBack(r, before))),
   reset: (hash: string, mode: ResetMode) =>
@@ -708,6 +783,13 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   conflictStages: (path: string) => needRepo().conflictStages(arg(path, tr('Pfad'))),
   mergeOverview: () => needRepo().mergeOverview(),
   conflictContext: (path: string) => needRepo().conflictContext(arg(path, tr('Pfad'))),
+  runMergeCheck: () => needRepo().runMergeCheck(),
+  setRerere: async (on: boolean) => {
+    await setRerereGlobal(!!on)
+    // during a merge: record the conflicts that are open now, so their resolution is remembered too
+    if (on && repo) await repo.rerereRecord()
+    return null
+  },
   applyTrivial: async (paths?: string[]) => {
     const r = needRepo()
     await autoSnapshot(r, tr('Triviale Konflikte lösen'))
@@ -718,8 +800,10 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     await autoSnapshot(r, tr('Lockfile neu erzeugen'))
     return r.regenerateLockfile(arg(path, tr('Pfad')))
   },
-  saveResolved: async (path: string, content: string, note?: unknown) =>
-    (await needRepo().saveResolved(arg(path, tr('Pfad')), String(content), typeof note === 'string' ? note.slice(0, 200) : undefined), null),
+  saveResolved: async (path: string, content: string, note?: unknown) => (
+    await needRepo().saveResolved(arg(path, tr('Pfad')), String(content), typeof note === 'string' ? note.slice(0, 200) : undefined),
+    null
+  ),
   mergeMessage: () => needRepo().mergeMessage(),
   restoreConflict: async (path: string) => (await needRepo().restoreConflict(arg(path, tr('Pfad'))), null),
 
@@ -748,12 +832,22 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   pushStack: async (branches: string[]) => {
     const r = needRepo()
     if (!Array.isArray(branches) || !branches.length) return null
-    await remote(tr('Stack pushen'), false, (o) => r.pushStack(branches.map((b) => arg(b, tr('Branch'))), o))
+    await remote(tr('Stack pushen'), false, (o) =>
+      r.pushStack(
+        branches.map((b) => arg(b, tr('Branch'))),
+        o
+      )
+    )
     return null
   },
   aiCommitMessage: async (amend: boolean) => {
     const r = needRepo()
-    const [{ stat, diff }, recent, { branch }, rules] = await Promise.all([r.commitPreview(!!amend), r.recentSubjects(15), r.snap(), r.commitRules()])
+    const [{ stat, diff }, recent, { branch }, rules] = await Promise.all([
+      r.commitPreview(!!amend),
+      r.recentSubjects(15),
+      r.snap(),
+      r.commitRules()
+    ])
     if (!diff.trim()) throw new Error(tr('Keine gestagten Änderungen – erst Dateien stagen.'))
     return generateCommitMessage({ branch, recent, stat, diff, rules: conventionPrompt(rules.convention, rules.template) })
   },
@@ -775,6 +869,8 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   push: async (force?: boolean) => {
     const r = needRepo()
     await remote(force ? tr('Force-Push') : tr('Push'), false, (o) => r.push(o, !!force))
+    // a local checks result that waited for its commit to reach GitHub
+    reportWaitingChecks(r.info.path)
     return null
   },
   pushTags: async (name: string | null) => {
@@ -826,7 +922,8 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   openWorktreeIn: async (path: string, where: 'editor' | 'terminal') => {
     const p = arg(path, tr('Pfad'))
     // only folders that really are worktrees of this repository
-    if (!(await needRepo().worktrees()).some((w) => w.path === p)) throw new Error(tr('Kein Worktree dieses Repositorys: {path}', { path: p }))
+    if (!(await needRepo().worktrees()).some((w) => w.path === p))
+      throw new Error(tr('Kein Worktree dieses Repositorys: {path}', { path: p }))
     if (where === 'terminal') await openTerminal(tools, p)
     else await openInEditor(tools, p, p)
     return null
@@ -846,7 +943,8 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     if (plan.files.length === 0) throw new Error(tr('Keine Änderungen zum Aufteilen.'))
     const items = itemIds(plan.files).map(({ id, file, hunk }) => {
       const f = plan.files[file]
-      const text = hunk === null ? (f.hunks.length ? [...f.header, ...f.hunks.flat()].join('\n') : `(${f.kind} file)`) : f.hunks[hunk].join('\n')
+      const text =
+        hunk === null ? (f.hunks.length ? [...f.header, ...f.hunks.flat()].join('\n') : `(${f.kind} file)`) : f.hunks[hunk].join('\n')
       return { id, path: f.path, label: hunk === null ? `Datei ${f.kind}` : f.hunks[hunk][0].replace(/^(@@[^@]*@@).*$/, '$1'), text }
     })
     const res = await proposeSplit({ recent: await r.recentSubjects(15), items })
@@ -864,7 +962,12 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     return resolveConflict({ path: p, content, ours, theirs })
   },
   aiResolveConflictBlock: async (path: string, ours: string, theirs: string, base: string | null) =>
-    resolveConflictBlock({ path: arg(path, tr('Pfad')), ours: String(ours ?? ''), theirs: String(theirs ?? ''), base: base === null || base === undefined ? null : String(base) }),
+    resolveConflictBlock({
+      path: arg(path, tr('Pfad')),
+      ours: String(ours ?? ''),
+      theirs: String(theirs ?? ''),
+      base: base === null || base === undefined ? null : String(base)
+    }),
   aiSummarize: async (spec: SummarySpec) => {
     const r = needRepo()
     if (spec?.kind === 'since') {
@@ -932,8 +1035,14 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     return null
   },
   appSettings: async (): Promise<AppSettings> => {
-    const [key, gh, identity, signing] = await Promise.all([getStoredKey().catch(() => null), github.tokenSource(), globalIdentity(), signingConfig()])
-    return { zoom, aiKey: !!key, githubToken: gh, identity, signing, tools, language, updateChannel, version: app.getVersion() }
+    const [key, gh, identity, signing, rerere] = await Promise.all([
+      getStoredKey().catch(() => null),
+      github.tokenSource(),
+      globalIdentity(),
+      signingConfig(),
+      rerereGlobal()
+    ])
+    return { zoom, aiKey: !!key, githubToken: gh, identity, signing, tools, language, rerere, updateChannel, version: app.getVersion() }
   },
   setZoom: async (value: number) => (setZoom(Number(value) || 1), null),
   setGitIdentity: async (name: string, email: string) => (await setGlobalIdentity(String(name ?? ''), String(email ?? '')), null),
@@ -968,7 +1077,10 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   checkForUpdates: async (): Promise<UpdateCheck> => checkForUpdates(),
   ignore: async (pattern: string) => (await needRepo().ignore(String(pattern ?? '')), null),
 
-  bisectStart: async (bad: string, good?: string) => (await needRepo().bisectStart(arg(bad, tr('Commit')), good ? arg(good, tr('Commit')) : undefined), null),
+  bisectStart: async (bad: string, good?: string) => (
+    await needRepo().bisectStart(arg(bad, tr('Commit')), good ? arg(good, tr('Commit')) : undefined),
+    null
+  ),
   bisectMark: async (what: 'good' | 'bad' | 'skip', hash?: string) => {
     if (!['good', 'bad', 'skip'].includes(what)) throw new Error(tr('Ungültige Markierung: {what}', { what }))
     await needRepo().bisectMark(what, hash ? arg(hash, tr('Commit')) : undefined)
@@ -988,11 +1100,15 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     return needRepo().signatures(list)
   },
   signer: (hash: string) => needRepo().signer(arg(hash, tr('Commit'))),
-  setSigning: async (c: SigningConfig) => (await setSigningConfig({ commits: !!c?.commits, tags: !!c?.tags, format: c?.format, key: String(c?.key ?? '') }), null),
+  setSigning: async (c: SigningConfig) => (
+    await setSigningConfig({ commits: !!c?.commits, tags: !!c?.tags, format: c?.format, key: String(c?.key ?? '') }),
+    null
+  ),
 
   cherryPickMany: (hashes: string[]) =>
     record(tr('Cherry-Pick'), async (r, before) => (await r.cherryPickMany(commitList(hashes)), moveBack(r, before))),
-  revertMany: (hashes: string[]) => record(tr('Revert'), async (r, before) => (await r.revertMany(commitList(hashes)), moveBack(r, before))),
+  revertMany: (hashes: string[]) =>
+    record(tr('Revert'), async (r, before) => (await r.revertMany(commitList(hashes)), moveBack(r, before))),
   rangeFiles: (from: string, to: string) => needRepo().rangeFiles(arg(from, tr('Commit')), arg(to, tr('Commit'))),
   sortCommits: (hashes: string[]) => needRepo().sortCommits(commitList(hashes)),
 
@@ -1002,7 +1118,13 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     if (kind === 'unpushed') {
       const u = await r.unpushed()
       if (!u || !u.diff.trim()) throw new Error(tr('Keine ungepushten Commits zum Prüfen.'))
-      return review({ what: `Commits ${u.from.slice(0, 7)}..${u.to.slice(0, 7)} before pushing`, recent, stat: u.stat, diff: u.diff, scope: { kind: 'unpushed', from: u.from, to: u.to } })
+      return review({
+        what: `Commits ${u.from.slice(0, 7)}..${u.to.slice(0, 7)} before pushing`,
+        recent,
+        stat: u.stat,
+        diff: u.diff,
+        scope: { kind: 'unpushed', from: u.from, to: u.to }
+      })
     }
     const { stat, diff } = await r.commitPreview(false)
     if (!diff.trim()) throw new Error(tr('Keine gestagten Änderungen – erst Dateien stagen.'))
@@ -1018,8 +1140,10 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     await remote(tr('LFS-Dateien laden'), false, (o) => r.lfsPull(o))
     return null
   },
-  stash: async (msg: string, opts?: { paths?: string[]; stagedOnly?: boolean }) =>
-    (await needRepo().stash(String(msg ?? ''), opts ?? {}), null),
+  stash: async (msg: string, opts?: { paths?: string[]; stagedOnly?: boolean }) => (
+    await needRepo().stash(String(msg ?? ''), opts ?? {}),
+    null
+  ),
   stashApply: async (i: number, pop: boolean) => (await needRepo().stashApply(Number(i), !!pop), null),
   stashDrop: async (i: number) => (await needRepo().stashDrop(Number(i)), null),
   stashDetails: (i: number) => needRepo().stashDetails(Number(i)),
@@ -1032,7 +1156,10 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
   remoteList: () => needRepo().remoteList(),
   remoteAdd: async (name: string, url: string) => (await needRepo().remoteAdd(arg(name, 'Remote'), arg(url, 'URL')), null),
   remoteSetUrl: async (name: string, url: string) => (await needRepo().remoteSetUrl(arg(name, 'Remote'), arg(url, 'URL')), null),
-  remoteRename: async (oldName: string, newName: string) => (await needRepo().remoteRename(arg(oldName, 'Remote'), arg(newName, 'Remote')), null),
+  remoteRename: async (oldName: string, newName: string) => (
+    await needRepo().remoteRename(arg(oldName, 'Remote'), arg(newName, 'Remote')),
+    null
+  ),
   remoteRemove: async (name: string) => (await needRepo().remoteRemove(arg(name, 'Remote')), null),
 
   repoConfig: () => needRepo().repoConfig(),
@@ -1052,7 +1179,7 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     const patch = await r.formatPatch(h)
     const opts: Electron.SaveDialogOptions = {
       defaultPath: join(r.info.path, `${h.slice(0, 7)}.patch`),
-      filters: [{ name: 'Patch', extensions: ['patch', 'diff'] }],
+      filters: [{ name: 'Patch', extensions: ['patch', 'diff'] }]
     }
     const { canceled, filePath } = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)
     if (canceled || !filePath) return null
@@ -1064,13 +1191,16 @@ const handlers: Record<Exclude<GitMethod, 'confirm'>, Handler> = {
     const opts: Electron.OpenDialogOptions = {
       defaultPath: r.info.path,
       properties: ['openFile'],
-      filters: [{ name: 'Patch', extensions: ['patch', 'diff'] }, { name: 'Alle Dateien', extensions: ['*'] }],
+      filters: [
+        { name: 'Patch', extensions: ['patch', 'diff'] },
+        { name: 'Alle Dateien', extensions: ['*'] }
+      ]
     }
     const { canceled, filePaths } = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
     if (canceled || !filePaths[0]) return null
     await r.applyPatchFile(filePaths[0], !!asCommit)
     return filePaths[0]
-  },
+  }
 }
 
 async function confirm(message: string, detail: string, okLabel: string, cancelLabel?: string): Promise<boolean> {
@@ -1080,7 +1210,7 @@ async function confirm(message: string, detail: string, okLabel: string, cancelL
     detail,
     buttons: [okLabel, cancelLabel || tr('Abbrechen')],
     defaultId: 1,
-    cancelId: 1,
+    cancelId: 1
   }
   const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
   return response === 0
@@ -1117,7 +1247,11 @@ function buildMenu() {
             submenu: [
               { role: 'about' as const },
               { type: 'separator' as const },
-              { label: tr('Einstellungen…'), accelerator: 'CommandOrControl+,', click: () => win?.webContents.send(CHANNEL.command, 'settings') },
+              {
+                label: tr('Einstellungen…'),
+                accelerator: 'CommandOrControl+,',
+                click: () => win?.webContents.send(CHANNEL.command, 'settings')
+              },
               { type: 'separator' as const },
               { role: 'services' as const },
               { type: 'separator' as const },
@@ -1125,9 +1259,9 @@ function buildMenu() {
               { role: 'hideOthers' as const },
               { role: 'unhide' as const },
               { type: 'separator' as const },
-              { role: 'quit' as const },
-            ],
-          },
+              { role: 'quit' as const }
+            ]
+          }
         ]
       : []),
     {
@@ -1144,9 +1278,9 @@ function buildMenu() {
           ? []
           : [
               { type: 'separator' as const },
-              { label: tr('Einstellungen…'), accelerator: 'Ctrl+,', click: () => win?.webContents.send(CHANNEL.command, 'settings') },
-            ]),
-      ],
+              { label: tr('Einstellungen…'), accelerator: 'Ctrl+,', click: () => win?.webContents.send(CHANNEL.command, 'settings') }
+            ])
+      ]
     },
     {
       label: tr('Darstellung'),
@@ -1162,10 +1296,10 @@ function buildMenu() {
         { label: tr('Erscheinungsbild: Dunkel'), click: () => sendTheme('dark') },
         { type: 'separator' },
         { role: 'toggleDevTools' },
-        { role: 'togglefullscreen' },
-      ],
+        { role: 'togglefullscreen' }
+      ]
     },
-    { role: 'windowMenu' },
+    { role: 'windowMenu' }
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
@@ -1217,8 +1351,8 @@ function createWindow(title: string) {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       contextIsolation: true,
       sandbox: true,
-      nodeIntegration: false,
-    },
+      nodeIntegration: false
+    }
   })
   win.once('ready-to-show', () => win?.show())
   // keep the repository name as the window title instead of the page's <title>
@@ -1243,7 +1377,10 @@ async function start() {
   await app.whenReady()
   // The packaged app gets its icon from build/ via electron-builder; in development set it by hand.
   if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(join(app.getAppPath(), 'build/icon.png'))
-  const saved0 = await readJson<{ zoom?: number; tools?: Partial<ToolSettings>; language?: Language; updateChannel?: UpdateChannel }>(settingsFile, {})
+  const saved0 = await readJson<{ zoom?: number; tools?: Partial<ToolSettings>; language?: Language; updateChannel?: UpdateChannel }>(
+    settingsFile,
+    {}
+  )
   updateChannel = saved0.updateChannel === 'beta' ? 'beta' : 'stable'
   zoom = saved0.zoom ?? 1
   tools = cleanTools(saved0.tools)
@@ -1277,6 +1414,9 @@ onShipUpdate((s) => {
   if (!s.running) notifyChanged()
 })
 
+onLocalChecksUpdate((r) => win?.webContents.send(CHANNEL.localChecks, r))
+app.on('will-quit', () => stopAllLocalChecks())
+
 // A running /ship would die with Gitwerk anyway: say so before quitting.
 let quitConfirmed = false
 app.on('before-quit', (e) => {
@@ -1284,10 +1424,12 @@ app.on('before-quit', (e) => {
   const opts: Electron.MessageBoxSyncOptions = {
     type: 'warning',
     message: tr('Claude Code läuft noch.'),
-    detail: tr('Beim Beenden wird der Lauf abgebrochen. Der Pull Request bleibt bestehen, wird aber nicht weiter betreut. Du kannst den Lauf nach dem Neustart fortsetzen.'),
+    detail: tr(
+      'Beim Beenden wird der Lauf abgebrochen. Der Pull Request bleibt bestehen, wird aber nicht weiter betreut. Du kannst den Lauf nach dem Neustart fortsetzen.'
+    ),
     buttons: [tr('Beenden'), tr('Abbrechen')],
     defaultId: 1,
-    cancelId: 1,
+    cancelId: 1
   }
   const answer = win ? dialog.showMessageBoxSync(win, opts) : dialog.showMessageBoxSync(opts)
   if (answer !== 0) return e.preventDefault()

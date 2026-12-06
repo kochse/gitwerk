@@ -17,7 +17,7 @@ export const notify = $state({
   /** every message of this session, newest first */
   log: [] as LogEntry[],
   unread: 0,
-  logOpen: false,
+  logOpen: false
 })
 
 let toastId = 0

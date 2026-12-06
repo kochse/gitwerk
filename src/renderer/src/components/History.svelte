@@ -5,7 +5,18 @@
   import { headChain, layoutGraph, LANE_COLORS, type GraphRow, type Segment } from '../graph'
   import { dayKey, dayLabel, fullDate, initials, matchesCommit, personColor, relTime } from '../util'
   import { prefs } from '../prefs.svelte'
-  import { canDrop, drag, dragLeave, dragOver, endDrag, startCommitDrag, startDrag, takeDrop, type DragBranch, type DragSource } from '../dnd.svelte'
+  import {
+    canDrop,
+    drag,
+    dragLeave,
+    dragOver,
+    endDrag,
+    startCommitDrag,
+    startDrag,
+    takeDrop,
+    type DragBranch,
+    type DragSource
+  } from '../dnd.svelte'
 
   interface Props {
     commits: Commit[]
@@ -36,7 +47,27 @@
     /** commits that are new since the last look (lightly highlighted) */
     fresh?: Set<string>
   }
-  let { commits, filter, selected, scrollTo, onSelect, localBranches, remoteBranches, onContext, onBranchDrop, onCheckoutBranch, multi, flat = false, bisect = null, signatures = {}, onVisible, working = null, workingOn = false, onWorking, fresh }: Props = $props()
+  let {
+    commits,
+    filter,
+    selected,
+    scrollTo,
+    onSelect,
+    localBranches,
+    remoteBranches,
+    onContext,
+    onBranchDrop,
+    onCheckoutBranch,
+    multi,
+    flat = false,
+    bisect = null,
+    signatures = {},
+    onVisible,
+    working = null,
+    workingOn = false,
+    onWorking,
+    fresh
+  }: Props = $props()
 
   /** hash of the virtual "local changes" row */
   const WC = '~working'
@@ -48,7 +79,7 @@
     Y: { icon: '✓', cls: 'unknown', title: tr('Gültige Signatur, Schlüssel abgelaufen') },
     R: { icon: '✕', cls: 'bad', title: tr('Signatur mit widerrufenem Schlüssel') },
     B: { icon: '✕', cls: 'bad', title: tr('Ungültige Signatur') },
-    E: { icon: '?', cls: 'unknown', title: tr('Signiert, aber nicht prüfbar (Schlüssel fehlt)') },
+    E: { icon: '?', cls: 'unknown', title: tr('Signiert, aber nicht prüfbar (Schlüssel fehlt)') }
   })
   const cand = $derived(bisect && bisect.good.length && bisect.bad ? new Set(bisect.candidates) : null)
   const goodSet = $derived(new Set(bisect?.good ?? []))
@@ -73,7 +104,10 @@
   /** the list with the "local changes" row on top (its parent is HEAD) */
   const list = $derived(
     working && !q && !flat && headIdx !== -1
-      ? [{ hash: WC, parents: [commits[headIdx].hash], refs: [], author: '', email: '', date: Date.now(), subject: '' } as Commit, ...commits]
+      ? [
+          { hash: WC, parents: [commits[headIdx].hash], refs: [], author: '', email: '', date: Date.now(), subject: '' } as Commit,
+          ...commits
+        ]
       : commits
   )
   const hasWc = $derived(list !== commits)
@@ -110,7 +144,9 @@
       const k = dayKey(r.c.date)
       if (k !== day) {
         day = k
-        const lanes = showGraph ? r.g.segments.filter((s) => s.y1 === 0).map((s) => ({ x: s.x1, color: s.color, head: !!s.head, dashed: dashed(r.c.hash, s) })) : []
+        const lanes = showGraph
+          ? r.g.segments.filter((s) => s.y1 === 0).map((s) => ({ x: s.x1, color: s.color, head: !!s.head, dashed: dashed(r.c.hash, s) }))
+          : []
         out.push({ kind: 'day', key: k, label: dayLabel(r.c.date), top, h: DAY, lanes })
         top += DAY
       }
@@ -195,7 +231,9 @@
     <div class="empty empty-state">
       {#if q || flat}
         <div class="es-title">{tr('Keine Treffer')}</div>
-        <div class="dim">{tr('Gesucht wird in Nachricht, Autor, Branches, Tags und SHA. Für Text im Code die Suchart „Code (-S)“ wählen.')}</div>
+        <div class="dim">
+          {tr('Gesucht wird in Nachricht, Autor, Branches, Tags und SHA. Für Text im Code die Suchart „Code (-S)“ wählen.')}
+        </div>
       {:else}
         <div class="es-title">{tr('Noch keine Commits')}</div>
         <div class="dim">{tr('Stage rechts Dateien und erstelle den ersten Commit.')}</div>
@@ -209,7 +247,16 @@
           {#if showGraph}
             <svg width={gw} height={it.h} class="day-lanes">
               {#each it.lanes as l, i (i)}
-                <line x1={lx(l.x)} x2={lx(l.x)} y1="0" y2={it.h} style:stroke={LANE_COLORS[l.color]} stroke-width={lineW(l.head)} class:dimline={!l.head && chain.size > 0} class:dashed={l.dashed} />
+                <line
+                  x1={lx(l.x)}
+                  x2={lx(l.x)}
+                  y1="0"
+                  y2={it.h}
+                  style:stroke={LANE_COLORS[l.color]}
+                  stroke-width={lineW(l.head)}
+                  class:dimline={!l.head && chain.size > 0}
+                  class:dashed={l.dashed}
+                />
               {/each}
             </svg>
           {/if}
@@ -218,8 +265,17 @@
       {:else if it.c.hash === WC}
         {@const g = it.g}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div class="crow wcrow" class:sel={workingOn} role="button" tabindex="-1" style:top="{it.top}px" style:height="{it.h}px" style:--gw="{gw}px" onclick={onWorking}
-          title={tr('Lokale Änderungen anzeigen')}>
+        <div
+          class="crow wcrow"
+          class:sel={workingOn}
+          role="button"
+          tabindex="-1"
+          style:top="{it.top}px"
+          style:height="{it.h}px"
+          style:--gw="{gw}px"
+          onclick={onWorking}
+          title={tr('Lokale Änderungen anzeigen')}
+        >
           <div>
             <svg width={gw} height={ROW}>
               {#each g.segments as s, i (i)}
@@ -231,7 +287,10 @@
           <div class="wc-text">
             <span class="wc-title">{tr('Lokale Änderungen')}</span>
             <span class="wc-meta">
-              {#if working!.staged}<b>{tr('{n} gestaged', { n: working!.staged })}</b>{/if}{#if working!.staged && working!.changed}{' · '}{/if}{#if working!.changed}{tr('{n} geändert', { n: working!.changed })}{/if}
+              {#if working!.staged}<b>{tr('{n} gestaged', { n: working!.staged })}</b
+                >{/if}{#if working!.staged && working!.changed}{' · '}{/if}{#if working!.changed}{tr('{n} geändert', {
+                  n: working!.changed
+                })}{/if}
             </span>
           </div>
           <div></div>
@@ -239,67 +298,99 @@
           <div></div>
         </div>
       {:else}
-      {@const c = it.c}
-      {@const g = it.g}
-      {@const bm = bisectMark(c.hash)}
-      {@const sig = SIG[signatures[c.hash] ?? '']}
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <div class="crow" class:sel={c.hash === selected || multi?.has(c.hash)} class:multi={multi?.has(c.hash)} class:fresh={fresh?.has(c.hash)} class:out={cand && !cand.has(c.hash) && !bm}
-        class:dragging={drag.commit?.hash === c.hash} class:onhead={showGraph && g.head} class:offhead={showGraph && !g.head && chain.size > 0} style:top="{it.top}px" style:height="{it.h}px" style:--gw="{gw}px" onclick={(e) => onSelect(c.hash, e)}
-        oncontextmenu={(e) => onContext(c, e)}
-        draggable="true"
-        ondragstart={(e) => startCommitDrag(e, { hash: c.hash, subject: c.subject })}
-        ondragend={endDrag}
-      >
-        <div>
-          {#if showGraph}
-            <svg width={gw} height={ROW}>
-              {#each g.segments as s, i (i)}
-                <path d={path(s)} style:stroke={LANE_COLORS[s.color]} stroke-width={lineW(s.head)} fill="none" stroke-linecap="round" class:dimline={!s.head && chain.size > 0} class:dashed={dashed(c.hash, s)} />
-              {/each}
-              {#if g.merge}
-                <circle cx={lx(g.lane)} cy={ROW / 2} r={g.head ? 5 : 4.5} style:fill="var(--bg)" style:stroke={LANE_COLORS[g.color]} stroke-width="2" />
-              {:else}
-                <circle cx={lx(g.lane)} cy={ROW / 2} r={g.head ? 5.5 : 4.5} style:fill={LANE_COLORS[g.color]} class:node-head={g.head} />
-              {/if}
-            </svg>
-          {/if}
-        </div>
-        <div title={c.subject}>
-          {#each c.refs as r (r)}
-            {@const l = refLabel(r)}
-            {#if l.branch}
-              {@const b = l.branch}
-              <span
-                class="ref {l.cls}"
-                class:droppable={!b.remote && canDrop(b.name)}
-                class:drop={!b.remote && drag.over === b.name}
-                class:dragging={drag.branch?.name === b.name}
-                role="listitem"
-                draggable="true"
-                title={l.cls.includes('current') ? tr('Aktueller Branch – auf einen anderen Branch ziehen zum Mergen/Rebasen') : tr('Doppelklick zum Auschecken, ziehen zum Mergen/Rebasen')}
-                ondblclick={(e) => {
-                  e.stopPropagation()
-                  if (!l.cls.includes('current')) onCheckoutBranch?.(b)
-                }}
-                ondragstart={(e) => startDrag(e, b)}
-                ondragend={endDrag}
-                ondragover={(e) => !b.remote && dragOver(e, b.name)}
-                ondragleave={() => dragLeave(b.name)}
-                ondrop={(e) => !b.remote && drop(e, b.name)}>{l.text}</span
-              >
-            {:else}
-              <span class="ref {l.cls}">{l.text}</span>
+        {@const c = it.c}
+        {@const g = it.g}
+        {@const bm = bisectMark(c.hash)}
+        {@const sig = SIG[signatures[c.hash] ?? '']}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div
+          class="crow"
+          class:sel={c.hash === selected || multi?.has(c.hash)}
+          class:multi={multi?.has(c.hash)}
+          class:fresh={fresh?.has(c.hash)}
+          class:out={cand && !cand.has(c.hash) && !bm}
+          class:dragging={drag.commit?.hash === c.hash}
+          class:onhead={showGraph && g.head}
+          class:offhead={showGraph && !g.head && chain.size > 0}
+          style:top="{it.top}px"
+          style:height="{it.h}px"
+          style:--gw="{gw}px"
+          onclick={(e) => onSelect(c.hash, e)}
+          oncontextmenu={(e) => onContext(c, e)}
+          draggable="true"
+          ondragstart={(e) => startCommitDrag(e, { hash: c.hash, subject: c.subject })}
+          ondragend={endDrag}
+        >
+          <div>
+            {#if showGraph}
+              <svg width={gw} height={ROW}>
+                {#each g.segments as s, i (i)}
+                  <path
+                    d={path(s)}
+                    style:stroke={LANE_COLORS[s.color]}
+                    stroke-width={lineW(s.head)}
+                    fill="none"
+                    stroke-linecap="round"
+                    class:dimline={!s.head && chain.size > 0}
+                    class:dashed={dashed(c.hash, s)}
+                  />
+                {/each}
+                {#if g.merge}
+                  <circle
+                    cx={lx(g.lane)}
+                    cy={ROW / 2}
+                    r={g.head ? 5 : 4.5}
+                    style:fill="var(--bg)"
+                    style:stroke={LANE_COLORS[g.color]}
+                    stroke-width="2"
+                  />
+                {:else}
+                  <circle cx={lx(g.lane)} cy={ROW / 2} r={g.head ? 5.5 : 4.5} style:fill={LANE_COLORS[g.color]} class:node-head={g.head} />
+                {/if}
+              </svg>
             {/if}
-          {/each}
-          {#if bm}<span class="ref bisect {bm.cls}">{bm.text}</span>{/if}
-          {c.subject}
+          </div>
+          <div title={c.subject}>
+            {#each c.refs as r (r)}
+              {@const l = refLabel(r)}
+              {#if l.branch}
+                {@const b = l.branch}
+                <span
+                  class="ref {l.cls}"
+                  class:droppable={!b.remote && canDrop(b.name)}
+                  class:drop={!b.remote && drag.over === b.name}
+                  class:dragging={drag.branch?.name === b.name}
+                  role="listitem"
+                  draggable="true"
+                  title={l.cls.includes('current')
+                    ? tr('Aktueller Branch – auf einen anderen Branch ziehen zum Mergen/Rebasen')
+                    : tr('Doppelklick zum Auschecken, ziehen zum Mergen/Rebasen')}
+                  ondblclick={(e) => {
+                    e.stopPropagation()
+                    if (!l.cls.includes('current')) onCheckoutBranch?.(b)
+                  }}
+                  ondragstart={(e) => startDrag(e, b)}
+                  ondragend={endDrag}
+                  ondragover={(e) => !b.remote && dragOver(e, b.name)}
+                  ondragleave={() => dragLeave(b.name)}
+                  ondrop={(e) => !b.remote && drop(e, b.name)}>{l.text}</span
+                >
+              {:else}
+                <span class="ref {l.cls}">{l.text}</span>
+              {/if}
+            {/each}
+            {#if bm}<span class="ref bisect {bm.cls}">{bm.text}</span>{/if}
+            {c.subject}
+          </div>
+          <div class="dim author" title={c.email}>
+            <span class="avatar" style:background={LANE_COLORS[personColor(c.email || c.author)]}>{initials(c.author)}</span>{c.author}
+          </div>
+          <div class="dim" title={fullDate(c.date)}>{relTime(c.date)}</div>
+          <div class="mono dim">
+            {c.hash.slice(0, 7)}{#if sig}<span class="sig {sig.cls}" title={sig.title}>{sig.icon}</span>{/if}
+          </div>
         </div>
-        <div class="dim author" title={c.email}><span class="avatar" style:background={LANE_COLORS[personColor(c.email || c.author)]}>{initials(c.author)}</span>{c.author}</div>
-        <div class="dim" title={fullDate(c.date)}>{relTime(c.date)}</div>
-        <div class="mono dim">{c.hash.slice(0, 7)}{#if sig}<span class="sig {sig.cls}" title={sig.title}>{sig.icon}</span>{/if}</div>
-      </div>
       {/if}
     {/each}
   </div>

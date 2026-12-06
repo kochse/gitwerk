@@ -110,9 +110,7 @@
     const val = editing.value.trim()
     if (!val) return
     const ok =
-      editing.field === 'url'
-        ? await onSetRemoteUrl(editing.name, val)
-        : val !== editing.name && (await onRenameRemote(editing.name, val))
+      editing.field === 'url' ? await onSetRemoteUrl(editing.name, val) : val !== editing.name && (await onRenameRemote(editing.name, val))
     editing = null
     if (ok) remotes = await loadRemotes()
   }
@@ -204,7 +202,12 @@
           {#if patternError}<p class="conv-bad">{tr('Ungültiger Ausdruck: {error}', { error: patternError })}</p>{/if}
           <label class="cfg-field">
             <span>{tr('Hilfetext bei Verstößen')}</span>
-            <input class="input" bind:value={convHelp} placeholder={tr('z. B. Ticket-Nummer vorne, etwa „GW-123 Knopf repariert“')} aria-label={tr('Hilfetext')} />
+            <input
+              class="input"
+              bind:value={convHelp}
+              placeholder={tr('z. B. Ticket-Nummer vorne, etwa „GW-123 Knopf repariert“')}
+              aria-label={tr('Hilfetext')}
+            />
           </label>
         {/if}
         {#if convKind !== 'none'}
@@ -213,7 +216,9 @@
             <input class="input" bind:value={convSample} placeholder={tr('Beispiel-Zusammenfassung')} />
           </label>
           {#if convSample.trim()}
-            {#if sampleProblems.length}<p class="conv-bad">{sampleProblems.join(' · ')}</p>{:else}<p class="conv-ok">✓ {tr('Passt zur Konvention')}</p>{/if}
+            {#if sampleProblems.length}<p class="conv-bad">{sampleProblems.join(' · ')}</p>{:else}<p class="conv-ok">
+                ✓ {tr('Passt zur Konvention')}
+              </p>{/if}
           {/if}
         {/if}
         <p class="dim" style="font-size: 11px">

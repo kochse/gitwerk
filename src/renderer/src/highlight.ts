@@ -28,20 +28,45 @@ interface Lang {
 
 const words = (s: string) => new Set(s.split(/\s+/).filter(Boolean))
 
-const C_LIKE = 'if else for while do switch case default break continue return goto try catch finally throw new delete this true false null void'
-const JS = words(`${C_LIKE} var let const function class extends super import export from as async await yield typeof instanceof in of static get set undefined interface type enum implements private protected public readonly declare namespace abstract satisfies keyof infer is never unknown any`)
-const PY = words('def class return if elif else for while in not and or is None True False import from as with try except finally raise lambda yield pass break continue global nonlocal assert del async await match case self')
-const GO = words('package import func return if else for range switch case default break continue go defer select chan map struct interface type var const nil true false fallthrough goto')
-const RUST = words('fn let mut const static struct enum impl trait for in while loop if else match return break continue use mod pub crate self Self super as where move ref true false async await dyn unsafe extern type')
-const JAVA = words(`${C_LIKE} class interface enum extends implements import package public private protected static final abstract synchronized volatile transient native throws instanceof var val fun object when is in out override open data sealed companion lateinit suspend internal`)
-const CS = words(`${C_LIKE} class struct interface enum namespace using public private protected internal static readonly const sealed abstract virtual override async await var is as in out ref base string int bool`)
-const CPP = words(`${C_LIKE} int char float double long short unsigned signed bool auto const static struct union enum typedef sizeof extern inline volatile register class public private protected virtual template typename namespace using nullptr include define ifdef ifndef endif pragma`)
-const SWIFT = words(`${C_LIKE} func let var class struct enum protocol extension import guard defer in where self Self nil init deinit public private fileprivate internal open static override mutating inout throws rethrows async await some any`)
-const RUBY = words('def class module end if elsif else unless while until for in do return yield begin rescue ensure raise then case when self nil true false and or not require attr_accessor attr_reader lambda proc puts')
-const SH = words('if then else elif fi for while until do done case esac in function return local export echo exit set unset source alias cd')
+const C_LIKE =
+  'if else for while do switch case default break continue return goto try catch finally throw new delete this true false null void'
+const JS = words(
+  `${C_LIKE} var let const function class extends super import export from as async await yield typeof instanceof in of static get set undefined interface type enum implements private protected public readonly declare namespace abstract satisfies keyof infer is never unknown any`
+)
+const PY = words(
+  'def class return if elif else for while in not and or is None True False import from as with try except finally raise lambda yield pass break continue global nonlocal assert del async await match case self'
+)
+const GO = words(
+  'package import func return if else for range switch case default break continue go defer select chan map struct interface type var const nil true false fallthrough goto'
+)
+const RUST = words(
+  'fn let mut const static struct enum impl trait for in while loop if else match return break continue use mod pub crate self Self super as where move ref true false async await dyn unsafe extern type'
+)
+const JAVA = words(
+  `${C_LIKE} class interface enum extends implements import package public private protected static final abstract synchronized volatile transient native throws instanceof var val fun object when is in out override open data sealed companion lateinit suspend internal`
+)
+const CS = words(
+  `${C_LIKE} class struct interface enum namespace using public private protected internal static readonly const sealed abstract virtual override async await var is as in out ref base string int bool`
+)
+const CPP = words(
+  `${C_LIKE} int char float double long short unsigned signed bool auto const static struct union enum typedef sizeof extern inline volatile register class public private protected virtual template typename namespace using nullptr include define ifdef ifndef endif pragma`
+)
+const SWIFT = words(
+  `${C_LIKE} func let var class struct enum protocol extension import guard defer in where self Self nil init deinit public private fileprivate internal open static override mutating inout throws rethrows async await some any`
+)
+const RUBY = words(
+  'def class module end if elsif else unless while until for in do return yield begin rescue ensure raise then case when self nil true false and or not require attr_accessor attr_reader lambda proc puts'
+)
+const SH = words(
+  'if then else elif fi for while until do done case esac in function return local export echo exit set unset source alias cd'
+)
 const CSS = words('important media import keyframes from to and not only supports')
-const SQL = words('select from where and or not insert into values update set delete create table drop alter add index join left right inner outer on group by order having limit offset as distinct union all null is in like between primary key foreign references default')
-const PHP = words(`${C_LIKE} function class public private protected static echo array foreach as use namespace extends implements interface fn match`)
+const SQL = words(
+  'select from where and or not insert into values update set delete create table drop alter add index join left right inner outer on group by order having limit offset as distinct union all null is in like between primary key foreign references default'
+)
+const PHP = words(
+  `${C_LIKE} function class public private protected static echo array foreach as use namespace extends implements interface fn match`
+)
 
 const LANGS: Record<string, Lang> = {
   js: { keywords: JS, line: ['//'], block: ['/*', '*/'], quotes: ['"', "'", '`'], types: true },
@@ -60,18 +85,74 @@ const LANGS: Record<string, Lang> = {
   json: { keywords: words('true false null'), line: [], quotes: ['"'], keys: true },
   yaml: { keywords: words('true false null yes no on off'), line: ['#'], quotes: ['"', "'"], keys: true },
   toml: { keywords: words('true false'), line: ['#'], quotes: ['"', "'"], keys: true },
-  markup: { keywords: new Set(), line: [], block: ['<!--', '-->'], quotes: ['"', "'"], markup: true },
+  markup: { keywords: new Set(), line: [], block: ['<!--', '-->'], quotes: ['"', "'"], markup: true }
 }
 
 const EXT: Record<string, string> = {
-  js: 'js', mjs: 'js', cjs: 'js', jsx: 'js', ts: 'js', mts: 'js', cts: 'js', tsx: 'js', svelte: 'js', vue: 'js',
-  py: 'py', pyi: 'py', go: 'go', rs: 'rust', java: 'java', kt: 'java', kts: 'java', scala: 'java', groovy: 'java', gradle: 'java', dart: 'java',
-  cs: 'cs', c: 'cpp', h: 'cpp', cc: 'cpp', cpp: 'cpp', cxx: 'cpp', hpp: 'cpp', m: 'cpp', mm: 'cpp', swift: 'swift',
-  rb: 'ruby', rake: 'ruby', sh: 'sh', bash: 'sh', zsh: 'sh', fish: 'sh', css: 'css', scss: 'css', sass: 'css', less: 'css',
-  sql: 'sql', php: 'php', json: 'json', jsonc: 'json', json5: 'json', yml: 'yaml', yaml: 'yaml', toml: 'toml',
-  html: 'markup', htm: 'markup', xml: 'markup', svg: 'markup', plist: 'markup', xaml: 'markup',
+  js: 'js',
+  mjs: 'js',
+  cjs: 'js',
+  jsx: 'js',
+  ts: 'js',
+  mts: 'js',
+  cts: 'js',
+  tsx: 'js',
+  svelte: 'js',
+  vue: 'js',
+  py: 'py',
+  pyi: 'py',
+  go: 'go',
+  rs: 'rust',
+  java: 'java',
+  kt: 'java',
+  kts: 'java',
+  scala: 'java',
+  groovy: 'java',
+  gradle: 'java',
+  dart: 'java',
+  cs: 'cs',
+  c: 'cpp',
+  h: 'cpp',
+  cc: 'cpp',
+  cpp: 'cpp',
+  cxx: 'cpp',
+  hpp: 'cpp',
+  m: 'cpp',
+  mm: 'cpp',
+  swift: 'swift',
+  rb: 'ruby',
+  rake: 'ruby',
+  sh: 'sh',
+  bash: 'sh',
+  zsh: 'sh',
+  fish: 'sh',
+  css: 'css',
+  scss: 'css',
+  sass: 'css',
+  less: 'css',
+  sql: 'sql',
+  php: 'php',
+  json: 'json',
+  jsonc: 'json',
+  json5: 'json',
+  yml: 'yaml',
+  yaml: 'yaml',
+  toml: 'toml',
+  html: 'markup',
+  htm: 'markup',
+  xml: 'markup',
+  svg: 'markup',
+  plist: 'markup',
+  xaml: 'markup'
 }
-const NAMES: Record<string, string> = { dockerfile: 'sh', makefile: 'sh', gemfile: 'ruby', rakefile: 'ruby', '.bashrc': 'sh', '.zshrc': 'sh' }
+const NAMES: Record<string, string> = {
+  dockerfile: 'sh',
+  makefile: 'sh',
+  gemfile: 'ruby',
+  rakefile: 'ruby',
+  '.bashrc': 'sh',
+  '.zshrc': 'sh'
+}
 
 /** The language of a file path, or null if it is not one we highlight. */
 export function langFor(path: string): string | null {

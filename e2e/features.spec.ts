@@ -198,7 +198,10 @@ test('look: accent color, compact rows, day separators and the message log', asy
   const row = commitRow(page, 'Erster Commit')
   const tall = (await row.boundingBox())!.height
   await page.getByRole('button', { name: 'Einstellungen und Darstellung' }).click()
-  await page.locator('.ctx').getByRole('menuitem', { name: /Kompakte Zeilen/ }).click()
+  await page
+    .locator('.ctx')
+    .getByRole('menuitem', { name: /Kompakte Zeilen/ })
+    .click()
   await expect(page.locator('html')).toHaveAttribute('data-density', 'compact')
   await expect.poll(async () => (await row.boundingBox())!.height).toBeLessThan(tall)
 
@@ -269,7 +272,6 @@ test('history with commits out of date order (merged older branch) still renders
   await expect(commitRow(page, 'Merge alt')).toBeVisible()
 })
 
-
 test('new layout: local changes in the graph, sync button, history filters', async ({ start }) => {
   const origin = join(tempDir('origin'), 'origin.git')
   const repo = makeRepo('layout', (d) => {
@@ -321,12 +323,22 @@ test('the native window follows the app appearance (macOS vibrancy behind sideba
   const { page, app } = await start({ open: repo })
   await waitForRepo(page)
   const native = () => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)
-  for (const [label, mode] of [['Dunkel', 'dark'], ['Hell', 'light'], ['System', 'system']] as const) {
+  for (const [label, mode] of [
+    ['Dunkel', 'dark'],
+    ['Hell', 'light'],
+    ['System', 'system']
+  ] as const) {
     await page.getByRole('button', { name: 'Einstellungen und Darstellung' }).click()
-    await page.locator('.ctx').getByRole('menuitem', { name: new RegExp(`${label}$`) }).click()
+    await page
+      .locator('.ctx')
+      .getByRole('menuitem', { name: new RegExp(`${label}$`) })
+      .click()
     await expect.poll(native).toBe(mode)
   }
   await page.getByRole('button', { name: 'Einstellungen und Darstellung' }).click()
-  await page.locator('.ctx').getByRole('menuitem', { name: /Dunkel$/ }).click()
+  await page
+    .locator('.ctx')
+    .getByRole('menuitem', { name: /Dunkel$/ })
+    .click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 })

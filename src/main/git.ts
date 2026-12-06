@@ -1,11 +1,22 @@
-import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
-import { execFile } from 'node:child_process'
+import { exec, execFile } from 'node:child_process'
 import { simpleGit, type SimpleGit, type SimpleGitOptions } from 'simple-git'
 import { tr } from '../shared/i18n.ts'
 import { cleanTemplate, DEFAULT_TYPES, parseTypes } from '../shared/convention.ts'
-import { blockRanges, lockfileTool, messageWithNotes, parseConflicts, prNumberIn, resolveTrivial, trivialResolution } from '../shared/conflict.ts'
+import {
+  blockBases,
+  blockRanges,
+  conflictKind,
+  lockfileTool,
+  messageWithNotes,
+  parseConflicts,
+  prNumberIn,
+  resolveTrivial,
+  trivialResolution,
+  type Part
+} from '../shared/conflict.ts'
 import type {
   RepoSummary,
   BisectInfo,
@@ -19,6 +30,7 @@ import type {
   ConflictStages,
   ConflictContext,
   CommitRef,
+  MergeCheckResult,
   MergeOverview,
   DiffOptions,
   ImagePair,
@@ -72,7 +84,7 @@ export interface RemoteOpts {
 function remoteGit(dir: string | undefined, o: RemoteOpts = {}): SimpleGit {
   return git(dir, {
     ...(o.onProgress ? { progress: ({ stage, progress }: { stage: string; progress: number }) => o.onProgress!(stage, progress) } : {}),
-    ...(o.signal ? { abort: o.signal } : {}),
+    ...(o.signal ? { abort: o.signal } : {})
   })
 }
 
@@ -227,7 +239,18 @@ export class Repo {
   async searchCode(query: string, regex: boolean, limit = 500): Promise<Commit[]> {
     if (!(await this.hasHead())) return []
     const flag = regex ? '-G' : '-S'
-    const out = await this.g.raw(['log', `--format=${LOG_FORMAT}`, '--date-order', `-n${limit}`, flag, query, '--branches', '--remotes', '--tags', 'HEAD'])
+    const out = await this.g.raw([
+      'log',
+      `--format=${LOG_FORMAT}`,
+      '--date-order',
+      `-n${limit}`,
+      flag,
+      query,
+      '--branches',
+      '--remotes',
+      '--tags',
+      'HEAD'
+    ])
     return parseLog(out)
   }
 
@@ -298,7 +321,10 @@ export class Repo {
       const tracked = await this.g.raw(['diff', '--find-renames', ...extra, `${ref}^1`, ref, '--', src.path]).catch(() => '')
       if (tracked.trim()) return tracked
       // Untracked files saved in the stash live in the 3rd parent commit (stash@{i}^3)
-      const hasUntracked = await this.g.raw(['rev-parse', '--verify', '-q', `${ref}^3`]).then(() => true, () => false)
+      const hasUntracked = await this.g.raw(['rev-parse', '--verify', '-q', `${ref}^3`]).then(
+        () => true,
+        () => false
+      )
       if (hasUntracked) {
         return this.g.raw(['diff', ...extra, '4b825dc642cb6eb9a060e54bf8d69288fbee4904', `${ref}^3`, '--', src.path]).catch(() => '')
       }
@@ -415,7 +441,11 @@ export class Repo {
   /** ff: fast-forward only; rebase / merge: bring diverged branches together (local changes are stashed meanwhile). */
   async pull(o: RemoteOpts = {}, mode: PullMode = 'ff'): Promise<void> {
     const args =
-      mode === 'rebase' ? ['pull', '--rebase', '--autostash'] : mode === 'merge' ? ['pull', '--no-rebase', '--no-edit', '--autostash'] : ['pull', '--ff-only']
+      mode === 'rebase'
+        ? ['pull', '--rebase', '--autostash']
+        : mode === 'merge'
+          ? ['pull', '--no-rebase', '--no-edit', '--autostash']
+          : ['pull', '--ff-only']
     await remoteGit(this.info.path, o).raw(args)
   }
 
@@ -482,9 +512,14 @@ export class Repo {
     const [hash, message] = meta.split(US)
     const trackedOut = await this.g.raw(['diff', '--name-status', '-z', '--find-renames', `${ref}^1`, ref]).catch(() => '')
     const files = parseNameStatusZ(trackedOut)
-    const hasUntracked = await this.g.raw(['rev-parse', '--verify', '-q', `${ref}^3`]).then(() => true, () => false)
+    const hasUntracked = await this.g.raw(['rev-parse', '--verify', '-q', `${ref}^3`]).then(
+      () => true,
+      () => false
+    )
     if (hasUntracked) {
-      const untrackedOut = await this.g.raw(['diff-tree', '--no-commit-id', '-r', '--name-status', '-z', '4b825dc642cb6eb9a060e54bf8d69288fbee4904', `${ref}^3`]).catch(() => '')
+      const untrackedOut = await this.g
+        .raw(['diff-tree', '--no-commit-id', '-r', '--name-status', '-z', '4b825dc642cb6eb9a060e54bf8d69288fbee4904', `${ref}^3`])
+        .catch(() => '')
       for (const f of parseNameStatusZ(untrackedOut)) {
         files.push({ ...f, code: '?' })
       }
@@ -500,8 +535,14 @@ export class Repo {
 
   async snap(): Promise<Snap> {
     const [head, branch] = await Promise.all([
-      this.g.raw(['rev-parse', '--verify', '-q', 'HEAD']).then((x) => x.trim() || null, () => null),
-      this.g.raw(['symbolic-ref', '--short', '-q', 'HEAD']).then((x) => x.trim() || null, () => null)
+      this.g.raw(['rev-parse', '--verify', '-q', 'HEAD']).then(
+        (x) => x.trim() || null,
+        () => null
+      ),
+      this.g.raw(['symbolic-ref', '--short', '-q', 'HEAD']).then(
+        (x) => x.trim() || null,
+        () => null
+      )
     ])
     return { head, branch }
   }
@@ -608,15 +649,13 @@ export class Repo {
         message: colon === -1 ? '' : gs.slice(colon + 2),
         date: at ? Number(at[1]) * 1000 : 0,
         subject: subject ?? '',
-        lost: false,
+        lost: false
       })
     }
     if (entries.length === 0) return { entries, deleted: [] }
 
     const uniq = [...new Set(entries.map((e) => e.hash))]
-    const unreachable = new Set(
-      (await this.g.raw(['rev-list', ...uniq, '--not', '--all']).catch(() => '')).split('\n').filter(Boolean)
-    )
+    const unreachable = new Set((await this.g.raw(['rev-list', ...uniq, '--not', '--all']).catch(() => '')).split('\n').filter(Boolean))
     for (const e of entries) e.lost = unreachable.has(e.hash)
 
     const refs = new Set(
@@ -641,7 +680,11 @@ export class Repo {
   // ---- merge / rebase / cherry-pick in progress -----------------------------
 
   async operation(): Promise<Operation> {
-    const has = (p: string) => access(join(this.gitDir, p)).then(() => true, () => false)
+    const has = (p: string) =>
+      access(join(this.gitDir, p)).then(
+        () => true,
+        () => false
+      )
     if ((await has('rebase-merge')) || (await has('rebase-apply'))) return 'rebase'
     if (await has('MERGE_HEAD')) return 'merge'
     if (await has('CHERRY_PICK_HEAD')) return 'cherry-pick'
@@ -715,6 +758,8 @@ export class Repo {
 
   /** Puts the conflict markers back into a file (discards its resolution). */
   async restoreConflict(path: string): Promise<void> {
+    // a resolution git rerere replayed would come back with the next identical conflict
+    await this.g.raw(['rerere', 'forget', '--', path]).catch(() => '')
     await this.g.raw(['checkout', '-m', '--', path])
     await this.addMergeNote(path, null)
   }
@@ -723,7 +768,10 @@ export class Repo {
   async sideSummary(side: 'ours' | 'theirs'): Promise<string> {
     const refs = side === 'ours' ? ['HEAD'] : ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD']
     for (const ref of refs) {
-      const line = await this.g.raw(['log', '-1', '--format=%h %s', ref]).then((x) => x.trim(), () => '')
+      const line = await this.g.raw(['log', '-1', '--format=%h %s', ref]).then(
+        (x) => x.trim(),
+        () => ''
+      )
       if (line) return line
     }
     return '(unbekannt)'
@@ -765,13 +813,16 @@ export class Repo {
   async commitPreview(amend: boolean): Promise<{ stat: string; diff: string }> {
     let base: string[] = ['--cached']
     if (amend) {
-      const parent = await this.g.raw(['rev-parse', '--verify', '-q', 'HEAD~1']).then((x) => x.trim(), () => '')
+      const parent = await this.g.raw(['rev-parse', '--verify', '-q', 'HEAD~1']).then(
+        (x) => x.trim(),
+        () => ''
+      )
       base = parent ? ['--cached', parent] : ['--cached', '--root']
     }
     if (!(await this.hasHead())) base = ['--cached', '--root']
     const [stat, diff] = await Promise.all([
       this.g.raw(['diff', ...base, '--stat', '--find-renames']),
-      this.g.raw(['diff', ...base, '--find-renames', '--no-color', '--no-ext-diff']),
+      this.g.raw(['diff', ...base, '--find-renames', '--no-color', '--no-ext-diff'])
     ])
     return { stat, diff }
   }
@@ -820,7 +871,10 @@ export class Repo {
   // ---- interactive rebase ----------------------------------------------------------
 
   private async parentOf(hash: string): Promise<string | null> {
-    return this.g.raw(['rev-parse', '--verify', '-q', `${hash}^`]).then((x) => x.trim() || null, () => null)
+    return this.g.raw(['rev-parse', '--verify', '-q', `${hash}^`]).then(
+      (x) => x.trim() || null,
+      () => null
+    )
   }
 
   /** Commits from `from` (inclusive) up to HEAD, oldest first. */
@@ -856,7 +910,8 @@ export class Repo {
     await mkdir(dir, { recursive: true })
     const todo: string[] = []
     for (const [i, s] of steps.entries()) {
-      if (!['pick', 'reword', 'squash', 'fixup', 'drop'].includes(s.action)) throw new Error(tr('Ungültige Aktion: {action}', { action: s.action }))
+      if (!['pick', 'reword', 'squash', 'fixup', 'drop'].includes(s.action))
+        throw new Error(tr('Ungültige Aktion: {action}', { action: s.action }))
       if (s.action === 'reword') {
         const msg = String(s.message ?? '').trim()
         if (!msg) throw new Error(tr('Leere Commit-Nachricht beim Umbenennen.'))
@@ -876,12 +931,12 @@ export class Repo {
       baseDir: this.info.path,
       trimmed: false,
       allowEnvironment: ['GIT_SEQUENCE_EDITOR', 'GIT_EDITOR'],
-      unsafe: { allowUnsafeEditor: true },
+      unsafe: { allowUnsafeEditor: true }
     }).env({
       ...env,
       GIT_SEQUENCE_EDITOR: `cp ${shq(todoFile)}`,
       // squash keeps the combined message git prepares
-      GIT_EDITOR: 'true',
+      GIT_EDITOR: 'true'
     })
     await g.raw(['rebase', '-i', '--keep-empty', '--autostash', ...(parent ? [parent] : ['--root'])])
     await rm(dir, { recursive: true, force: true })
@@ -893,10 +948,15 @@ export class Repo {
     const out = await this.g.raw(['worktree', 'list', '--porcelain'])
     const list: Worktree[] = []
     for (const block of out.split('\n\n')) {
-      const fields = new Map(block.split('\n').filter(Boolean).map((l) => {
-        const i = l.indexOf(' ')
-        return i === -1 ? [l, ''] : [l.slice(0, i), l.slice(i + 1)]
-      }))
+      const fields = new Map(
+        block
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => {
+            const i = l.indexOf(' ')
+            return i === -1 ? [l, ''] : [l.slice(0, i), l.slice(i + 1)]
+          })
+      )
       const path = fields.get('worktree')
       if (!path || fields.has('bare')) continue
       list.push({
@@ -904,7 +964,7 @@ export class Repo {
         branch: fields.get('branch')?.replace(/^refs\/heads\//, '') ?? null,
         head: fields.get('HEAD') ?? '',
         current: resolve(path) === resolve(this.info.path),
-        locked: fields.has('locked'),
+        locked: fields.has('locked')
       })
     }
     return list
@@ -938,15 +998,35 @@ export class Repo {
   // ---- remotes, ranges --------------------------------------------------------------
 
   async remoteUrl(name = 'origin'): Promise<string | null> {
-    return this.g.raw(['remote', 'get-url', name]).then((x) => x.trim() || null, () => null)
+    return this.g.raw(['remote', 'get-url', name]).then(
+      (x) => x.trim() || null,
+      () => null
+    )
+  }
+
+  /** Whether a remote-tracking branch contains the commit (so it is on the remote). */
+  async onRemote(sha: string): Promise<boolean> {
+    return this.g.raw(['branch', '-r', '--contains', sha]).then(
+      (x) => x.trim() !== '',
+      () => false
+    )
   }
 
   /** origin's default branch (origin/main), else a local main/master. */
   async defaultBranch(): Promise<string | null> {
-    const head = await this.g.raw(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']).then((x) => x.trim(), () => '')
+    const head = await this.g.raw(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']).then(
+      (x) => x.trim(),
+      () => ''
+    )
     if (head) return head
     for (const b of ['main', 'master', 'origin/main', 'origin/master']) {
-      if (await this.g.raw(['rev-parse', '--verify', '-q', b]).then(() => true, () => false)) return b
+      if (
+        await this.g.raw(['rev-parse', '--verify', '-q', b]).then(
+          () => true,
+          () => false
+        )
+      )
+        return b
     }
     return null
   }
@@ -1059,7 +1139,7 @@ export class Repo {
     const [log, stat, diff] = await Promise.all([
       this.g.raw(['log', '--no-merges', '--format=- %h %s%n%w(0,2,2)%b', range]),
       from ? this.g.raw(['diff', '--stat', from, to]) : this.g.raw(['show', '--stat', '--format=', to]),
-      from ? this.g.raw(['diff', '--no-color', '--no-ext-diff', from, to]) : Promise.resolve(''),
+      from ? this.g.raw(['diff', '--no-color', '--no-ext-diff', from, to]) : Promise.resolve('')
     ])
     return { log, stat, diff }
   }
@@ -1094,7 +1174,14 @@ export class Repo {
   }
 
   private async existingCommits(shas: string[]): Promise<string[]> {
-    const ok = await Promise.all(shas.map((s) => this.g.raw(['cat-file', '-e', `${s}^{commit}`]).then(() => true, () => false)))
+    const ok = await Promise.all(
+      shas.map((s) =>
+        this.g.raw(['cat-file', '-e', `${s}^{commit}`]).then(
+          () => true,
+          () => false
+        )
+      )
+    )
     return shas.filter((_, i) => ok[i])
   }
 
@@ -1102,7 +1189,9 @@ export class Repo {
   async newLogText(include: string[], exclude: string[]): Promise<string> {
     if (!include.length) return ''
     const known = await this.existingCommits(exclude)
-    return this.g.raw(['log', '--no-merges', '-n300', '--format=- %h %s (%an)%n%w(0,2,2)%b', ...include, '--not', ...known, '--']).catch(() => '')
+    return this.g
+      .raw(['log', '--no-merges', '-n300', '--format=- %h %s (%an)%n%w(0,2,2)%b', ...include, '--not', ...known, '--'])
+      .catch(() => '')
   }
 
   // ---- splitting the working tree into commits ----------------------------------
@@ -1112,7 +1201,7 @@ export class Repo {
     if (!(await this.hasHead())) throw new Error(tr('Das Repository hat noch keinen Commit.'))
     const [diff, untracked] = await Promise.all([
       this.g.raw(['diff', 'HEAD', '--no-renames', '--no-color', '--no-ext-diff']),
-      this.g.raw(['ls-files', '--others', '--exclude-standard', '-z']),
+      this.g.raw(['ls-files', '--others', '--exclude-standard', '-z'])
     ])
     return { diff, untracked: untracked.split('\0').filter(Boolean) }
   }
@@ -1121,7 +1210,6 @@ export class Repo {
   async unstageAll(): Promise<void> {
     await this.g.raw(['reset', '-q'])
   }
-
 
   // ---- .gitignore --------------------------------------------------------------
 
@@ -1138,7 +1226,10 @@ export class Repo {
   // ---- bisect -------------------------------------------------------------------
 
   private async exists(p: string): Promise<boolean> {
-    return access(join(this.gitDir, p)).then(() => true, () => false)
+    return access(join(this.gitDir, p)).then(
+      () => true,
+      () => false
+    )
   }
 
   /** Where a running bisect stands; null when none runs. */
@@ -1201,7 +1292,10 @@ export class Repo {
     const MAX = 25_000_000
     const tooLarge = new Error(tr('Das Bild ist zu groß für die Vorschau.'))
     const blob = async (spec: string): Promise<Buffer | null> => {
-      const size = await this.g.raw(['cat-file', '-s', spec]).then((x) => Number(x.trim()), () => null)
+      const size = await this.g.raw(['cat-file', '-s', spec]).then(
+        (x) => Number(x.trim()),
+        () => null
+      )
       if (size === null) return null // not in this version
       if (size > MAX) throw tooLarge
       return this.g.showBuffer([spec]).catch(() => null)
@@ -1265,13 +1359,15 @@ export class Repo {
 
   /** Cherry-picks several commits in the given order (oldest first). */
   async cherryPickMany(hashes: string[]): Promise<void> {
-    for (const h of hashes) if (await this.isMerge(h)) throw new Error(tr('Merge-Commits lassen sich nicht zusammen mit anderen übernehmen.'))
+    for (const h of hashes)
+      if (await this.isMerge(h)) throw new Error(tr('Merge-Commits lassen sich nicht zusammen mit anderen übernehmen.'))
     await this.g.raw(['cherry-pick', '--allow-empty', ...hashes])
   }
 
   /** Reverts several commits, newest first. */
   async revertMany(hashes: string[]): Promise<void> {
-    for (const h of hashes) if (await this.isMerge(h)) throw new Error(tr('Merge-Commits lassen sich nicht zusammen mit anderen revertieren.'))
+    for (const h of hashes)
+      if (await this.isMerge(h)) throw new Error(tr('Merge-Commits lassen sich nicht zusammen mit anderen revertieren.'))
     await this.g.raw(['revert', '--no-edit', ...hashes])
   }
 
@@ -1282,18 +1378,21 @@ export class Repo {
 
   /** Commits of a list in history order, oldest first. */
   async sortCommits(hashes: string[]): Promise<string[]> {
-    const out = await this.g.raw(['rev-list', '--no-walk=sorted', '--topo-order', '--reverse', ...hashes]).catch(async () =>
-      this.g.raw(['log', '--no-walk', '--format=%H', ...hashes])
-    )
+    const out = await this.g
+      .raw(['rev-list', '--no-walk=sorted', '--topo-order', '--reverse', ...hashes])
+      .catch(async () => this.g.raw(['log', '--no-walk', '--format=%H', ...hashes]))
     return out.split('\n').filter(Boolean)
   }
 
   /** Diff of the commits not yet on the upstream, for a review before pushing. */
   async unpushed(): Promise<{ from: string; to: string; log: string; stat: string; diff: string } | null> {
-    const up = await this.g.raw(['rev-parse', '--verify', '-q', '@{upstream}']).then((x) => x.trim(), () => '')
+    const up = await this.g.raw(['rev-parse', '--verify', '-q', '@{upstream}']).then(
+      (x) => x.trim(),
+      () => ''
+    )
     const head = (await this.snap()).head
     if (!head) return null
-    let from = up ? (await this.mergeBase(up, 'HEAD').catch(() => up)) : ''
+    let from = up ? await this.mergeBase(up, 'HEAD').catch(() => up) : ''
     if (!from) {
       const def = await this.defaultBranch()
       if (!def) return null
@@ -1314,7 +1413,7 @@ export class Repo {
     const [message, stat, diff] = await Promise.all([
       this.g.raw(['log', '-1', '--format=%h %an, %ad%n%n%B', '--date=short', hash]),
       this.g.raw(['show', '--stat', '--format=', hash]),
-      this.g.raw(['show', '--format=', '--no-color', '--no-ext-diff', '-m', '--first-parent', hash, ...(path ? ['--', path] : [])]),
+      this.g.raw(['show', '--format=', '--no-color', '--no-ext-diff', '-m', '--first-parent', hash, ...(path ? ['--', path] : [])])
     ])
     return { message, stat, diff }
   }
@@ -1327,10 +1426,14 @@ export class Repo {
       .split(/\r?\n/)
       .filter((l) => /\bfilter=lfs\b/.test(l) && !l.trim().startsWith('#'))
       .map((l) => l.trim().split(/\s+/)[0])
-    const installed = await this.g.raw(['lfs', 'version']).then(() => true, () => false)
+    const installed = await this.g.raw(['lfs', 'version']).then(
+      () => true,
+      () => false
+    )
     if (!patterns.length && !installed) return null
     let files = 0
-    if (installed && patterns.length) files = (await this.g.raw(['lfs', 'ls-files', '-n']).catch(() => '')).split('\n').filter(Boolean).length
+    if (installed && patterns.length)
+      files = (await this.g.raw(['lfs', 'ls-files', '-n']).catch(() => '')).split('\n').filter(Boolean).length
     return { installed, patterns, files }
   }
 
@@ -1378,9 +1481,7 @@ export class Repo {
     const known = await this.g.raw(['ls-files', '--', path]).then((o) => o.trim() !== '')
     if (known) return null
     await this.g.raw(['add', '-N', '--', path])
-    const out = lines
-      .filter((l, i) => i > minus || !/^new file/.test(l))
-      .map((l) => (l === '--- /dev/null' ? `--- a/${path}` : l))
+    const out = lines.filter((l, i) => i > minus || !l.startsWith('new file')).map((l) => (l === '--- /dev/null' ? `--- a/${path}` : l))
     return { path, patch: out.join('\n') }
   }
 
@@ -1406,7 +1507,7 @@ export class Repo {
       : ['diff', '--name-status', '-z', '--find-renames', from, to]
     const [nameStatus, logOut] = await Promise.all([
       this.g.raw(diffArgs),
-      this.g.raw(['log', `--format=${LOG_FORMAT}`, '--date-order', '-n500', `${from}..${to}`]).catch(() => ''),
+      this.g.raw(['log', `--format=${LOG_FORMAT}`, '--date-order', '-n500', `${from}..${to}`]).catch(() => '')
     ])
     return { from, to, threeDot, files: parseNameStatusZ(nameStatus), commits: parseLog(logOut) }
   }
@@ -1469,7 +1570,10 @@ export class Repo {
   // ---- repo config (identity & signing) -------------------------------------
 
   private async getConfig(key: string): Promise<string> {
-    return this.g.raw(['config', '--get', key]).then((x) => x.trim(), () => '')
+    return this.g.raw(['config', '--get', key]).then(
+      (x) => x.trim(),
+      () => ''
+    )
   }
 
   async repoConfig(): Promise<RepoConfig> {
@@ -1480,7 +1584,7 @@ export class Repo {
       this.getConfig('user.signingkey'),
       this.getConfig('gpg.format'),
       this.commitConvention(),
-      this.getConfig('commit.template'),
+      this.getConfig('commit.template')
     ])
     return {
       userName,
@@ -1489,7 +1593,7 @@ export class Repo {
       signingKey,
       gpgFormat: gpgFormat || 'openpgp',
       convention,
-      templatePath,
+      templatePath
     }
   }
 
@@ -1505,8 +1609,11 @@ export class Repo {
       this.getConfig('gitwerk.commitConvention'),
       this.getConfig('gitwerk.commitTypes'),
       // spaces at the ends can matter in a pattern
-      this.g.raw(['config', '--get', 'gitwerk.commitPattern']).then((x) => x.replace(/\r?\n$/, ''), () => ''),
-      this.getConfig('gitwerk.commitHelp'),
+      this.g.raw(['config', '--get', 'gitwerk.commitPattern']).then(
+        (x) => x.replace(/\r?\n$/, ''),
+        () => ''
+      ),
+      this.getConfig('gitwerk.commitHelp')
     ])
     const k: ConventionKind = kind === 'conventional' || kind === 'regex' ? kind : 'none'
     return { kind: k, types: types ? parseTypes(types) : DEFAULT_TYPES, pattern, help }
@@ -1585,7 +1692,10 @@ export class Repo {
   private async theirsRef(): Promise<string | null> {
     for (const ref of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD']) {
       // -q prints nothing for a missing ref; simple-git does not reject on that exit code
-      const ok = await this.g.raw(['rev-parse', '-q', '--verify', `${ref}^{commit}`]).then((x) => !!x.trim(), () => false)
+      const ok = await this.g.raw(['rev-parse', '-q', '--verify', `${ref}^{commit}`]).then(
+        (x) => !!x.trim(),
+        () => false
+      )
       if (ok) return ref
     }
     return null
@@ -1595,7 +1705,10 @@ export class Repo {
   private async rebaseStep(): Promise<MergeOverview['step']> {
     const num = async (...names: string[]) => {
       for (const n of names) {
-        const v = await readFile(join(this.gitDir, n), 'utf8').then((x) => Number(x.trim()), () => NaN)
+        const v = await readFile(join(this.gitDir, n), 'utf8').then(
+          (x) => Number(x.trim()),
+          () => NaN
+        )
         if (Number.isFinite(v)) return v
       }
       return NaN
@@ -1603,7 +1716,10 @@ export class Repo {
     const current = await num('rebase-merge/msgnum', 'rebase-apply/next')
     const total = await num('rebase-merge/end', 'rebase-apply/last')
     if (!Number.isFinite(current) || !Number.isFinite(total)) return null
-    const line = await this.g.raw(['log', '-1', '--format=%h%x1f%s', 'REBASE_HEAD']).then((x) => x.trim(), () => '')
+    const line = await this.g.raw(['log', '-1', '--format=%h%x1f%s', 'REBASE_HEAD']).then(
+      (x) => x.trim(),
+      () => ''
+    )
     const [hash = '', subject = ''] = line.split('\x1f')
     return { current, total, hash, subject }
   }
@@ -1611,32 +1727,157 @@ export class Repo {
   /** Everything the merge cockpit shows: operation, rebase progress and the open blocks per file. */
   async mergeOverview(): Promise<MergeOverview> {
     const operation = await this.operation()
-    const st = await this.g.raw(['diff', '--name-only', '--diff-filter=U']).then((x) => x.split('\n').filter(Boolean), () => [] as string[])
-    const files = await Promise.all(
-      st.map(async (path) => {
-        const content = await this.readWorkFile(path).catch(() => '')
-        const blocks = parseConflicts(content).filter((p) => p.kind === 'conflict')
-        return {
-          path,
-          blocks: blocks.length,
-          trivial: blocks.filter((b) => b.kind === 'conflict' && trivialResolution(b)).length,
-          lockfile: !!lockfileTool(path),
-        }
-      })
+    const st = await this.g.raw(['diff', '--name-only', '--diff-filter=U']).then(
+      (x) => x.split('\n').filter(Boolean),
+      () => [] as string[]
     )
-    return { operation, step: operation === 'rebase' ? await this.rebaseStep() : null, files }
+    const contents = await Promise.all(st.map(async (path) => ({ path, content: await this.readWorkFile(path).catch(() => '') })))
+    const [rerere, check] = await Promise.all([this.rerereEnabled(), this.mergeCheckCommand()])
+    const reused = rerere ? await this.rerereReused(contents) : new Set<string>()
+    const files = contents.map(({ path, content }) => {
+      const blocks = parseConflicts(content).filter((p) => p.kind === 'conflict')
+      return {
+        path,
+        blocks: blocks.length,
+        trivial: blocks.filter((b) => b.kind === 'conflict' && trivialResolution(b)).length,
+        lockfile: !!lockfileTool(path),
+        reused: reused.has(path)
+      }
+    })
+    return { operation, step: operation === 'rebase' ? await this.rebaseStep() : null, files, rerere, check }
+  }
+
+  // ---- git rerere ---------------------------------------------------------------
+  // With rerere on, git records how each conflict was resolved (at commit / --continue) and
+  // replays it the next time the same conflict appears. A replayed file keeps its unmerged
+  // state but has no markers left; its content is exactly a recorded postimage, which is how
+  // Gitwerk tells it apart from a file someone else resolved.
+
+  private async commonDir(): Promise<string> {
+    return (await this.g.raw(['rev-parse', '--path-format=absolute', '--git-common-dir'])).trim()
+  }
+
+  /** Same rule as git: rerere.enabled, or when unset, an existing rr-cache folder. */
+  async rerereEnabled(): Promise<boolean> {
+    const v = await this.g.raw(['config', '--bool', '--get', 'rerere.enabled']).then(
+      (x) => x.trim(),
+      () => ''
+    )
+    if (v) return v === 'true'
+    // the settings write to GITWERK_GIT_CONFIG when it is set (tests), which git here does not read
+    if (process.env.GITWERK_GIT_CONFIG && (await rerereGlobal())) return true
+    return stat(join(await this.commonDir(), 'rr-cache')).then(
+      (x) => x.isDirectory(),
+      () => false
+    )
+  }
+
+  /** Records the conflicts that are open now, e.g. right after turning rerere on in the middle of a merge. */
+  async rerereRecord(): Promise<void> {
+    // explicit: called right after turning rerere on, before every git here may see that setting
+    if (await this.operation()) await this.g.raw(['-c', 'rerere.enabled=true', 'rerere']).catch(() => '')
+  }
+
+  /** The files (without markers) whose content is a resolution rerere recorded earlier. */
+  private async rerereReused(files: { path: string; content: string }[]): Promise<Set<string>> {
+    const out = new Set<string>()
+    const cands = files.filter((f) => f.content && !/^<{7}/m.test(f.content))
+    if (!cands.length) return out
+    const cache = join(await this.commonDir(), 'rr-cache')
+    const ids = (await readdir(cache).catch(() => [] as string[])).slice(0, 5000)
+    const bySize = new Map<number, string[]>()
+    for (const id of ids) {
+      for (const name of await readdir(join(cache, id)).catch(() => [] as string[])) {
+        if (!name.startsWith('postimage')) continue
+        const file = join(cache, id, name)
+        const size = await stat(file).then(
+          (x) => x.size,
+          () => -1
+        )
+        if (size >= 0) bySize.set(size, [...(bySize.get(size) ?? []), file])
+      }
+    }
+    for (const f of cands) {
+      for (const file of bySize.get(Buffer.byteLength(f.content)) ?? []) {
+        if ((await readFile(file, 'utf8').catch(() => null)) === f.content) {
+          out.add(f.path)
+          break
+        }
+      }
+    }
+    return out
+  }
+
+  // ---- project check after resolving ------------------------------------------------
+
+  /**
+   * The command that checks the project once the conflicts are solved: `gitwerk.mergeCheck`
+   * from the git config, else a typecheck/check/lint script of package.json, `cargo check`
+   * or `go build ./...`. Null if there is nothing to run.
+   */
+  async mergeCheckCommand(): Promise<string | null> {
+    const custom = await this.g.raw(['config', '--get', 'gitwerk.mergeCheck']).then(
+      (x) => x.trim(),
+      () => ''
+    )
+    if (custom) return custom
+    const has = (f: string) =>
+      access(join(this.info.path, f)).then(
+        () => true,
+        () => false
+      )
+    // package.json may itself be conflicted (markers) or broken: then there is no script to offer yet
+    const pkg = await readFile(join(this.info.path, 'package.json'), 'utf8')
+      .then((x) => JSON.parse(x) as { scripts?: Record<string, string> })
+      .catch(() => null)
+    const script = ['typecheck', 'check', 'lint'].find((n) => typeof pkg?.scripts?.[n] === 'string')
+    if (script) {
+      const pm = (await has('pnpm-lock.yaml'))
+        ? 'pnpm'
+        : (await has('yarn.lock'))
+          ? 'yarn'
+          : (await has('bun.lockb')) || (await has('bun.lock'))
+            ? 'bun'
+            : 'npm'
+      return `${pm} run ${script}`
+    }
+    if (await has('Cargo.toml')) return 'cargo check'
+    if (await has('go.mod')) return 'go build ./...'
+    return null
+  }
+
+  /** Runs the project check in the working tree; the result carries the last lines of output. */
+  async runMergeCheck(): Promise<MergeCheckResult> {
+    const command = await this.mergeCheckCommand()
+    if (!command) throw new Error(tr('Kein Prüfbefehl gefunden. Lege einen fest mit: git config gitwerk.mergeCheck "<Befehl>"'))
+    return new Promise((done) => {
+      exec(command, { cwd: this.info.path, timeout: 10 * 60_000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+        // oxlint-disable-next-line no-control-regex -- strips ANSI colour codes
+        const text = `${stdout}${stderr ? (stdout ? '\n' : '') + stderr : ''}`.replace(/\x1b\[[0-9;]*m/g, '').trimEnd()
+        const tail = text.split('\n').slice(-80).join('\n')
+        const why = err && (err as { killed?: boolean }).killed ? tr('Abgebrochen nach 10 Minuten.') : ''
+        done({ ok: !err, command, output: [tail, why].filter(Boolean).join('\n') })
+      })
+    })
   }
 
   /**
-   * Who changed the lines of each conflict block, per side: `git blame` of the block's lines
-   * in the HEAD version and in the incoming version, keeping only commits after the merge base.
+   * Why each conflict block of a file conflicts: the block's text in the merge base, what kind
+   * of conflict it is, and who changed its lines per side – `git blame` of the block's lines in
+   * the HEAD version and in the incoming version, keeping only commits after the merge base.
+   * A side that deleted the lines has nothing to blame; it lists the commits that touched the file.
    */
   async conflictContext(path: string): Promise<ConflictContext> {
     const content = await this.readWorkFile(path)
     const parts = parseConflicts(content)
     const ranges = blockRanges(parts)
     const theirs = await this.theirsRef()
-    const base = theirs ? await this.g.raw(['merge-base', 'HEAD', theirs]).then((x) => x.trim(), () => '') : ''
+    const base = theirs
+      ? await this.g.raw(['merge-base', 'HEAD', theirs]).then(
+          (x) => x.trim(),
+          () => ''
+        )
+      : ''
     // commits after the merge base on either side (simple-git does not report the exit code of --is-ancestor)
     const fresh = new Set<string>()
     if (base) {
@@ -1650,9 +1891,13 @@ export class Repo {
       if (info.has(hash)) return info.get(hash)!
       let ref: CommitRef | null = null
       if (!base || fresh.has(hash)) {
-        const line = await this.g.raw(['log', '-1', '--format=%h%x1f%an%x1f%at%x1f%s', hash]).then((x) => x.trim(), () => '')
-        const [short, author, at, subject] = line.split('\x1f')
-        if (short) ref = { hash, short, author, date: Number(at) * 1000, subject, pr: prNumberIn(subject) }
+        const line = await this.g.raw(['log', '-1', '--format=%h%x1f%an%x1f%at%x1f%s%x1f%b', hash]).then(
+          (x) => x.trim(),
+          () => ''
+        )
+        const [short, author, at, subject, body = ''] = line.split('\x1f')
+        const rest = body.trim().slice(0, 600)
+        if (short) ref = { hash, short, author, date: Number(at) * 1000, subject, pr: prNumberIn(subject), ...(rest ? { body: rest } : {}) }
       }
       info.set(hash, ref)
       return ref
@@ -1667,15 +1912,93 @@ export class Repo {
         const ref = await describe(h)
         if (ref) refs.push({ ref, n })
       }
-      return refs.sort((a, b) => b.n - a.n || b.ref.date - a.ref.date).slice(0, 3).map((x) => x.ref)
+      return refs
+        .sort((a, b) => b.n - a.n || b.ref.date - a.ref.date)
+        .slice(0, 3)
+        .map((x) => x.ref)
     }
+    const touched = new Map<string, Promise<CommitRef[]>>()
+    const fileCommits = (rev: string | null): Promise<CommitRef[]> => {
+      if (!rev || !base) return Promise.resolve([])
+      if (!touched.has(rev)) {
+        touched.set(
+          rev,
+          this.g.raw(['log', '-3', '--format=%H', `${base}..${rev}`, '--', path]).then(
+            async (out) =>
+              (
+                await Promise.all(
+                  out
+                    .split('\n')
+                    .filter(Boolean)
+                    .map((h) => describe(h.trim()))
+                )
+              ).filter((r): r is CommitRef => !!r),
+            () => []
+          )
+        )
+      }
+      return touched.get(rev)!
+    }
+    const bases = blockBases(parts, (await this.diff3Parts(path)) ?? [])
     const blocks: ConflictContext['blocks'] = []
-    for (const r of ranges) {
-      if (!r) continue
-      const [o, t] = await Promise.all([blame('HEAD', r.ours), blame(theirs, r.theirs)])
-      blocks.push({ ours: o, theirs: t })
+    let n = 0
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i]
+      const r = ranges[i]
+      if (p.kind !== 'conflict' || !r) continue
+      const b = p.base ?? bases[n] ?? null
+      n++
+      let [o, t] = await Promise.all([blame('HEAD', r.ours), blame(theirs, r.theirs)])
+      const oursFile = !r.ours && !o.length
+      const theirsFile = !r.theirs && !t.length
+      if (oursFile) o = await fileCommits('HEAD')
+      if (theirsFile) t = await fileCommits(theirs)
+      blocks.push({
+        ours: o,
+        theirs: t,
+        base: b,
+        kind: conflictKind(p.ours, p.theirs, b),
+        ...(oursFile ? { oursFile } : {}),
+        ...(theirsFile ? { theirsFile } : {})
+      })
     }
     return { blocks }
+  }
+
+  /** The conflict rendered again with the merge base of each block (`git merge-file --zdiff3` on the three stages). */
+  private async diff3Parts(path: string): Promise<Part[] | null> {
+    const show = (n: 1 | 2 | 3) => this.g.raw(['show', `:${n}:${path}`]).catch(() => null)
+    const [b, o, t] = await Promise.all([show(1), show(2), show(3)])
+    if (o === null || t === null) return null
+    const dir = await mkdtemp(join(tmpdir(), 'gitwerk-diff3-'))
+    try {
+      await Promise.all([writeFile(join(dir, 'ours'), o), writeFile(join(dir, 'base'), b ?? ''), writeFile(join(dir, 'theirs'), t)])
+      const out = await new Promise<string>((done) =>
+        // exit code = number of conflicts; only a signal or a negative code is a real failure
+        execFile(
+          'git',
+          [
+            'merge-file',
+            '-p',
+            '--zdiff3',
+            '-L',
+            'ours',
+            '-L',
+            'base',
+            '-L',
+            'theirs',
+            join(dir, 'ours'),
+            join(dir, 'base'),
+            join(dir, 'theirs')
+          ],
+          { maxBuffer: 64 * 1024 * 1024 },
+          (err, stdout) => done(!err || (typeof err.code === 'number' && err.code > 0) ? stdout : '')
+        )
+      )
+      return out ? parseConflicts(out) : null
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   }
 
   /**
@@ -1683,7 +2006,8 @@ export class Repo {
    * marked as resolved; a file with open blocks left keeps them and stays conflicted.
    */
   async applyTrivial(paths?: string[]): Promise<{ blocks: number; files: number }> {
-    const list: string[] = paths ?? (await this.g.raw(['diff', '--name-only', '--diff-filter=U']).then((x) => x.split('\n').filter(Boolean)))
+    const list: string[] =
+      paths ?? (await this.g.raw(['diff', '--name-only', '--diff-filter=U']).then((x) => x.split('\n').filter(Boolean)))
     let blocks = 0
     let files = 0
     for (const path of list) {
@@ -1710,16 +2034,32 @@ export class Repo {
     const tool = lockfileTool(path)
     if (!tool) throw new Error(tr('{path} ist keine bekannte Lockfile.', { path }))
     const conflicted = await this.g.raw(['diff', '--name-only', '--diff-filter=U']).then((x) => x.split('\n').filter(Boolean))
-    if (conflicted.includes(tool.manifest)) throw new Error(tr('Erst {manifest} lösen – die Lockfile wird daraus neu erzeugt.', { manifest: tool.manifest }))
+    if (conflicted.includes(tool.manifest))
+      throw new Error(tr('Erst {manifest} lösen – die Lockfile wird daraus neu erzeugt.', { manifest: tool.manifest }))
     await this.g.raw(['checkout', '--ours', '--', path]).catch(() => this.g.raw(['checkout', '--theirs', '--', path]))
     const dir = join(this.info.path, path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
     const [cmd, ...args] = tool.cmd
     await new Promise<void>((done, fail) => {
-      execFile(cmd, args, { cwd: dir, timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024, shell: process.platform === 'win32' }, (err, _out, errOut) => {
-        if (!err) return done()
-        const missing = (err as NodeJS.ErrnoException).code === 'ENOENT'
-        fail(new Error(missing ? tr('{cmd} ist nicht installiert.', { cmd }) : `${tool.cmd.join(' ')}: ${String(errOut || err.message).trim().split('\n').slice(-6).join('\n')}`))
-      })
+      execFile(
+        cmd,
+        args,
+        { cwd: dir, timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024, shell: process.platform === 'win32' },
+        (err, _out, errOut) => {
+          if (!err) return done()
+          const missing = (err as NodeJS.ErrnoException).code === 'ENOENT'
+          fail(
+            new Error(
+              missing
+                ? tr('{cmd} ist nicht installiert.', { cmd })
+                : `${tool.cmd.join(' ')}: ${String(errOut || err.message)
+                    .trim()
+                    .split('\n')
+                    .slice(-6)
+                    .join('\n')}`
+            )
+          )
+        }
+      )
     })
     await this.g.raw(['add', '--', path])
     await this.addMergeNote(path, tr('neu erzeugt ({cmd})', { cmd: tool.cmd.join(' ') }))
@@ -1770,7 +2110,10 @@ export class Repo {
     const op = await this.operation()
     if (op) await this.abortOperation().catch(() => {})
     if (entry.branch) {
-      const exists = await this.g.raw(['rev-parse', '--verify', '-q', `refs/heads/${entry.branch}`]).then(() => true, () => false)
+      const exists = await this.g.raw(['rev-parse', '--verify', '-q', `refs/heads/${entry.branch}`]).then(
+        () => true,
+        () => false
+      )
       if (exists) {
         await this.g.raw(['checkout', '-f', entry.branch])
         await this.g.raw(['reset', '--hard', entry.head])
@@ -1807,8 +2150,7 @@ export class Repo {
 
     const countBetween = async (a: string, b: string) =>
       Number((await this.g.raw(['rev-list', '--count', `${a}..${b}`]).catch(() => '0')).trim()) || 0
-    const mbase = async (a: string, b: string) =>
-      (await this.g.raw(['merge-base', a, b]).catch(() => '')).trim()
+    const mbase = async (a: string, b: string) => (await this.g.raw(['merge-base', a, b]).catch(() => '')).trim()
 
     // Determine the direct parent for each non-base branch
     const parentOf = new Map<string, { parent: string; ahead: number; behindParent: number; needsRestack: boolean }>()
@@ -1867,7 +2209,6 @@ export class Repo {
           const cycleMembers = [...seen]
           cycleMembers.sort((x, y) => x.localeCompare(y))
           const root = cycleMembers[0]
-          const rInfo = parentOf.get(root)!
           const rSha = locals.find((x) => x.name === root)!.sha
           const ahead = await countBetween(baseInfo.sha, rSha)
           const behind = await countBetween(rSha, baseInfo.sha)
@@ -1907,7 +2248,7 @@ export class Repo {
           ahead: info.ahead,
           behindParent: info.behindParent,
           needsRestack: info.needsRestack || path.some((x) => x.needsRestack),
-          current: br.current,
+          current: br.current
         }
         walk(k, [...path, item])
       }
@@ -1915,7 +2256,12 @@ export class Repo {
 
     walk(base, [])
     // Sort multi-branch stacks first, then stacks needing restack, then alphabetically
-    stacks.sort((a, b) => b.branches.length - a.branches.length || Number(b.branches.some((x) => x.needsRestack)) - Number(a.branches.some((x) => x.needsRestack)) || a.branches[0].name.localeCompare(b.branches[0].name))
+    stacks.sort(
+      (a, b) =>
+        b.branches.length - a.branches.length ||
+        Number(b.branches.some((x) => x.needsRestack)) - Number(a.branches.some((x) => x.needsRestack)) ||
+        a.branches[0].name.localeCompare(b.branches[0].name)
+    )
     return stacks
   }
 
@@ -1964,7 +2310,7 @@ export class Repo {
 function parseNameStatusZ(out: string): FileChange[] {
   const parts = out.split('\0').filter((p) => p !== '')
   const files: FileChange[] = []
-  for (let i = 0; i < parts.length; ) {
+  for (let i = 0; i < parts.length;) {
     const status = parts[i++]
     const code = status[0]
     if (code === 'R' || code === 'C') {
@@ -1990,7 +2336,11 @@ const identityScope = () => (process.env.GITWERK_GIT_CONFIG ? ['--file', process
 /** user.name / user.email from the global git config ("" if not set). */
 export async function globalIdentity(): Promise<{ name: string; email: string }> {
   const g = simpleGit()
-  const get = (key: string) => g.raw(['config', ...identityScope(), '--get', key]).then((o) => o.trim(), () => '')
+  const get = (key: string) =>
+    g.raw(['config', ...identityScope(), '--get', key]).then(
+      (o) => o.trim(),
+      () => ''
+    )
   const [name, email] = await Promise.all([get('user.name'), get('user.email')])
   return { name, email }
 }
@@ -2010,7 +2360,11 @@ export async function setGlobalIdentity(name: string, email: string): Promise<vo
 /** Whether commits are signed, with which format and key (global git config). */
 export async function signingConfig(): Promise<SigningConfig> {
   const g = simpleGit()
-  const get = (key: string) => g.raw(['config', ...identityScope(), '--get', key]).then((o) => o.trim(), () => '')
+  const get = (key: string) =>
+    g.raw(['config', ...identityScope(), '--get', key]).then(
+      (o) => o.trim(),
+      () => ''
+    )
   const [sign, tag, format, key] = await Promise.all([get('commit.gpgsign'), get('tag.gpgsign'), get('gpg.format'), get('user.signingkey')])
   return { commits: sign === 'true', tags: tag === 'true', format: format === 'ssh' ? 'ssh' : format === 'x509' ? 'x509' : 'openpgp', key }
 }
@@ -2029,9 +2383,36 @@ export async function setSigningConfig(c: SigningConfig): Promise<void> {
   await set('tag.gpgsign', c.tags ? 'true' : '')
 }
 
+/** rerere.enabled in the global git config. */
+export async function rerereGlobal(): Promise<boolean> {
+  const v = await simpleGit()
+    .raw(['config', ...identityScope(), '--bool', '--get', 'rerere.enabled'])
+    .then(
+      (o) => o.trim(),
+      () => ''
+    )
+  return v === 'true'
+}
+
+/** Turns rerere on or off globally. Off is written as false: with the setting unset git would still use an existing rr-cache. */
+export async function setRerereGlobal(on: boolean): Promise<void> {
+  await simpleGit().raw(['config', ...identityScope(), 'rerere.enabled', on ? 'true' : 'false'])
+}
+
 /** A quick look at a repository for the start page: branch, ahead/behind, changes and the last commit. */
 export async function repoSummary(path: string): Promise<RepoSummary> {
-  const base: RepoSummary = { path, name: basename(path), missing: true, branch: null, detached: false, changes: 0, ahead: 0, behind: 0, subject: null, date: null }
+  const base: RepoSummary = {
+    path,
+    name: basename(path),
+    missing: true,
+    branch: null,
+    detached: false,
+    changes: 0,
+    ahead: 0,
+    behind: 0,
+    subject: null,
+    date: null
+  }
   try {
     await access(path)
     const g = git(path)

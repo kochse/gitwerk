@@ -73,7 +73,9 @@ test('merge cockpit: progress over all files, trivial blocks, commit context, ke
   // the commit message is prefilled with how each file was resolved
   const modal = page.locator('.modal', { hasText: 'Merge abschließen' })
   const msg = modal.locator('textarea')
-  await expect(msg).toHaveValue(/^Merge branch 'feat'\n\nKonflikte gelöst:\n- app\.txt: 1× deren\n- imports\.ts: trivial\n- notes\.txt: 1× unsere\n$/)
+  await expect(msg).toHaveValue(
+    /^Merge branch 'feat'\n\nKonflikte gelöst:\n- app\.txt: 1× deren\n- imports\.ts: trivial\n- notes\.txt: 1× unsere\n$/
+  )
   await modal.getByRole('button', { name: 'Committen & fortsetzen' }).click()
   await expect(cockpit).toHaveCount(0)
   expect(gitMaybe(repo, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')).toBeNull()
@@ -86,20 +88,20 @@ function fakeResolvingClaude(): { log: string } {
   const log = join(bin, 'calls.txt')
   const files = {
     'notes.txt': 'erste\nzweite (main + Feature)\ndritte\n',
-    'imports.ts': "import { a } from 'a'\nimport { m } from 'm'\nimport { f } from 'f'\nexport const x = 1\n",
+    'imports.ts': "import { a } from 'a'\nimport { m } from 'm'\nimport { f } from 'f'\nexport const x = 1\n"
   }
   const lines = [
     { type: 'system', subtype: 'init', session_id: 'r-1' },
     { type: 'system', subtype: 'task_summary', detail: 'Resolving notes.txt' },
     { type: 'assistant', message: { content: [{ type: 'text', text: 'notes.txt: kept both. imports.ts: all imports.' }] } },
-    { type: 'result', subtype: 'success', is_error: false, result: 'Resolved 2 files.', total_cost_usd: 0.1 },
+    { type: 'result', subtype: 'success', is_error: false, result: 'Resolved 2 files.', total_cost_usd: 0.1 }
   ]
   const script = [
     '#!/usr/bin/env node',
     "const fs = require('fs')",
     `fs.appendFileSync(${JSON.stringify(log)}, process.cwd() + ' ' + process.argv.slice(2).join(' ') + '\\n')`,
     `for (const [f, t] of Object.entries(${JSON.stringify(files)})) fs.writeFileSync(f, t)`,
-    `for (const l of ${JSON.stringify(lines)}) console.log(JSON.stringify(l))`,
+    `for (const l of ${JSON.stringify(lines)}) console.log(JSON.stringify(l))`
   ].join('\n')
   const file = join(bin, 'claude')
   writeFileSync(file, script)
@@ -162,4 +164,87 @@ test('merge cockpit: word-level differences, editing a block, Claude Code resolv
   await cockpit.getByRole('button', { name: 'Fortsetzen' }).click()
   const msg = page.locator('.modal', { hasText: 'Merge abschließen' }).locator('textarea')
   await expect(msg).toHaveValue(/- app\.txt: 1× von Hand\n- imports\.ts: 1× trivial\n- notes\.txt: von Claude Code gelöst\n$/)
+})
+
+/**
+ * main and "feat" both rewrite the signature of load() in code.ts. The project has a
+ * typecheck script (check.js) that fails while code.ts contains the feature's signature.
+ */
+function signatureConflict() {
+  return makeRepo('extras', (d) => {
+    write(d, 'package.json', JSON.stringify({ name: 'extras', private: true, scripts: { typecheck: 'node check.js' } }, null, 2) + '\n')
+    write(
+      d,
+      'check.js',
+      "const t = require('fs').readFileSync('code.ts', 'utf8')\nif (t.includes('x = 0')) { console.log('Fehler: code.ts:3 – x ist unbekannt'); process.exit(1) }\nconsole.log('ok')\n"
+    )
+    write(d, 'code.ts', "import { a } from 'a'\n\nexport function load() {\n  return 0\n}\n")
+    git(d, 'add', '.')
+    git(d, 'commit', '-q', '-m', 'Basis')
+    git(d, 'switch', '-q', '-c', 'feat')
+    write(d, 'code.ts', "import { a } from 'a'\n\nexport function load(x = 0) {\n  return 2\n}\n")
+    git(d, 'commit', '-q', '-am', 'load bekommt einen Parameter')
+    git(d, 'switch', '-q', 'main')
+    write(d, 'code.ts', "import { a } from 'a'\n\nexport function load(): number {\n  return 1\n}\n")
+    git(d, 'commit', '-q', '-am', 'load mit Rückgabetyp')
+    gitMaybe(d, 'merge', '-q', 'feat')
+  })
+}
+
+test('merge editor: why a block conflicts, check before saving, project check, rerere remembers the resolution', async ({ start }) => {
+  const repo = signatureConflict()
+  const { page } = await start({ open: repo })
+  await waitForRepo(page)
+  const cockpit = page.getByTestId('merge-cockpit')
+
+  // rerere is off: the cockpit offers it; turning it on records the conflict that is open now
+  await cockpit.getByRole('button', { name: '↻ Lösungen merken' }).click()
+  await expect(toast(page, 'Konfliktlösungen werden ab jetzt gemerkt (git rerere)')).toBeVisible()
+  await expect(cockpit.getByRole('button', { name: '↻ Lösungen merken' })).toHaveCount(0)
+  expect(git(repo, 'config', '--get', 'rerere.enabled')).toBe('true')
+
+  // why: both sides changed the lines; the merge base is shown on request
+  await cockpit.getByRole('button', { name: 'Konflikte lösen ⇥' }).click()
+  const editor = page.locator('.conflict')
+  await expect(editor.locator('.cf-why')).toContainText('Beide Seiten haben diese Zeilen geändert')
+  await editor.getByRole('button', { name: '◆ Basis zeigen' }).click()
+  await expect(editor.locator('.dl .tx.dim', { hasText: 'export function load() {' })).toBeVisible()
+
+  // "both" declares load() twice and leaves a brace open: the check stops the save
+  await expect(editor.locator('.cf-head.current')).toBeVisible()
+  await page.keyboard.press('3')
+  await page.keyboard.press('Enter')
+  const warn = editor.locator('.cf-check')
+  await expect(warn).toContainText('„load“ ist jetzt zweimal deklariert')
+  await expect(warn).toContainText('Klammern {} gehen nicht mehr auf')
+  if (process.env.CHECK_SHOT) await page.screenshot({ path: process.env.CHECK_SHOT })
+  expect(git(repo, 'diff', '--name-only', '--diff-filter=U')).toBe('code.ts')
+  await warn.getByRole('button', { name: 'Zurück zum Bearbeiten' }).click()
+  await expect(warn).toHaveCount(0)
+  await editor.getByRole('button', { name: '↺ Ändern' }).click()
+  await page.keyboard.press('2')
+  await page.keyboard.press('Enter')
+  await expect(cockpit).toContainText('Alle Konflikte gelöst')
+
+  // the project check runs the typecheck script and shows why it failed
+  await cockpit.getByRole('button', { name: '▶ Prüfen: npm run typecheck' }).click()
+  const out = page.locator('.modal', { hasText: 'Prüfung fehlgeschlagen: npm run typecheck' })
+  await expect(out.locator('textarea')).toHaveValue(/Fehler: code\.ts:3 – x ist unbekannt/)
+  await out.getByRole('button', { name: 'Schließen' }).click()
+  await expect(cockpit.getByRole('button', { name: '✗ Prüfung fehlgeschlagen' })).toBeVisible()
+
+  await cockpit.getByRole('button', { name: 'Fortsetzen' }).click()
+  await page.locator('.modal', { hasText: 'Merge abschließen' }).getByRole('button', { name: 'Committen & fortsetzen' }).click()
+  await expect(cockpit).toHaveCount(0)
+
+  // the same merge again: git replays the resolution, Gitwerk shows it for review
+  git(repo, 'reset', '-q', '--hard', 'HEAD~1')
+  gitMaybe(repo, 'merge', '-q', 'feat')
+  await expect(cockpit).toContainText('↻ 1 Datei wie zuvor gelöst')
+  await cockpit.locator('.ck-file', { hasText: 'code.ts' }).click()
+  await expect(editor).toContainText('Wie beim letzten Mal gelöst (git rerere)')
+  if (process.env.RERERE_SHOT) await page.screenshot({ path: process.env.RERERE_SHOT })
+  await editor.getByRole('button', { name: 'Übernehmen & als gelöst markieren' }).click()
+  await expect(cockpit).toContainText('Alle Konflikte gelöst')
+  expect(git(repo, 'show', ':code.ts')).toContain('load(x = 0)')
 })

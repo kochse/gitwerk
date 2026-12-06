@@ -59,7 +59,7 @@ export function parseConflicts(content: string): Part[] {
       ...(hasBase ? { base } : {}),
       theirs,
       oursLabel: l.slice(7).trim() || 'HEAD',
-      theirsLabel: lines[end].slice(7).trim() || 'eingehend',
+      theirsLabel: lines[end].slice(7).trim() || 'eingehend'
     })
     i = end + 1
   }
@@ -105,6 +105,37 @@ export function blockRanges(parts: Part[]): ({ ours: [number, number] | null; th
 
 // ---- conflicts that need no decision -------------------------------------------------
 
+/**
+ * What kind of conflict a block is, from its sides and the merge base:
+ * both sides changed the same lines, both added something at the same place,
+ * or one side deleted lines the other changed. Null without a base when both sides have text.
+ */
+export type ConflictKind = 'both-changed' | 'both-added' | 'deleted-ours' | 'deleted-theirs'
+
+export function conflictKind(ours: string, theirs: string, base: string | null | undefined): ConflictKind | null {
+  if (!ours.trim() && theirs.trim()) return 'deleted-ours'
+  if (!theirs.trim() && ours.trim()) return 'deleted-theirs'
+  if (base == null) return null
+  return base.trim() ? 'both-changed' : 'both-added'
+}
+
+/**
+ * Gives each conflict block of `parts` its merge-base text, taken from a diff3 rendering
+ * of the same conflict (e.g. `git merge-file --zdiff3`). Blocks are matched by their two
+ * sides, so a file the user already partly resolved still gets the bases of its open blocks.
+ */
+export function blockBases(parts: Part[], diff3: Part[]): (string | null)[] {
+  const pool = diff3.filter((p): p is ConflictBlock => p.kind === 'conflict' && p.base !== undefined)
+  return parts
+    .filter((p): p is ConflictBlock => p.kind === 'conflict')
+    .map((b) => {
+      const i = pool.findIndex((d) => d.ours === b.ours && d.theirs === b.theirs)
+      if (i === -1) return null
+      const [hit] = pool.splice(i, 1)
+      return hit.base ?? null
+    })
+}
+
 export type TrivialKind = 'same' | 'whitespace' | 'imports'
 
 export interface Trivial {
@@ -113,7 +144,8 @@ export interface Trivial {
   text: string
 }
 
-const IMPORT = /^\s*(import\s|from\s+\S+\s+import\s|export\s+(\*|\{[^}]*\})\s+from\s|const\s+\w+\s*=\s*require\(|use\s+[\w:]+;|#include\s|require\s|require_relative\s)/
+export const IMPORT =
+  /^\s*(import\s|from\s+\S+\s+import\s|export\s+(\*|\{[^}]*\})\s+from\s|const\s+\w+\s*=\s*require\(|use\s+[\w:]+;|#include\s|require\s|require_relative\s)/
 const noWs = (s: string) => s.replace(/\s+/g, '')
 const splitLines = (s: string) => (s ? s.replace(/\n$/, '').split('\n') : [])
 
@@ -171,12 +203,18 @@ export interface LockfileTool {
 }
 
 const LOCKFILES: Record<string, LockfileTool> = {
-  'package-lock.json': { manifest: 'package.json', cmd: ['npm', 'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'] },
-  'npm-shrinkwrap.json': { manifest: 'package.json', cmd: ['npm', 'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'] },
+  'package-lock.json': {
+    manifest: 'package.json',
+    cmd: ['npm', 'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund']
+  },
+  'npm-shrinkwrap.json': {
+    manifest: 'package.json',
+    cmd: ['npm', 'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund']
+  },
   'pnpm-lock.yaml': { manifest: 'package.json', cmd: ['pnpm', 'install', '--lockfile-only', '--ignore-scripts'] },
   'yarn.lock': { manifest: 'package.json', cmd: ['yarn', 'install', '--mode', 'update-lockfile'] },
   'bun.lock': { manifest: 'package.json', cmd: ['bun', 'install', '--lockfile-only', '--ignore-scripts'] },
-  'Cargo.lock': { manifest: 'Cargo.toml', cmd: ['cargo', 'generate-lockfile'] },
+  'Cargo.lock': { manifest: 'Cargo.toml', cmd: ['cargo', 'generate-lockfile'] }
 }
 
 /** How to regenerate a lockfile at `path`, or null if it is not a known lockfile. */

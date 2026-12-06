@@ -5,8 +5,14 @@ import { highlightLine } from './syntax.ts'
 
 test('wordDiff marks only the changed words', () => {
   const [a, b] = wordDiff('const x = 1 + 2', 'const y = 1 + 2')
-  assert.deepEqual(a.filter((s) => s.changed).map((s) => s.text), ['x'])
-  assert.deepEqual(b.filter((s) => s.changed).map((s) => s.text), ['y'])
+  assert.deepEqual(
+    a.filter((s) => s.changed).map((s) => s.text),
+    ['x']
+  )
+  assert.deepEqual(
+    b.filter((s) => s.changed).map((s) => s.text),
+    ['y']
+  )
   assert.equal(a.map((s) => s.text).join(''), 'const x = 1 + 2')
 })
 
@@ -41,7 +47,7 @@ test('detectMovedLines identifies moved code blocks and ignores in-place edits',
     ' const end = 3',
     '+function helper(x: number) {',
     '+  return x * 2',
-    '+}',
+    '+}'
   ].join('\n')
   const lines = parseDiff(diff)
   const moved = detectMovedLines(lines)
@@ -54,7 +60,7 @@ test('extractDiffSymbols extracts functions and classes from diff', () => {
     '@@ -1,2 +1,4 @@ export class Alpha',
     '+export async function computeTotal(n: number) {',
     '+  return n + 1',
-    '+}',
+    '+}'
   ].join('\n')
   const syms = extractDiffSymbols(parseDiff(diff))
   assert.deepEqual(
@@ -74,11 +80,17 @@ test('highlightLine preserves exact line text and classifies tokens', () => {
   assert.ok(toks.some((t) => t.kind === 'com' && t.text === '// note'))
 })
 
-
 test('conflict blocks: changed words are marked on paired lines, equal lines stay plain', () => {
   const [l, r] = blockWordSpans(['const a = 1', 'same', 'foo(bar, baz)'], ['const a = 2', 'same', 'foo(bar, qux)', 'extra'])
-  assert.deepEqual(l[0], [{ text: 'const a = ', changed: false }, { text: '1', changed: true }])
-  assert.deepEqual(r[2], [{ text: 'foo(bar, ', changed: false }, { text: 'qux', changed: true }, { text: ')', changed: false }])
+  assert.deepEqual(l[0], [
+    { text: 'const a = ', changed: false },
+    { text: '1', changed: true }
+  ])
+  assert.deepEqual(r[2], [
+    { text: 'foo(bar, ', changed: false },
+    { text: 'qux', changed: true },
+    { text: ')', changed: false }
+  ])
   assert.deepEqual(l[1], [{ text: 'same', changed: false }])
   assert.deepEqual(r[3], [{ text: 'extra', changed: false }], 'a line without partner')
 })

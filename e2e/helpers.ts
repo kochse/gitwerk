@@ -40,7 +40,7 @@ function root(): string {
       '  hooksPath = /dev/null',
       '[advice]',
       '  detachedHead = false',
-      '',
+      ''
     ].join('\n')
   )
   return ROOT
@@ -59,7 +59,7 @@ function gitEnv(): NodeJS.ProcessEnv {
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_TERMINAL_PROMPT: '0',
     LANG: 'C',
-    LC_ALL: 'C',
+    LC_ALL: 'C'
   }
 }
 
@@ -143,9 +143,10 @@ export async function launch(opts: LaunchOptions = {}): Promise<Gitwerk> {
   const app = await electron.launch({ args: [APP_DIR], cwd: userData, env })
   await app.evaluate(
     ({ BrowserWindow, dialog }, { show, folders }) => {
-      if (!show) BrowserWindow.prototype.show = function (this: Electron.BrowserWindow) {
-        this.showInactive()
-      }
+      if (!show)
+        BrowserWindow.prototype.show = function (this: Electron.BrowserWindow) {
+          this.showInactive()
+        }
       // Dialogs are native and cannot be clicked by Playwright; answer them here.
       const queue = [...folders]
       dialog.showOpenDialog = (async () => {
@@ -155,7 +156,10 @@ export async function launch(opts: LaunchOptions = {}): Promise<Gitwerk> {
       const g = globalThis as { __gitwerkConfirm?: number[] }
       g.__gitwerkConfirm = []
       // "confirm" dialogs: the first button (the action) unless a test queued another answer
-      dialog.showMessageBox = (async () => ({ response: g.__gitwerkConfirm!.shift() ?? 0, checkboxChecked: false })) as typeof dialog.showMessageBox
+      dialog.showMessageBox = (async () => ({
+        response: g.__gitwerkConfirm!.shift() ?? 0,
+        checkboxChecked: false
+      })) as typeof dialog.showMessageBox
     },
     { show: process.env.GITWERK_E2E_SHOW === '1', folders: opts.folders ?? [] }
   )
@@ -167,7 +171,7 @@ export async function launch(opts: LaunchOptions = {}): Promise<Gitwerk> {
     userData,
     close: async () => {
       await app.close().catch(() => {})
-    },
+    }
   }
 }
 
@@ -203,7 +207,8 @@ export async function hoverClick(row: Locator, title: string) {
 /** The undo button in the title bar */
 export const undoButton = (page: Page, name = 'Rückgängig') => page.locator('.titlebar').getByRole('button', { name, exact: true })
 
-export const sidebarBranch = (page: Page, name: string) => page.locator('aside.side .item', { has: page.locator('.label', { hasText: new RegExp(`^${escape(name)}$`) }) })
+export const sidebarBranch = (page: Page, name: string) =>
+  page.locator('aside.side .item', { has: page.locator('.label', { hasText: new RegExp(`^${escape(name)}$`) }) })
 export const commitRow = (page: Page, subject: string) => page.locator('.crow', { hasText: subject })
 export const toast = (page: Page, text: string | RegExp) => page.locator('.toast', { hasText: text })
 

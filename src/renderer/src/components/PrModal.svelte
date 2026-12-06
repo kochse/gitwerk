@@ -17,7 +17,14 @@
   }
   let { branch, bases, base: initialBase, needsPush, onGenerate, onSubmit, onBrowser, onClose }: Props = $props()
 
-  let title = $state(untrack(() => branch.replace(/^[^/]+\//, '').replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase())))
+  let title = $state(
+    untrack(() =>
+      branch
+        .replace(/^[^/]+\//, '')
+        .replace(/[-_]+/g, ' ')
+        .replace(/^./, (c) => c.toUpperCase())
+    )
+  )
   let body = $state('')
   let base = $state(untrack(() => initialBase))
   let draft = $state(false)
@@ -62,20 +69,27 @@
         {#each bases as b (b)}<option value={b}>{b}</option>{/each}
       </select>
       <span class="spacer"></span>
-      <button class="btn small ai" disabled={generating} onclick={generate} title={tr('Titel und Beschreibung aus den Commits des Branches schreiben lassen')}>
+      <button
+        class="btn small ai"
+        disabled={generating}
+        onclick={generate}
+        title={tr('Titel und Beschreibung aus den Commits des Branches schreiben lassen')}
+      >
         {#if generating}<span class="spin"></span> {tr('Schreibe…')}{:else}{tr('✨ Mit KI schreiben')}{/if}
       </button>
     </div>
     {#if needsPush}<p class="dim hint">{tr('Der Branch wird vorher gepusht.')}</p>{/if}
     <input class="input" placeholder={tr('Titel')} bind:value={title} aria-label={tr('Titel')} />
-    <textarea class="input pr-body" placeholder={tr('Beschreibung (Markdown)')} bind:value={body} aria-label={tr('Beschreibung')}></textarea>
+    <textarea class="input pr-body" placeholder={tr('Beschreibung (Markdown)')} bind:value={body} aria-label={tr('Beschreibung')}
+    ></textarea>
     <div class="row">
       <label class="check"><input type="checkbox" bind:checked={draft} /> {tr('Als Entwurf')}</label>
       {#if onBrowser}<button class="btn small" onclick={onBrowser}>{tr('Im Browser erstellen…')}</button>{/if}
       <div class="spacer"></div>
       <button class="btn" onclick={onClose}>{tr('Abbrechen')}</button>
       <button class="btn primary" disabled={!title.trim() || sending} onclick={submit}>
-        {#if sending}<span class="spin"></span>{/if} {tr('Pull Request erstellen')}
+        {#if sending}<span class="spin"></span>{/if}
+        {tr('Pull Request erstellen')}
       </button>
     </div>
   </div>

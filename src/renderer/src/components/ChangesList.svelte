@@ -49,15 +49,21 @@
     splitting,
     onPush,
     loadPreview,
-    onCommitBucket,
+    onCommitBucket
   }: Props = $props()
 
   // Preview: the first changes of the file under the mouse, after a short pause
   type PeekLine = { kind: 'add' | 'del' | 'ctx'; text: string }
   let peek = $state.raw<{ path: string; line: number; lines: PeekLine[]; lang: string | null } | null>(null)
+  /**
+   * Where the preview floats (fixed, next to the hovered row). It must not take space in
+   * the list: when the list is scrolled to the end, a preview in the flow changed its
+   * height, the rows moved under the mouse and the preview jumped between files.
+   */
+  let peekPos = $state.raw<{ left: number; width: number; top?: number; bottom?: number }>({ left: 0, width: 0 })
   let peekTimer: ReturnType<typeof setTimeout> | undefined
   let peekSeq = 0
-  function hover(f: FileChange, staged: boolean, inside: boolean) {
+  function hover(f: FileChange, staged: boolean, inside: boolean, el: HTMLElement) {
     clearTimeout(peekTimer)
     const seq = ++peekSeq
     if (!inside || !loadPreview) {
@@ -66,9 +72,17 @@
     }
     peekTimer = setTimeout(async () => {
       const text = await loadPreview(f, staged).catch(() => '')
-      if (seq !== peekSeq) return
-      peek = firstChanges(f.path, text)
+      if (seq !== peekSeq || !el.isConnected) return
+      const next = firstChanges(f.path, text)
+      if (next) peekPos = placePeek(el.getBoundingClientRect(), next.lines.length)
+      peek = next
     }, 350)
+  }
+  /** below the row, or above it when there is not enough room below */
+  function placePeek(r: DOMRect, lines: number) {
+    const height = 34 + lines * 19
+    const pos = { left: r.left, width: Math.max(r.width, 280) }
+    return r.bottom + 4 + height <= window.innerHeight ? { ...pos, top: r.bottom + 4 } : { ...pos, bottom: window.innerHeight - r.top + 4 }
   }
   /** first hunk, trimmed to the lines around the first changes */
   function firstChanges(path: string, diff: string) {
@@ -91,8 +105,7 @@
     return { path, line: start + ctxBefore, lines: out.slice(from, from + 9), lang: langFor(path) }
   }
 
-  const isSel = (f: FileChange, staged: boolean) =>
-    selected?.kind === 'working' && selected.staged === staged && selected.path === f.path
+  const isSel = (f: FileChange, staged: boolean) => selected?.kind === 'working' && selected.staged === staged && selected.path === f.path
   const total = $derived(status.staged.length + status.unstaged.length + status.conflicted.length)
 
   // ---- Change Buckets (Virtual Lanes) ---------------------------------------
@@ -157,7 +170,7 @@
   function moveFileToBucket(path: string, targetId: string | null) {
     const next = buckets.map((b) => ({
       ...b,
-      paths: b.paths.filter((p) => p !== path),
+      paths: b.paths.filter((p) => p !== path)
     }))
     if (targetId) {
       const target = next.find((b) => b.id === targetId)
@@ -170,7 +183,9 @@
     if (!onCommitBucket) return
     const paths = b.paths.filter((p) => livePaths.has(p))
     const msg = (bucketMsgs[b.id] ?? '').trim() || b.name
-    const branch = asBranch ? (bucketBranches[b.id] ?? '').trim() || `bucket/${b.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')}` : undefined
+    const branch = asBranch
+      ? (bucketBranches[b.id] ?? '').trim() || `bucket/${b.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')}`
+      : undefined
     if (!paths.length) return
     onCommitBucket(paths, msg, branch)
     bucketMsgs = { ...bucketMsgs, [b.id]: '' }
@@ -182,12 +197,23 @@
   {#if total > 0 && !status.operation}
     <div class="mode-strip">
       <button class="btn small" class:on={!bucketMode} onclick={() => (bucketMode = false)}>{tr('☰ Standard')}</button>
-      <button class="btn small" class:on={bucketMode} onclick={() => (bucketMode = true)} title={tr('Änderungen parallel in Entwurfs-Buckets gruppieren und getrennt committen oder als Branch abspalten')}>
-        {tr('◫ Buckets')} {#if buckets.length > 0}({buckets.length}){/if}
+      <button
+        class="btn small"
+        class:on={bucketMode}
+        onclick={() => (bucketMode = true)}
+        title={tr('Änderungen parallel in Entwurfs-Buckets gruppieren und getrennt committen oder als Branch abspalten')}
+      >
+        {tr('◫ Buckets')}
+        {#if buckets.length > 0}({buckets.length}){/if}
       </button>
       <span class="spacer"></span>
       {#if status.staged.length + status.unstaged.length > 1}
-        <button class="btn small ai" disabled={splitting} onclick={onSplit} title={tr('Claude schlägt vor, wie sich alle Änderungen auf mehrere sinnvolle Commits verteilen')}>
+        <button
+          class="btn small ai"
+          disabled={splitting}
+          onclick={onSplit}
+          title={tr('Claude schlägt vor, wie sich alle Änderungen auf mehrere sinnvolle Commits verteilen')}
+        >
           {#if splitting}<span class="spin"></span>{:else}{tr('✨ KI-Split')}{/if}
         </button>
       {/if}
@@ -198,9 +224,30 @@
     <div class="sec">{tr('Konflikte ({n})', { n: status.conflicted.length })}</div>
     {#each status.conflicted as p (p)}
       <FileRow f={{ path: p, code: 'U' }} on={conflict === p} onclick={() => onOpenConflict(p)}>
-        <button class="iconbtn" title={tr('Unsere Version übernehmen (aktueller Branch)')} onclick={(e) => { e.stopPropagation(); onResolve(p, 'ours') }}>{tr('unsere')}</button>
-        <button class="iconbtn" title={tr('Deren Version übernehmen (eingehender Branch)')} onclick={(e) => { e.stopPropagation(); onResolve(p, 'theirs') }}>{tr('deren')}</button>
-        <button class="iconbtn" title={tr('Als gelöst markieren (Datei wie sie ist stagen)')} onclick={(e) => { e.stopPropagation(); onStage([p]) }}>✓</button>
+        <button
+          class="iconbtn"
+          title={tr('Unsere Version übernehmen (aktueller Branch)')}
+          onclick={(e) => {
+            e.stopPropagation()
+            onResolve(p, 'ours')
+          }}>{tr('unsere')}</button
+        >
+        <button
+          class="iconbtn"
+          title={tr('Deren Version übernehmen (eingehender Branch)')}
+          onclick={(e) => {
+            e.stopPropagation()
+            onResolve(p, 'theirs')
+          }}>{tr('deren')}</button
+        >
+        <button
+          class="iconbtn"
+          title={tr('Als gelöst markieren (Datei wie sie ist stagen)')}
+          onclick={(e) => {
+            e.stopPropagation()
+            onStage([p])
+          }}>✓</button
+        >
       </FileRow>
     {/each}
   {/if}
@@ -222,9 +269,19 @@
       <div
         class="bucket-card"
         class:drop-over={dragOverBucket === b.id}
-        ondragover={(e) => { e.preventDefault(); dragOverBucket = b.id }}
-        ondragleave={() => { if (dragOverBucket === b.id) dragOverBucket = null }}
-        ondrop={(e) => { e.preventDefault(); dragOverBucket = null; if (dragPath) moveFileToBucket(dragPath, b.id); dragPath = null }}
+        ondragover={(e) => {
+          e.preventDefault()
+          dragOverBucket = b.id
+        }}
+        ondragleave={() => {
+          if (dragOverBucket === b.id) dragOverBucket = null
+        }}
+        ondrop={(e) => {
+          e.preventDefault()
+          dragOverBucket = null
+          if (dragPath) moveFileToBucket(dragPath, b.id)
+          dragPath = null
+        }}
       >
         <div class="bucket-head">
           <b>◫ {b.name}</b>
@@ -237,9 +294,25 @@
         {:else}
           {#each filesInBucket as item (item.f.path)}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div draggable="true" ondragstart={() => (dragPath = item.f.path)} ondragend={() => ((dragPath = null), (dragOverBucket = null))}>
-              <FileRow f={item.f} on={isSel(item.f, item.staged)} onclick={() => onSelect(item.f, item.staged)} oncontext={(e) => onFileMenu(item.f, item.staged, e)}>
-                <button class="iconbtn" title={tr('Aus Bucket entfernen')} onclick={(e) => { e.stopPropagation(); moveFileToBucket(item.f.path, null) }}>↩</button>
+            <div
+              draggable="true"
+              ondragstart={() => (dragPath = item.f.path)}
+              ondragend={() => ((dragPath = null), (dragOverBucket = null))}
+            >
+              <FileRow
+                f={item.f}
+                on={isSel(item.f, item.staged)}
+                onclick={() => onSelect(item.f, item.staged)}
+                oncontext={(e) => onFileMenu(item.f, item.staged, e)}
+              >
+                <button
+                  class="iconbtn"
+                  title={tr('Aus Bucket entfernen')}
+                  onclick={(e) => {
+                    e.stopPropagation()
+                    moveFileToBucket(item.f.path, null)
+                  }}>↩</button
+                >
               </FileRow>
             </div>
           {/each}
@@ -259,7 +332,11 @@
                   oninput={(e) => (bucketBranches = { ...bucketBranches, [b.id]: (e.target as HTMLInputElement).value })}
                   placeholder={tr('Branch-Name…')}
                 />
-                <button class="btn small" onclick={() => commitBucket(b, true)} title={tr('Diesen Bucket als eigenen Branch abspalten und committen')}>
+                <button
+                  class="btn small"
+                  onclick={() => commitBucket(b, true)}
+                  title={tr('Diesen Bucket als eigenen Branch abspalten und committen')}
+                >
                   {tr('⑂ Als Branch')}
                 </button>
               </div>
@@ -273,9 +350,19 @@
     <div
       class="bucket-card unassigned"
       class:drop-over={dragOverBucket === '__none__'}
-      ondragover={(e) => { e.preventDefault(); dragOverBucket = '__none__' }}
-      ondragleave={() => { if (dragOverBucket === '__none__') dragOverBucket = null }}
-      ondrop={(e) => { e.preventDefault(); dragOverBucket = null; if (dragPath) moveFileToBucket(dragPath, null); dragPath = null }}
+      ondragover={(e) => {
+        e.preventDefault()
+        dragOverBucket = '__none__'
+      }}
+      ondragleave={() => {
+        if (dragOverBucket === '__none__') dragOverBucket = null
+      }}
+      ondrop={(e) => {
+        e.preventDefault()
+        dragOverBucket = null
+        if (dragPath) moveFileToBucket(dragPath, null)
+        dragPath = null
+      }}
     >
       <div class="bucket-head">
         <span class="dim">{tr('Nicht zugeordnet ({n})', { n: unassignedFiles.length })}</span>
@@ -283,7 +370,12 @@
       {#each unassignedFiles as item (item.f.path)}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div draggable="true" ondragstart={() => (dragPath = item.f.path)} ondragend={() => ((dragPath = null), (dragOverBucket = null))}>
-          <FileRow f={item.f} on={isSel(item.f, item.staged)} onclick={() => onSelect(item.f, item.staged)} oncontext={(e) => onFileMenu(item.f, item.staged, e)}>
+          <FileRow
+            f={item.f}
+            on={isSel(item.f, item.staged)}
+            onclick={() => onSelect(item.f, item.staged)}
+            oncontext={(e) => onFileMenu(item.f, item.staged, e)}
+          >
             {#if buckets.length > 0}
               <select
                 class="bucket-pick"
@@ -317,8 +409,14 @@
       </div>
     {/if}
     {#each status.staged as f ('s' + f.path)}
-      <FileRow {f} on={isSel(f, true)} onclick={() => onSelect(f, true)} oncontext={(e) => onFileMenu(f, true, e)}
-        check={{ on: true, label: tr('Unstage'), toggle: () => onUnstage([f.path]) }} onhover={(i) => hover(f, true, i)} />
+      <FileRow
+        {f}
+        on={isSel(f, true)}
+        onclick={() => onSelect(f, true)}
+        oncontext={(e) => onFileMenu(f, true, e)}
+        check={{ on: true, label: tr('Unstage'), toggle: () => onUnstage([f.path]) }}
+        onhover={(i, el) => hover(f, true, i, el)}
+      />
     {/each}
 
     <div class="sec">
@@ -328,18 +426,40 @@
       {/if}
     </div>
     {#each status.unstaged as f ('u' + f.path)}
-      <FileRow {f} on={isSel(f, false)} onclick={() => onSelect(f, false)} oncontext={(e) => onFileMenu(f, false, e)}
-        check={{ on: false, label: tr('Stage'), toggle: () => onStage([f.path]) }} onhover={(i) => hover(f, false, i)}>
-        <button class="iconbtn" title={tr('Änderungen verwerfen')} onclick={(e) => { e.stopPropagation(); onDiscard(f) }}>↺</button>
+      <FileRow
+        {f}
+        on={isSel(f, false)}
+        onclick={() => onSelect(f, false)}
+        oncontext={(e) => onFileMenu(f, false, e)}
+        check={{ on: false, label: tr('Stage'), toggle: () => onStage([f.path]) }}
+        onhover={(i, el) => hover(f, false, i, el)}
+      >
+        <button
+          class="iconbtn"
+          title={tr('Änderungen verwerfen')}
+          onclick={(e) => {
+            e.stopPropagation()
+            onDiscard(f)
+          }}>↺</button
+        >
       </FileRow>
     {/each}
   {/if}
 
   {#if peek}
-    <div class="peek">
+    <div
+      class="peek"
+      style:left="{peekPos.left}px"
+      style:width="{peekPos.width}px"
+      style:top={peekPos.top === undefined ? null : `${peekPos.top}px`}
+      style:bottom={peekPos.bottom === undefined ? null : `${peekPos.bottom}px`}
+    >
       <div class="peek-head"><span>{peek.path.split('/').pop()}</span><span class="dim">{tr('ab Zeile {n}', { n: peek.line })}</span></div>
       {#each peek.lines as l, i (i)}
-        <div class="peek-line peek-{l.kind}"><span class="peek-sign">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>{#each tokenize(l.text, peek.lang) as t, j (j)}<span class={t.kind ? `sy-${t.kind}` : undefined}>{t.text}</span>{/each}</div>
+        <div class="peek-line peek-{l.kind}">
+          <span class="peek-sign">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span
+          >{#each tokenize(l.text, peek.lang) as t, j (j)}<span class={t.kind ? `sy-${t.kind}` : undefined}>{t.text}</span>{/each}
+        </div>
       {/each}
     </div>
   {/if}
@@ -349,7 +469,9 @@
       <div class="clean-ico">✓</div>
       <div class="clean-title">{tr('Arbeitsverzeichnis ist sauber ✓')}</div>
       {#if status.ahead > 0 && onPush}
-        <p class="dim">{status.ahead === 1 ? tr('1 Commit ist noch nicht gepusht.') : tr('{n} Commits sind noch nicht gepusht.', { n: status.ahead })}</p>
+        <p class="dim">
+          {status.ahead === 1 ? tr('1 Commit ist noch nicht gepusht.') : tr('{n} Commits sind noch nicht gepusht.', { n: status.ahead })}
+        </p>
         <button class="btn primary small" onclick={onPush}>{tr('⇡ Push')}</button>
       {:else if status.behind > 0}
         <p class="dim">{tr('Auf dem Remote gibt es {n} neue Commits.', { n: status.behind })}</p>
@@ -359,4 +481,3 @@
     </div>
   {/if}
 </div>
-

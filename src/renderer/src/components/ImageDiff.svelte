@@ -34,7 +34,17 @@
     localStorage.setItem('gitwerk.imageMode', m)
   }
 
-  const MIME: Record<string, string> = { svg: 'image/svg+xml', jpg: 'image/jpeg', jpeg: 'image/jpeg', ico: 'image/x-icon', avif: 'image/avif', bmp: 'image/bmp', gif: 'image/gif', webp: 'image/webp', png: 'image/png' }
+  const MIME: Record<string, string> = {
+    svg: 'image/svg+xml',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    ico: 'image/x-icon',
+    avif: 'image/avif',
+    bmp: 'image/bmp',
+    gif: 'image/gif',
+    webp: 'image/webp',
+    png: 'image/png'
+  }
   const mime = $derived(MIME[title.split('.').pop()?.toLowerCase() ?? ''] ?? 'image/png')
   const url = (b: ImageBlob | null) => (b ? `data:${mime};base64,${b.base64}` : null)
   const before = $derived(url(pair?.before ?? null))
@@ -80,7 +90,9 @@
           <figure class="img-cell {side}">
             <figcaption>
               <b>{label}</b>
-              {#if blob}<span class="dim">{dims[side] ?? ''} · {kb(blob.size)}</span>{:else}<span class="dim">{side === 'before' ? tr('neu') : tr('gelöscht')}</span>{/if}
+              {#if blob}<span class="dim">{dims[side] ?? ''} · {kb(blob.size)}</span>{:else}<span class="dim"
+                  >{side === 'before' ? tr('neu') : tr('gelöscht')}</span
+                >{/if}
             </figcaption>
             <div class="img-frame">
               {#if src}<img {src} alt={label} onload={(e) => size(e, side)} />{:else}<div class="img-none">—</div>{/if}
@@ -92,7 +104,13 @@
       <div class="img-stack-wrap">
         <div class="img-stack img-frame" class:difference={mode === 'diff'}>
           <img src={before} alt={tr('Vorher')} onload={(e) => size(e, 'before')} />
-          <img class="top" src={after} alt={tr('Nachher')} style:opacity={mode === 'fade' ? fade / 100 : 1} onload={(e) => size(e, 'after')} />
+          <img
+            class="top"
+            src={after}
+            alt={tr('Nachher')}
+            style:opacity={mode === 'fade' ? fade / 100 : 1}
+            onload={(e) => size(e, 'after')}
+          />
         </div>
         <div class="img-controls">
           {#if mode === 'fade'}
@@ -104,7 +122,14 @@
           {/if}
         </div>
         <div class="dim img-meta">
-          {tr('Vorher {p0} · {p1} → Nachher {p2} · {p3} ({p4}{p5})', { p0: dims.before ?? '', p1: kb(pair.before!.size), p2: dims.after ?? '', p3: kb(pair.after!.size), p4: delta >= 0 ? '+' : '−', p5: kb(Math.abs(delta)) })}
+          {tr('Vorher {p0} · {p1} → Nachher {p2} · {p3} ({p4}{p5})', {
+            p0: dims.before ?? '',
+            p1: kb(pair.before!.size),
+            p2: dims.after ?? '',
+            p3: kb(pair.after!.size),
+            p4: delta >= 0 ? '+' : '−',
+            p5: kb(Math.abs(delta))
+          })}
         </div>
       </div>
     {/if}

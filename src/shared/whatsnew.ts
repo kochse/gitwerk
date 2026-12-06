@@ -21,8 +21,12 @@ export interface TipChanges {
 export function tipChanges(seen: BranchTips, now: BranchTips, opts: { defaultBranch: string | null; current: string | null }): TipChanges {
   const hasRemote = Object.keys(now.remote).length > 0 || Object.keys(seen.remote).length > 0
   const side = hasRemote ? 'remote' : 'local'
-  const added = Object.keys(now[side]).filter((n) => !(n in seen[side])).sort()
-  const removed = Object.keys(seen[side]).filter((n) => !(n in now[side])).sort()
+  const added = Object.keys(now[side])
+    .filter((n) => !(n in seen[side]))
+    .sort()
+  const removed = Object.keys(seen[side])
+    .filter((n) => !(n in now[side]))
+    .sort()
 
   const changed = (kind: 'local' | 'remote') =>
     Object.entries(now[kind])
@@ -70,7 +74,7 @@ export function assembleNews(input: {
     added: input.added,
     removed: input.removed,
     byAuthor: groupByAuthor(all),
-    hashes: all.map((c) => c.hash),
+    hashes: all.map((c) => c.hash)
   }
 }
 

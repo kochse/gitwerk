@@ -14,7 +14,7 @@
     sideBySide,
     wordDiff,
     type DiffLine,
-    type Span,
+    type Span
   } from '../diff'
   import { langFor, overlay, tokenize, type Piece } from '../highlight'
 
@@ -63,7 +63,7 @@
     ignoreWhitespace = false,
     onToggleWhitespace,
     contextLines = 3,
-    onExpandContext,
+    onExpandContext
   }: Props = $props()
 
   const lang = $derived(langFor(title))
@@ -282,192 +282,264 @@
 <svelte:window onkeydown={onKey} onresize={onScroll} />
 
 <div class="diff-wrap">
-<div class="diff mono" class:hl={!!lang} style:--diff-size="{size}px" bind:this={root} onscroll={onScroll}>
-  <div class="dh" bind:offsetHeight={headH}>
-    <span class="dh-title">{title}</span>
-    {#if subtitle}<span class="dh-sub">{subtitle}</span>{/if}
-    {#if loading}<span class="spin"></span>{/if}
-    <span class="spacer"></span>
-    {#if movedLines.size > 0}
-      <button class="btn small" class:on={showMoved} onclick={() => (showMoved = !showMoved)} title={tr('Verschobene Code-Blöcke hervorheben')}>
-        ⇄ {tr('{n} verschoben', { n: Math.floor(movedLines.size / 2) })}
-      </button>
-    {/if}
-    {#if onToggleWhitespace}
-      <button class="btn small" class:on={ignoreWhitespace} onclick={onToggleWhitespace} title={tr('Leerzeichen-Änderungen ignorieren (-w)')}>
-        -w
-      </button>
-    {/if}
-    {#if onExpandContext}
-      <button class="btn small" onclick={onExpandContext} title={tr('Mehr Kontextzeilen um Änderungen laden')}>
-        {contextLines > 3 ? tr('Kontext ({n})', { n: contextLines }) : tr('+ Kontext')}
-      </button>
-    {/if}
-    {#if onEditor}
-      <button class="btn small" onclick={onEditor} title={tr('Datei im eingestellten Editor öffnen')}>{tr('Im Editor öffnen')}</button>
-    {/if}
-    {#if onFileView}
-      <button class="btn small" onclick={() => onFileView('history')} title={tr('Alle Commits dieser Datei')}>{tr('Historie')}</button>
-      <button class="btn small" onclick={() => onFileView('blame')} title={tr('Wer welche Zeile zuletzt geändert hat')}>{tr('Blame')}</button>
-    {/if}
-    {#if blocks.length > 1}
-      <span class="nav-btns">
-        <button class="btn small" onclick={() => step(-1)} title={tr('Vorige Änderung (p)')}>↑</button>
-        <button class="btn small" onclick={() => step(1)} title={tr('Nächste Änderung (n)')}>↓</button>
-      </span>
-    {/if}
-    {#if onExpand && (gaps.size > 0 || expanded)}
-      <button class="btn small" class:on={expanded} onclick={() => onExpand(!expanded)} title={expanded ? tr('Nur die Änderungen mit etwas Kontext zeigen') : tr('Die ganze Datei mit allen Änderungen zeigen')}>{expanded ? tr('⇕ Nur Änderungen') : tr('⇕ Ganze Datei')}</button>
-    {/if}
-    <button class="btn small" class:on={split} onclick={toggleSplit} title={tr('Alte und neue Fassung nebeneinander zeigen')}>{split ? tr('▥ Nebeneinander') : tr('☰ Untereinander')}</button>
-    <span class="sizer" title={tr('Schriftgröße im Diff')}>
-      <button class="btn small" onclick={() => changeSize(-1)} disabled={size <= MIN_SIZE}>A−</button>
-      <span class="dim">{size}</span>
-      <button class="btn small" onclick={() => changeSize(1)} disabled={size >= MAX_SIZE}>A+</button>
-    </span>
-    {#if onClose}
-      <button class="btn small" onclick={onClose} title={tr('Zurück zum Verlauf (Esc)')}>{tr('✕ Schließen')}</button>
-    {/if}
-  </div>
-  {#if symbols.length > 0}
-    <div class="symbar">
-      <span class="dim">{tr('Symbole:')}</span>
-      {#each symbols as sym (sym.idx)}
-        <button class="sym-chip" onclick={() => jumpToIdx(sym.idx)} title={sym.line ? `${sym.name} (:${sym.line})` : sym.name}>
-          ƒ {sym.name}
-        </button>
-      {/each}
-    </div>
-  {/if}
-  {#if canStage && sel.size > 0}
-    <div class="selbar">
-      <span>{tr('{p0} ausgewählt', { p0: plural(sel.size) })}</span>
+  <div class="diff mono" class:hl={!!lang} style:--diff-size="{size}px" bind:this={root} onscroll={onScroll}>
+    <div class="dh" bind:offsetHeight={headH}>
+      <span class="dh-title">{title}</span>
+      {#if subtitle}<span class="dh-sub">{subtitle}</span>{/if}
+      {#if loading}<span class="spin"></span>{/if}
       <span class="spacer"></span>
-      {#if stageMode === 'unstaged' || stageMode === 'untracked'}
-        {#if stageMode === 'unstaged'}<button class="btn small danger" onclick={() => apply(sel, 'discard', plural(sel.size))}>{tr('Zeilen verwerfen')}</button>{/if}
-        <button class="btn small primary" onclick={() => apply(sel, 'stage', plural(sel.size))}>{tr('Zeilen stagen')}</button>
-      {:else}
-        <button class="btn small primary" onclick={() => apply(sel, 'unstage', plural(sel.size))}>{tr('Zeilen unstagen')}</button>
+      {#if movedLines.size > 0}
+        <button
+          class="btn small"
+          class:on={showMoved}
+          onclick={() => (showMoved = !showMoved)}
+          title={tr('Verschobene Code-Blöcke hervorheben')}
+        >
+          ⇄ {tr('{n} verschoben', { n: Math.floor(movedLines.size / 2) })}
+        </button>
       {/if}
-      <button class="btn small" onclick={() => sel.clear()}>{tr('Auswahl aufheben')}</button>
-    </div>
-  {/if}
-  {#if lfs}
-    <div class="lfs-note">
-      <b>{tr('Git-LFS-Datei')}</b> {tr('– Git speichert nur einen Zeiger; der Inhalt liegt im LFS-Speicher.')}
-      {#if lfs.before !== null && lfs.after !== null}{tr('Größe {p0} → {p1}', { p0: kb(lfs.before), p1: kb(lfs.after) })}{:else if lfs.after !== null}{tr('Größe {p0}', { p0: kb(lfs.after) })}{/if}
-    </div>
-  {/if}
-  {#each notesAt.get(0) ?? [] as n, k (k)}
-    <div class="note sev-{n.severity}"><span class="sev">{ICON[n.severity]}</span>{n.message}</div>
-  {/each}
-  {#snippet noteRows(b: number | null | undefined)}
-    {#if b != null && notesAt.has(b)}
-      {#each notesAt.get(b)! as n, k (k)}
-        <div class="note sev-{n.severity}"><span class="sev">{ICON[n.severity]}</span>{n.message}</div>
-      {/each}
-    {/if}
-  {/snippet}
-  {#if diff !== null && lines.length === 0}
-    <div class="empty">{tr('Keine Textänderungen')}</div>
-  {/if}
-  {#snippet text(l: DiffLine)}
-    <span class="tx">{#if l.kind === 'add' || l.kind === 'del' || l.kind === 'ctx'}<span class="mk">{l.text[0] ?? ' '}</span>{#each pieces(l) as pc, k (k)}<span class:wd={pc.changed} class={pc.kind ? 'sy-' + pc.kind : undefined}>{pc.text}</span>{/each}{:else}{l.text}{/if}</span>
-  {/snippet}
-  {#snippet hunkActs(l: DiffLine)}
-    <span class="hunk-acts">
-      {#if stageMode === 'unstaged' || stageMode === 'untracked'}
-        {#if stageMode === 'unstaged'}<button class="btn small danger" onclick={() => apply(hunkLines(lines, l.hunk), 'discard', tr('Hunk'))}>{tr('Hunk verwerfen')}</button>{/if}
-        <button class="btn small" onclick={() => apply(hunkLines(lines, l.hunk), 'stage', tr('Hunk'))}>{tr('Hunk stagen')}</button>
-      {:else}
-        <button class="btn small" onclick={() => apply(hunkLines(lines, l.hunk), 'unstage', tr('Hunk'))}>{tr('Hunk unstagen')}</button>
+      {#if onToggleWhitespace}
+        <button
+          class="btn small"
+          class:on={ignoreWhitespace}
+          onclick={onToggleWhitespace}
+          title={tr('Leerzeichen-Änderungen ignorieren (-w)')}
+        >
+          -w
+        </button>
       {/if}
-    </span>
-  {/snippet}
-  {#snippet cell(l: DiffLine | null, side: 'a' | 'b')}
-    {#if !l}
-      <div class="sx-cell empty-cell"></div>
-    {:else}
-      {@const pick = canStage && (l.kind === 'add' || l.kind === 'del')}
-      {@const isMoved = showMoved && movedLines.has(l.idx)}
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <div class="sx-cell dl {l.kind === 'ctx' ? '' : l.kind}" data-idx={l.idx} class:moved={isMoved} class:pickable={pick} class:picked={pick && sel.has(l.idx)}
-        onclick={(e) => pick && toggle(l.idx, e)} onmousedown={(e) => pick && down(l.idx, e)} onmouseenter={(e) => pick && enter(l.idx, e)}>
-        <span class="ln">{side === 'a' ? (l.a ?? '') : (l.b ?? '')}</span>
-        {@render text(l)}
+      {#if onExpandContext}
+        <button class="btn small" onclick={onExpandContext} title={tr('Mehr Kontextzeilen um Änderungen laden')}>
+          {contextLines > 3 ? tr('Kontext ({n})', { n: contextLines }) : tr('+ Kontext')}
+        </button>
+      {/if}
+      {#if onEditor}
+        <button class="btn small" onclick={onEditor} title={tr('Datei im eingestellten Editor öffnen')}>{tr('Im Editor öffnen')}</button>
+      {/if}
+      {#if onFileView}
+        <button class="btn small" onclick={() => onFileView('history')} title={tr('Alle Commits dieser Datei')}>{tr('Historie')}</button>
+        <button class="btn small" onclick={() => onFileView('blame')} title={tr('Wer welche Zeile zuletzt geändert hat')}
+          >{tr('Blame')}</button
+        >
+      {/if}
+      {#if blocks.length > 1}
+        <span class="nav-btns">
+          <button class="btn small" onclick={() => step(-1)} title={tr('Vorige Änderung (p)')}>↑</button>
+          <button class="btn small" onclick={() => step(1)} title={tr('Nächste Änderung (n)')}>↓</button>
+        </span>
+      {/if}
+      {#if onExpand && (gaps.size > 0 || expanded)}
+        <button
+          class="btn small"
+          class:on={expanded}
+          onclick={() => onExpand(!expanded)}
+          title={expanded ? tr('Nur die Änderungen mit etwas Kontext zeigen') : tr('Die ganze Datei mit allen Änderungen zeigen')}
+          >{expanded ? tr('⇕ Nur Änderungen') : tr('⇕ Ganze Datei')}</button
+        >
+      {/if}
+      <button class="btn small" class:on={split} onclick={toggleSplit} title={tr('Alte und neue Fassung nebeneinander zeigen')}
+        >{split ? tr('▥ Nebeneinander') : tr('☰ Untereinander')}</button
+      >
+      <span class="sizer" title={tr('Schriftgröße im Diff')}>
+        <button class="btn small" onclick={() => changeSize(-1)} disabled={size <= MIN_SIZE}>A−</button>
+        <span class="dim">{size}</span>
+        <button class="btn small" onclick={() => changeSize(1)} disabled={size >= MAX_SIZE}>A+</button>
+      </span>
+      {#if onClose}
+        <button class="btn small" onclick={onClose} title={tr('Zurück zum Verlauf (Esc)')}>{tr('✕ Schließen')}</button>
+      {/if}
+    </div>
+    {#if symbols.length > 0}
+      <div class="symbar">
+        <span class="dim">{tr('Symbole:')}</span>
+        {#each symbols as sym (sym.idx)}
+          <button class="sym-chip" onclick={() => jumpToIdx(sym.idx)} title={sym.line ? `${sym.name} (:${sym.line})` : sym.name}>
+            ƒ {sym.name}
+          </button>
+        {/each}
       </div>
     {/if}
-  {/snippet}
-
-  {#if split}
-    {#each rows as r, i (i)}
-      {#if r.kind === 'full'}
-        {#if r.line.kind === 'h' && gaps.has(r.line.idx) && onExpand}
-          <button class="dl gap" onclick={() => onExpand(true)} title={tr('Ganze Datei zeigen')}>
-            <span class="tx">⋯ {gaps.get(r.line.idx) === 1 ? tr('1 Zeile ausgeblendet – aufklappen') : tr('{n} Zeilen ausgeblendet – aufklappen', { n: gaps.get(r.line.idx) })}</span>
-          </button>
+    {#if canStage && sel.size > 0}
+      <div class="selbar">
+        <span>{tr('{p0} ausgewählt', { p0: plural(sel.size) })}</span>
+        <span class="spacer"></span>
+        {#if stageMode === 'unstaged' || stageMode === 'untracked'}
+          {#if stageMode === 'unstaged'}<button class="btn small danger" onclick={() => apply(sel, 'discard', plural(sel.size))}
+              >{tr('Zeilen verwerfen')}</button
+            >{/if}
+          <button class="btn small primary" onclick={() => apply(sel, 'stage', plural(sel.size))}>{tr('Zeilen stagen')}</button>
+        {:else}
+          <button class="btn small primary" onclick={() => apply(sel, 'unstage', plural(sel.size))}>{tr('Zeilen unstagen')}</button>
         {/if}
-        {#if !(r.line.kind === 'h' && expanded)}
-          <div class="dl {r.line.kind}" data-idx={r.line.idx}>
-            {#if r.line.kind === 'h' && canStage}{@render hunkActs(r.line)}{/if}
-            <span class="tx">{r.line.text}</span>
-          </div>
-        {/if}
-      {:else}
-        <div class="sx-row" data-b={r.right?.b} data-i={r.left?.idx ?? r.right?.idx}>
-          {@render cell(r.left, 'a')}
-          {@render cell(r.right, 'b')}
-        </div>
-        {@render noteRows(r.right?.b)}
-      {/if}
+        <button class="btn small" onclick={() => sel.clear()}>{tr('Auswahl aufheben')}</button>
+      </div>
+    {/if}
+    {#if lfs}
+      <div class="lfs-note">
+        <b>{tr('Git-LFS-Datei')}</b>
+        {tr('– Git speichert nur einen Zeiger; der Inhalt liegt im LFS-Speicher.')}
+        {#if lfs.before !== null && lfs.after !== null}{tr('Größe {p0} → {p1}', {
+            p0: kb(lfs.before),
+            p1: kb(lfs.after)
+          })}{:else if lfs.after !== null}{tr('Größe {p0}', { p0: kb(lfs.after) })}{/if}
+      </div>
+    {/if}
+    {#each notesAt.get(0) ?? [] as n, k (k)}
+      <div class="note sev-{n.severity}"><span class="sev">{ICON[n.severity]}</span>{n.message}</div>
     {/each}
-  {:else}
-    {#each shown as l (l.idx)}
-      {@const isMoved = showMoved && movedLines.has(l.idx)}
-      {#if l.kind === 'h' && gaps.has(l.idx) && onExpand}
-        <button class="dl gap" onclick={() => onExpand(true)} title={tr('Ganze Datei zeigen')}>
-          <span class="tx">⋯ {gaps.get(l.idx) === 1 ? tr('1 Zeile ausgeblendet – aufklappen') : tr('{n} Zeilen ausgeblendet – aufklappen', { n: gaps.get(l.idx) })}</span>
-        </button>
+    {#snippet noteRows(b: number | null | undefined)}
+      {#if b != null && notesAt.has(b)}
+        {#each notesAt.get(b)! as n, k (k)}
+          <div class="note sev-{n.severity}"><span class="sev">{ICON[n.severity]}</span>{n.message}</div>
+        {/each}
       {/if}
-      {#if l.kind === 'h' && canStage && !expanded}
-        <div class="dl h" data-idx={l.idx}>
-          {@render hunkActs(l)}
-          <span class="tx">{l.text}</span>
-        </div>
-      {:else if l.kind === 'h' && expanded}
-        <!-- the whole file is one hunk; its header says nothing -->
-      {:else if canStage && (l.kind === 'add' || l.kind === 'del')}
+    {/snippet}
+    {#if diff !== null && lines.length === 0}
+      <div class="empty">{tr('Keine Textänderungen')}</div>
+    {/if}
+    {#snippet text(l: DiffLine)}
+      <span class="tx"
+        >{#if l.kind === 'add' || l.kind === 'del' || l.kind === 'ctx'}<span class="mk">{l.text[0] ?? ' '}</span
+          >{#each pieces(l) as pc, k (k)}<span class:wd={pc.changed} class={pc.kind ? 'sy-' + pc.kind : undefined}>{pc.text}</span
+            >{/each}{:else}{l.text}{/if}</span
+      >
+    {/snippet}
+    {#snippet hunkActs(l: DiffLine)}
+      <span class="hunk-acts">
+        {#if stageMode === 'unstaged' || stageMode === 'untracked'}
+          {#if stageMode === 'unstaged'}<button
+              class="btn small danger"
+              onclick={() => apply(hunkLines(lines, l.hunk), 'discard', tr('Hunk'))}>{tr('Hunk verwerfen')}</button
+            >{/if}
+          <button class="btn small" onclick={() => apply(hunkLines(lines, l.hunk), 'stage', tr('Hunk'))}>{tr('Hunk stagen')}</button>
+        {:else}
+          <button class="btn small" onclick={() => apply(hunkLines(lines, l.hunk), 'unstage', tr('Hunk'))}>{tr('Hunk unstagen')}</button>
+        {/if}
+      </span>
+    {/snippet}
+    {#snippet cell(l: DiffLine | null, side: 'a' | 'b')}
+      {#if !l}
+        <div class="sx-cell empty-cell"></div>
+      {:else}
+        {@const pick = canStage && (l.kind === 'add' || l.kind === 'del')}
+        {@const isMoved = showMoved && movedLines.has(l.idx)}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div class="dl {l.kind} pickable" data-idx={l.idx} data-b={l.b} data-i={l.idx} class:moved={isMoved} class:picked={sel.has(l.idx)} onclick={(e) => toggle(l.idx, e)}
-          onmousedown={(e) => down(l.idx, e)} onmouseenter={(e) => enter(l.idx, e)} title={tr('Klicken zum Auswählen, ziehen oder Shift-Klick für einen Bereich')}>
-          <span class="ln">{l.a ?? ''}</span>
-          <span class="ln">{l.b ?? ''}</span>
+        <div
+          class="sx-cell dl {l.kind === 'ctx' ? '' : l.kind}"
+          data-idx={l.idx}
+          class:moved={isMoved}
+          class:pickable={pick}
+          class:picked={pick && sel.has(l.idx)}
+          onclick={(e) => pick && toggle(l.idx, e)}
+          onmousedown={(e) => pick && down(l.idx, e)}
+          onmouseenter={(e) => pick && enter(l.idx, e)}
+        >
+          <span class="ln">{side === 'a' ? (l.a ?? '') : (l.b ?? '')}</span>
           {@render text(l)}
         </div>
-        {#if l.kind === 'add'}{@render noteRows(l.b)}{/if}
-      {:else}
-        <div class="dl {l.kind === 'ctx' ? '' : l.kind}" data-idx={l.idx} data-b={l.kind === 'del' ? undefined : l.b} data-i={l.idx} class:moved={isMoved}>
-          <span class="ln">{l.a ?? ''}</span>
-          <span class="ln">{l.b ?? ''}</span>
-          {@render text(l)}
-        </div>
-        {#if l.kind !== 'del'}{@render noteRows(l.b)}{/if}
       {/if}
-    {/each}
-  {/if}
-  {#if lines.length > MAX_LINES}
-    <div class="empty">{tr('… {p0} weitere Zeilen ausgeblendet', { p0: lines.length - MAX_LINES })}</div>
-  {/if}
-</div>
-{#if marks.length > 0 && scrolls}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="minimap" style:top="{headH}px" title={tr('Übersicht der Änderungen – klicken zum Springen')}
-    onmousedown={(e) => { const r = e.currentTarget.getBoundingClientRect(); jumpTo((e.clientY - r.top) / r.height) }}>
-    {#each marks as m, i (i)}<span class="mm-{m.kind}" style:top="{m.top}%" style:height="max(2px, {m.h}%)"></span>{/each}
-    <span class="mm-view" style:top="{view.top}%" style:height="{view.h}%"></span>
+    {/snippet}
+
+    {#if split}
+      {#each rows as r, i (i)}
+        {#if r.kind === 'full'}
+          {#if r.line.kind === 'h' && gaps.has(r.line.idx) && onExpand}
+            <button class="dl gap" onclick={() => onExpand(true)} title={tr('Ganze Datei zeigen')}>
+              <span class="tx"
+                >⋯ {gaps.get(r.line.idx) === 1
+                  ? tr('1 Zeile ausgeblendet – aufklappen')
+                  : tr('{n} Zeilen ausgeblendet – aufklappen', { n: gaps.get(r.line.idx) })}</span
+              >
+            </button>
+          {/if}
+          {#if !(r.line.kind === 'h' && expanded)}
+            <div class="dl {r.line.kind}" data-idx={r.line.idx}>
+              {#if r.line.kind === 'h' && canStage}{@render hunkActs(r.line)}{/if}
+              <span class="tx">{r.line.text}</span>
+            </div>
+          {/if}
+        {:else}
+          <div class="sx-row" data-b={r.right?.b} data-i={r.left?.idx ?? r.right?.idx}>
+            {@render cell(r.left, 'a')}
+            {@render cell(r.right, 'b')}
+          </div>
+          {@render noteRows(r.right?.b)}
+        {/if}
+      {/each}
+    {:else}
+      {#each shown as l (l.idx)}
+        {@const isMoved = showMoved && movedLines.has(l.idx)}
+        {#if l.kind === 'h' && gaps.has(l.idx) && onExpand}
+          <button class="dl gap" onclick={() => onExpand(true)} title={tr('Ganze Datei zeigen')}>
+            <span class="tx"
+              >⋯ {gaps.get(l.idx) === 1
+                ? tr('1 Zeile ausgeblendet – aufklappen')
+                : tr('{n} Zeilen ausgeblendet – aufklappen', { n: gaps.get(l.idx) })}</span
+            >
+          </button>
+        {/if}
+        {#if l.kind === 'h' && canStage && !expanded}
+          <div class="dl h" data-idx={l.idx}>
+            {@render hunkActs(l)}
+            <span class="tx">{l.text}</span>
+          </div>
+        {:else if l.kind === 'h' && expanded}
+          <!-- the whole file is one hunk; its header says nothing -->
+        {:else if canStage && (l.kind === 'add' || l.kind === 'del')}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <div
+            class="dl {l.kind} pickable"
+            data-idx={l.idx}
+            data-b={l.b}
+            data-i={l.idx}
+            class:moved={isMoved}
+            class:picked={sel.has(l.idx)}
+            onclick={(e) => toggle(l.idx, e)}
+            onmousedown={(e) => down(l.idx, e)}
+            onmouseenter={(e) => enter(l.idx, e)}
+            title={tr('Klicken zum Auswählen, ziehen oder Shift-Klick für einen Bereich')}
+          >
+            <span class="ln">{l.a ?? ''}</span>
+            <span class="ln">{l.b ?? ''}</span>
+            {@render text(l)}
+          </div>
+          {#if l.kind === 'add'}{@render noteRows(l.b)}{/if}
+        {:else}
+          <div
+            class="dl {l.kind === 'ctx' ? '' : l.kind}"
+            data-idx={l.idx}
+            data-b={l.kind === 'del' ? undefined : l.b}
+            data-i={l.idx}
+            class:moved={isMoved}
+          >
+            <span class="ln">{l.a ?? ''}</span>
+            <span class="ln">{l.b ?? ''}</span>
+            {@render text(l)}
+          </div>
+          {#if l.kind !== 'del'}{@render noteRows(l.b)}{/if}
+        {/if}
+      {/each}
+    {/if}
+    {#if lines.length > MAX_LINES}
+      <div class="empty">{tr('… {p0} weitere Zeilen ausgeblendet', { p0: lines.length - MAX_LINES })}</div>
+    {/if}
   </div>
-{/if}
+  {#if marks.length > 0 && scrolls}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <div
+      class="minimap"
+      style:top="{headH}px"
+      title={tr('Übersicht der Änderungen – klicken zum Springen')}
+      onmousedown={(e) => {
+        const r = e.currentTarget.getBoundingClientRect()
+        jumpTo((e.clientY - r.top) / r.height)
+      }}
+    >
+      {#each marks as m, i (i)}<span class="mm-{m.kind}" style:top="{m.top}%" style:height="max(2px, {m.h}%)"></span>{/each}
+      <span class="mm-view" style:top="{view.top}%" style:height="{view.h}%"></span>
+    </div>
+  {/if}
 </div>

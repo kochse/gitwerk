@@ -19,7 +19,9 @@
 
 <div class="review" class:collapsed={!open}>
   <div class="review-head">
-    <button class="review-toggle" onclick={() => (open = !open)} title={open ? tr('Einklappen') : tr('Ausklappen')}>{open ? '▾' : '▸'}</button>
+    <button class="review-toggle" onclick={() => (open = !open)} title={open ? tr('Einklappen') : tr('Ausklappen')}
+      >{open ? '▾' : '▸'}</button
+    >
     <b>{tr('KI-Review')}</b>
     <span class="dim">{scope.kind === 'staged' ? tr('gestagte Änderungen') : tr('ungepushte Commits')}</span>
     {#if findings.length}
@@ -39,7 +41,9 @@
           <span class="sev">{ICON[f.severity]}</span>
           <span class="review-text">
             <span class="mono dim">{f.path}{f.line ? `:${f.line}` : ''}</span>
-            <span>{f.message}{#if f.local}<em class="dim"> {tr('(lokale Prüfung)')}</em>{/if}</span>
+            <span
+              >{f.message}{#if f.local}<em class="dim"> {tr('(lokale Prüfung)')}</em>{/if}</span
+            >
           </span>
         </button>
       {/each}

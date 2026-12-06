@@ -1,9 +1,12 @@
 {
   "name": "gitwerk",
-  "productName": "Gitwerk",
   "version": "0.2.0",
-  "description": "Ein Git-Client als Electron-App mit Svelte",
   "private": true,
+  "description": "Ein Git-Client als Electron-App mit Svelte",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kochse/gitwerk.git"
+  },
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
@@ -11,11 +14,34 @@
     "start": "electron-vite preview",
     "build": "electron-vite build",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
+    "lint": "oxlint",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
     "dist": "electron-vite build && node scripts/dist.mjs",
     "install:mac": "bash scripts/install-mac.sh",
     "test": "node --test \"src/**/*.test.ts\"",
     "test:e2e": "electron-vite build && playwright test",
     "release": "electron-vite build && electron-builder --publish always"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "chokidar": "^6.0.0",
+    "electron-updater": "^6.8.3",
+    "simple-git": "^4.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@types/node": "^26.6.11",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "svelte": "^5.60.1",
+    "svelte-check": "^4.7.9",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.1"
   },
   "build": {
     "appId": "dev.gitwerk.app",
@@ -58,26 +84,5 @@
       "category": "Development"
     }
   },
-  "dependencies": {
-    "@anthropic-ai/sdk": "^1.17.0",
-    "chokidar": "^6.0.0",
-    "electron-updater": "^6.8.3",
-    "simple-git": "^4.1.0"
-  },
-  "devDependencies": {
-    "@playwright/test": "^1.65.2",
-    "@sveltejs/vite-plugin-svelte": "^7.3.3",
-    "@types/node": "^26.6.11",
-    "electron": "^45.6.1",
-    "electron-builder": "^26.18.0",
-    "electron-vite": "^6.0.0",
-    "svelte": "^5.60.1",
-    "svelte-check": "^4.7.9",
-    "typescript": "~5.9.3",
-    "vite": "^8.4.1"
-  },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/kochse/gitwerk.git"
-  }
+  "productName": "Gitwerk"
 }

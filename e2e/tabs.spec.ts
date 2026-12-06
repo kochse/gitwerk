@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { test, expect } from './fixtures'
 import { activeTab, commitRow, makeRepo, queueFolders, tabs, waitForRepo, write, git } from './helpers'
 
+/** how the window names the system file browser */
+const FOLDER_APP = process.platform === 'darwin' ? 'Finder' : process.platform === 'win32' ? 'Explorer' : 'Dateimanager'
 test('tabs: open a second repo, switch, start page, close, restore after restart', async ({ start }) => {
   const one = makeRepo('eins')
   const two = makeRepo('zwei', (d) => {
@@ -36,7 +38,7 @@ test('tabs: open a second repo, switch, start page, close, restore after restart
   await page.locator('.rtab', { hasText: 'eins' }).click()
   await expect(activeTab(page)).toHaveText('eins')
   await expect(commitRow(page, 'Nur im zweiten Repo')).toHaveCount(0)
-  await expect(page.locator('.status .path-btn')).toHaveAttribute('title', `${one}\nKlicken: im Dateimanager zeigen`)
+  await expect(page.locator('.status .path-btn')).toHaveAttribute('title', `${one}\nKlicken: im ${FOLDER_APP} zeigen`)
 
   // tabs are saved in the test's settings folder (never the real one)
   await expect.poll(() => JSON.parse(readFileSync(join(first.userData, 'tabs.json'), 'utf8'))).toEqual({ open: [one, two], active: one })
@@ -59,7 +61,9 @@ test('tabs: open a second repo, switch, start page, close, restore after restart
   await page.locator('.rtab.on .rtab-x').click()
   await expect(page.locator('.welcome h1')).toBeVisible()
   await expect(tabs(page)).toHaveCount(0)
-  await expect.poll(() => page.locator('.recent .recent-card').evaluateAll((els) => els.map((e) => e.getAttribute('title')))).toEqual([two, one])
+  await expect
+    .poll(() => page.locator('.recent .recent-card').evaluateAll((els) => els.map((e) => e.getAttribute('title'))))
+    .toEqual([two, one])
   // with branch and last commit
   await expect(page.locator('.recent .recent-card').first()).toContainText('Nur im zweiten Repo')
   await expect.poll(() => JSON.parse(readFileSync(join(second.userData, 'tabs.json'), 'utf8'))).toEqual({ open: [], active: null })

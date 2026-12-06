@@ -37,9 +37,16 @@ export function parsePatch(diff: string): FilePatch[] {
       continue
     }
     cur.header.push(l)
-    if (l.startsWith('new file mode')) (cur.whole = true), (cur.kind = 'neu')
-    else if (l.startsWith('deleted file mode')) (cur.whole = true), (cur.kind = 'gelöscht')
-    else if (l.startsWith('Binary files') || l === 'GIT binary patch') (cur.whole = true), (cur.kind = 'binär')
+    if (l.startsWith('new file mode')) {
+      cur.whole = true
+      cur.kind = 'neu'
+    } else if (l.startsWith('deleted file mode')) {
+      cur.whole = true
+      cur.kind = 'gelöscht'
+    } else if (l.startsWith('Binary files') || l === 'GIT binary patch') {
+      cur.whole = true
+      cur.kind = 'binär'
+    }
   }
   for (const f of files) if (f.hunks.length === 0) f.whole = true
   return files

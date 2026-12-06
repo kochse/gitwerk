@@ -15,8 +15,8 @@
         [[mod, 'B'], tr('Linkes Panel ein-/ausblenden')],
         [[alt, mod, 'B'], tr('Rechtes Panel ein-/ausblenden')],
         [[mod, '+ / −'], tr('Text größer / kleiner')],
-        [['?'], tr('Diese Übersicht')],
-      ],
+        [['?'], tr('Diese Übersicht')]
+      ]
     },
     {
       title: tr('Verlauf und Dateien'),
@@ -27,21 +27,21 @@
         [['S'], tr('Ausgewählte Datei stagen oder unstagen')],
         [[mod, tr('Klick')], tr('Commit zur Auswahl hinzufügen')],
         [['⇧', tr('Klick')], tr('Bereich von Commits auswählen')],
-        [['Esc'], tr('Diff schließen, Auswahl aufheben')],
-      ],
+        [['Esc'], tr('Diff schließen, Auswahl aufheben')]
+      ]
     },
     {
       title: tr('Diff'),
       keys: [
         [['n'], tr('Nächste Änderung')],
         [['p'], tr('Vorige Änderung')],
-        [['⇧', tr('Klick')], tr('Zeilenbereich auswählen')],
-      ],
+        [['⇧', tr('Klick')], tr('Zeilenbereich auswählen')]
+      ]
     },
     {
       title: tr('Commit'),
-      keys: [[[mod, 'Enter'], tr('Commit erstellen')]],
-    },
+      keys: [[[mod, 'Enter'], tr('Commit erstellen')]]
+    }
   ] as { title: string; keys: [string[], string][] }[])
 </script>
 
@@ -58,7 +58,9 @@
           <h3>{g.title}</h3>
           {#each g.keys as [keys, what] (what)}
             <div class="sc-row">
-              <span class="sc-keys">{#each keys as k, i (i)}<kbd>{k}</kbd>{/each}</span>
+              <span class="sc-keys"
+                >{#each keys as k, i (i)}<kbd>{k}</kbd>{/each}</span
+              >
               <span>{what}</span>
             </div>
           {/each}

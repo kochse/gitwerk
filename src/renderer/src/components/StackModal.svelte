@@ -64,7 +64,11 @@
     <div class="modal-head">
       <div>
         <h2>{tr('⧉ Stacked Branches')}</h2>
-        <p class="dim">{tr('Aufeinander aufbauende Feature-Branches erkennen, mit einem Klick restacken und geschlossen per Force-Push-with-Lease pushen.')}</p>
+        <p class="dim">
+          {tr(
+            'Aufeinander aufbauende Feature-Branches erkennen, mit einem Klick restacken und geschlossen per Force-Push-with-Lease pushen.'
+          )}
+        </p>
       </div>
       <button class="iconbtn" onclick={onClose} title={tr('Schließen (Esc)')}>✕</button>
     </div>
@@ -88,14 +92,24 @@
               <button class="btn small primary" disabled={busyIdx !== null} onclick={() => runRestack(idx, s)}>
                 {#if busyIdx === idx}<span class="spin"></span>{:else}{tr('↻ Stack restacken')}{/if}
               </button>
-              <button class="btn small" disabled={busyIdx !== null} onclick={() => runPush(idx, s)} title={tr('Alle Branches im Stack mit --force-with-lease pushen')}>
+              <button
+                class="btn small"
+                disabled={busyIdx !== null}
+                onclick={() => runPush(idx, s)}
+                title={tr('Alle Branches im Stack mit --force-with-lease pushen')}
+              >
                 {tr('⇡ Stack pushen')}
               </button>
             </div>
             <div class="stack-chain">
               {#each s.branches as b, bi (b.name)}
                 {@const pr = prFor(b.name)}
-                <div class="stack-node" class:current={b.current} style:padding-left="{12 + bi * 16}px" ondblclick={() => !b.current && (onCheckout(b.name), onClose())}>
+                <div
+                  class="stack-node"
+                  class:current={b.current}
+                  style:padding-left="{12 + bi * 16}px"
+                  ondblclick={() => !b.current && (onCheckout(b.name), onClose())}
+                >
                   <span class="stack-arrow">↳</span>
                   <button class="link mono" onclick={() => (onCheckout(b.name), onClose())}>{b.name}</button>
                   <span class="dim mono">+{b.ahead}</span>
@@ -115,7 +129,11 @@
                     {/if}
                   {/if}
                   <span class="spacer"></span>
-                  <button class="btn small" onclick={() => (onCreateOnStack(b.name), onClose())} title={tr('Neuen Branch auf „{name}“ stapeln', { name: b.name })}>
+                  <button
+                    class="btn small"
+                    onclick={() => (onCreateOnStack(b.name), onClose())}
+                    title={tr('Neuen Branch auf „{name}“ stapeln', { name: b.name })}
+                  >
                     {tr('+ Branch darauf')}
                   </button>
                 </div>

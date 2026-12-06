@@ -26,7 +26,10 @@ test('parsePatch splits files and hunks', () => {
   assert.equal(files[0].path, 'a.txt')
   assert.equal(files[0].hunks.length, 2)
   assert.equal(files[1].whole, true)
-  assert.deepEqual(itemIds(files).map((i) => i.id), ['F1H1', 'F1H2', 'F2'])
+  assert.deepEqual(
+    itemIds(files).map((i) => i.id),
+    ['F1H1', 'F1H2', 'F2']
+  )
 })
 
 test('buildHunkPatch keeps only the chosen hunks', () => {

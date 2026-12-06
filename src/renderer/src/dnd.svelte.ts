@@ -19,7 +19,7 @@ export const drag = $state<{ branch: DragBranch | null; commit: DragCommit | nul
   commit: null,
   over: null,
   x: 0,
-  y: 0,
+  y: 0
 })
 
 function setGhost(e: DragEvent, data: string, label: string) {

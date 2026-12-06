@@ -16,7 +16,10 @@
         </div>
       {/if}
       {#if t.detail}
-        <details><summary>{tr('Meldung von Git')}</summary><pre>{t.detail}</pre></details>
+        <details>
+          <summary>{tr('Meldung von Git')}</summary>
+          <pre>{t.detail}</pre>
+        </details>
       {/if}
     </div>
   {/each}

@@ -62,7 +62,11 @@
   <div class="dh">
     <span class="dh-title mono">{short(from)} {threeDot ? '…' : '→'} {short(to)}</span>
     {#if result}
-      <span class="dim">{result.files.length} {result.files.length === 1 ? 'Datei' : 'Dateien'} · {result.commits.length} {result.commits.length === 1 ? 'Commit' : 'Commits'}</span>
+      <span class="dim"
+        >{result.files.length}
+        {result.files.length === 1 ? 'Datei' : 'Dateien'} · {result.commits.length}
+        {result.commits.length === 1 ? 'Commit' : 'Commits'}</span
+      >
     {/if}
     <span class="seg">
       <button class:on={!threeDot} onclick={() => threeDot && onToggleMode()} title="Direkter Vergleich (A..B)">Direkt</button>
@@ -94,7 +98,7 @@
             subtitle={`${short(from)} ${threeDot ? '…' : '→'} ${short(to)}`}
             diff={diffText}
             loading={diffLoading}
-            onClose={onClose}
+            {onClose}
           />
         {:else}
           <div class="empty">Datei auswählen</div>

@@ -1,4 +1,5 @@
 import type { ErrorCode } from './errors'
+import type { ConflictKind } from './conflict'
 
 /** A failed call carries a German message; `code` says which way out the window can offer, `detail` is git's own text. */
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: ErrorCode; detail?: string }
@@ -316,6 +317,57 @@ export interface ShipEntry {
 /** What a Claude Code run does: /ship, /steward or fix the failed CI check. */
 export type ShipCommand = 'ship' | 'steward' | 'fixci' | 'resolve'
 
+/** One local check from `.gitwerk/checks.json`: a shell command run in a temporary worktree. */
+export interface LocalCheck {
+  name: string
+  run: string
+}
+
+export type LocalCheckStatus = 'pending' | 'running' | 'success' | 'failure' | 'skipped' | 'stopped'
+
+export interface LocalCheckResult extends LocalCheck {
+  status: LocalCheckStatus
+  startedAt: number | null
+  endedAt: number | null
+  exitCode: number | null
+}
+
+/** How the result of a local run reaches GitHub (commit status `gitwerk/local`). */
+export interface LocalChecksReport {
+  /** off: no GitHub remote or no token; waiting: the commit is not on GitHub yet, sent after the next push */
+  state: 'off' | 'waiting' | 'sent' | 'failed'
+  message: string | null
+}
+
+/** A run of the local checks of one repository, as the main process sees it. */
+export interface LocalChecksRun {
+  path: string
+  /** the commit that is checked */
+  sha: string
+  branch: string | null
+  running: boolean
+  startedAt: number
+  endedAt: number | null
+  outcome: 'success' | 'failure' | 'stopped' | 'error' | null
+  checks: LocalCheckResult[]
+  /** output of all checks, the newest part (older output drops off the top) */
+  log: string
+  /** set when the run could not start or broke (e.g. the worktree could not be created) */
+  error: string | null
+  report: LocalChecksReport
+}
+
+/** Configuration and last run of the local checks of the current repository. */
+export interface LocalChecksInfo {
+  /** checks from `.gitwerk/checks.json`; null when the file does not exist */
+  checks: LocalCheck[] | null
+  /** why the file could not be read */
+  configError: string | null
+  /** `run:` steps from `.github/workflows/*.yml`, offered when there is no configuration */
+  suggestion: LocalCheck[]
+  run: LocalChecksRun | null
+}
+
 /** A Claude Code /ship (or /steward, CI fix) run for one repository, as the main process sees it. */
 export interface ShipState {
   path: string
@@ -432,9 +484,7 @@ export interface SplitItem {
   /** hunk header or what happens to the whole file */
   label: string
 }
-export type AiSplitResult =
-  | { commits: SplitCommit[]; items: SplitItem[]; truncated: boolean }
-  | { needKey: true; invalid: boolean }
+export type AiSplitResult = { commits: SplitCommit[]; items: SplitItem[]; truncated: boolean } | { needKey: true; invalid: boolean }
 
 export type AiTextResult = { text: string; truncated: boolean } | { needKey: true; invalid: boolean }
 
@@ -458,6 +508,8 @@ export interface ChecksInfo {
   pending: number
   /** page listing the checks */
   url: string
+  /** the commit status reported by Gitwerk's local checks (context `gitwerk/local`), if any */
+  local?: { state: 'success' | 'failure' | 'pending' | 'error'; description: string } | null
 }
 
 export interface GitHubInfo {
@@ -490,6 +542,8 @@ export interface AppSettings {
   signing: SigningConfig
   tools: ToolSettings
   language: Language
+  /** rerere.enabled in the global git config */
+  rerere: boolean
   updateChannel: UpdateChannel
   /** version of the running app */
   version: string
@@ -510,11 +564,22 @@ export interface CommitRef {
   subject: string
   /** pull request number mentioned in the subject */
   pr: number | null
+  /** the rest of the commit message, if any (conflict context only) */
+  body?: string
 }
 
 /** Who changed the lines of each conflict block of a file, per side (only commits after the merge base). */
 export interface ConflictContext {
-  blocks: { ours: CommitRef[]; theirs: CommitRef[] }[]
+  blocks: {
+    ours: CommitRef[]
+    theirs: CommitRef[]
+    /** a side that deleted the lines has nothing to blame: its commits are those that touched the file */
+    oursFile?: boolean
+    theirsFile?: boolean
+    /** the block's text in the merge base ("" = nothing there), null if unknown */
+    base: string | null
+    kind: ConflictKind | null
+  }[]
 }
 
 /** What the merge cockpit shows while a merge, rebase, cherry-pick or revert is running. */
@@ -522,7 +587,19 @@ export interface MergeOverview {
   operation: Operation
   /** rebase only: commit `current` of `total` is being replayed */
   step: { current: number; total: number; hash: string; subject: string } | null
-  files: { path: string; blocks: number; trivial: number; lockfile: boolean }[]
+  files: { path: string; blocks: number; trivial: number; lockfile: boolean; reused: boolean }[]
+  /** git rerere is on for this repository: resolutions are recorded and replayed */
+  rerere: boolean
+  /** the command that checks the project once all conflicts are solved (gitwerk.mergeCheck or detected), or null */
+  check: string | null
+}
+
+/** Result of running the project check after resolving conflicts. */
+export interface MergeCheckResult {
+  ok: boolean
+  command: string
+  /** the last lines of output */
+  output: string
 }
 
 export interface ConflictStages {
@@ -645,6 +722,10 @@ export interface GitApi {
   conflictStages(path: string): Promise<Result<ConflictStages>>
   mergeOverview(): Promise<Result<MergeOverview>>
   conflictContext(path: string): Promise<Result<ConflictContext>>
+  /** runs the project check (MergeOverview.check) in the working tree */
+  runMergeCheck(): Promise<Result<MergeCheckResult>>
+  /** turns git rerere on or off in the global git config */
+  setRerere(on: boolean): Promise<Result<null>>
   /** resolves the blocks that need no decision; all files, or only `paths` */
   applyTrivial(paths?: string[]): Promise<Result<{ blocks: number; files: number }>>
   /** rewrites a conflicted lockfile with its package manager; returns the command that ran */
@@ -779,6 +860,15 @@ export interface GitApi {
   shipStop(): Promise<Result<null>>
   /** the last /ship run of the current repository, if any */
   shipState(): Promise<Result<ShipState | null>>
+  /** a local checks run changed (any repository) */
+  onLocalChecks(cb: (r: LocalChecksRun) => void): () => void
+  /** `.gitwerk/checks.json`, the suggestion from the workflows and the last run */
+  localChecksInfo(): Promise<Result<LocalChecksInfo>>
+  /** writes `.gitwerk/checks.json` */
+  saveLocalChecks(checks: LocalCheck[]): Promise<Result<LocalChecksInfo>>
+  /** runs the checks one after another in a temporary worktree at HEAD (or `rev`) */
+  localChecksStart(rev?: string): Promise<Result<LocalChecksRun>>
+  localChecksStop(): Promise<Result<null>>
   platform: string
   /** file system path of a dropped file or folder ("" if it has none) */
   pathOf(file: File): string

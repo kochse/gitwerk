@@ -153,6 +153,8 @@ export const api: GitApi = {
   conflictStages: call('conflictStages'),
   mergeOverview: call('mergeOverview'),
   conflictContext: call('conflictContext'),
+  runMergeCheck: call('runMergeCheck'),
+  setRerere: call('setRerere'),
   applyTrivial: call('applyTrivial'),
   regenerateLockfile: call('regenerateLockfile'),
   snapshots: call('snapshots'),
@@ -174,11 +176,16 @@ export const api: GitApi = {
   shipResumeInTerminal: call('shipResumeInTerminal'),
   shipStop: call('shipStop'),
   shipState: call('shipState'),
+  localChecksInfo: call('localChecksInfo'),
+  saveLocalChecks: call('saveLocalChecks'),
+  localChecksStart: call('localChecksStart'),
+  localChecksStop: call('localChecksStop'),
+  onLocalChecks: (cb) => bridge.onLocalChecks(cb),
   onCommand: (cb) => bridge.onCommand(cb),
   onShip: (cb) => bridge.onShip(cb),
   onChanged: (cb) => bridge.onChanged(cb),
   platform: bridge.platform,
-  pathOf: (f: File) => bridge.pathOf(f),
+  pathOf: (f: File) => bridge.pathOf(f)
 }
 
 // native parts of the window (macOS vibrancy) follow the app's appearance, not the system's

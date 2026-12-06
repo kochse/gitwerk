@@ -23,7 +23,7 @@
     Y: { text: tr('✓ gültig, Schlüssel abgelaufen'), cls: 'unknown' },
     R: { text: tr('✕ Schlüssel widerrufen'), cls: 'bad' },
     B: { text: tr('✕ ungültig'), cls: 'bad' },
-    E: { text: tr('? nicht prüfbar – öffentlicher Schlüssel fehlt'), cls: 'unknown' },
+    E: { text: tr('? nicht prüfbar – öffentlicher Schlüssel fehlt'), cls: 'unknown' }
   })
   const sig = $derived(signer ? SIG[signer.status] : undefined)
   const CHECK_LABEL = $derived({ success: tr('✓ erfolgreich'), failure: tr('✕ fehlgeschlagen'), pending: tr('● läuft'), none: '' } as const)
@@ -38,11 +38,26 @@
     <span>{tr('Commit')}</span><span class="mono">{d.hash}</span>
     {#if checks && checks.state !== 'none'}
       <span>{tr('CI')}</span>
-      <span><button class="link ci-{checks.state}" onclick={() => onChecks(checks.url)} title={tr('{total} Checks, {failed} fehlgeschlagen, {pending} laufend – auf GitHub öffnen', { total: checks.total, failed: checks.failed, pending: checks.pending })}>{CHECK_LABEL[checks.state]} ({checks.total})</button></span>
+      <span
+        ><button
+          class="link ci-{checks.state}"
+          onclick={() => onChecks(checks.url)}
+          title={tr('{total} Checks, {failed} fehlgeschlagen, {pending} laufend – auf GitHub öffnen', {
+            total: checks.total,
+            failed: checks.failed,
+            pending: checks.pending
+          })}>{CHECK_LABEL[checks.state]} ({checks.total})</button
+        >{#if checks.local}<span class="ci-local ci-{checks.local.state}" title="gitwerk/local">
+            · {tr('Lokal: {state}', { state: checks.local.description })}</span
+          >{/if}</span
+      >
     {/if}
     {#if sig && signer}
       <span>{tr('Signatur')}</span>
-      <span class="sig-line {sig.cls}" title={signer.key ? tr('Schlüssel {key}', { key: signer.key }) : ''}>{sig.text}{#if signer.signer} · {signer.signer}{/if}</span>
+      <span class="sig-line {sig.cls}" title={signer.key ? tr('Schlüssel {key}', { key: signer.key }) : ''}
+        >{sig.text}{#if signer.signer}
+          · {signer.signer}{/if}</span
+      >
     {/if}
     {#if d.parents.length > 0}
       <span>{tr('Eltern')}</span><span class="mono">{d.parents.map((p) => p.slice(0, 7)).join(', ')}</span>
@@ -52,6 +67,11 @@
 <div class="files">
   <div class="sec">{tr('Dateien ({n})', { n: d.files.length })}</div>
   {#each d.files as f (f.path)}
-    <FileRow {f} on={selected?.kind === 'commit' && selected.path === f.path} onclick={() => onSelect(f)} oncontext={(e) => onFileMenu(f, e)} />
+    <FileRow
+      {f}
+      on={selected?.kind === 'commit' && selected.path === f.path}
+      onclick={() => onSelect(f)}
+      oncontext={(e) => onFileMenu(f, e)}
+    />
   {/each}
 </div>

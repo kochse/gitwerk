@@ -17,7 +17,7 @@ import {
   shipArgs,
   shipForPull,
   shipSummary,
-  validSessionId,
+  validSessionId
 } from './ship.ts'
 
 const line = (o: unknown) => JSON.stringify(o)
@@ -38,18 +38,33 @@ test('stream-json lines become log entries, status and PR link', () => {
   assert.ok(applyShipLine(s, line({ type: 'system', subtype: 'task_summary', detail: 'Pushing branch' })))
   assert.equal(s.status, 'Pushing branch')
 
-  assert.ok(applyShipLine(s, line({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'gh pr create' } }] } })))
   assert.ok(
-    !applyShipLine(s, line({ type: 'user', message: { content: [{ type: 'tool_result', content: 'https://github.com/o/r/pull/42\n', is_error: false }] } })),
+    applyShipLine(
+      s,
+      line({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'gh pr create' } }] } })
+    )
+  )
+  assert.ok(
+    !applyShipLine(
+      s,
+      line({ type: 'user', message: { content: [{ type: 'tool_result', content: 'https://github.com/o/r/pull/42\n', is_error: false }] } })
+    )
   )
   assert.equal(s.prUrl, 'https://github.com/o/r/pull/42')
-  assert.ok(applyShipLine(s, line({ type: 'user', message: { content: [{ type: 'tool_result', content: [{ type: 'text', text: 'boom' }], is_error: true }] } })))
+  assert.ok(
+    applyShipLine(
+      s,
+      line({ type: 'user', message: { content: [{ type: 'tool_result', content: [{ type: 'text', text: 'boom' }], is_error: true }] } })
+    )
+  )
   assert.ok(applyShipLine(s, line({ type: 'assistant', message: { content: [{ type: 'text', text: 'Opened the PR.' }] } })))
-  assert.ok(applyShipLine(s, line({ type: 'result', subtype: 'success', is_error: false, result: 'Merged by you. Done.', total_cost_usd: 1.5 })))
+  assert.ok(
+    applyShipLine(s, line({ type: 'result', subtype: 'success', is_error: false, result: 'Merged by you. Done.', total_cost_usd: 1.5 }))
+  )
 
   assert.deepEqual(
     s.entries.map((e) => e.kind),
-    ['start', 'tool', 'error', 'text', 'result'],
+    ['start', 'tool', 'error', 'text', 'result']
   )
   assert.equal(s.entries[2].detail, 'boom')
   assert.equal(s.outcome, 'success')
@@ -94,7 +109,13 @@ test('each command gets its claude arguments; a resume continues the session', (
   assert.match(RESOLVE_PROMPT, /Do NOT run `git add`/)
   assert.match(RESOLVE_PROMPT, /do not push/)
   assert.deepEqual(shipArgs('steward', 'x', { sessionId: 's-1' }), ['-p', RESUME_PROMPT, '--resume', 's-1', ...stream])
-  assert.deepEqual(shipArgs('ship', 'x', { sessionId: 's-1', message: '  Bitte auch die Doku  ' }), ['-p', 'Bitte auch die Doku', '--resume', 's-1', ...stream])
+  assert.deepEqual(shipArgs('ship', 'x', { sessionId: 's-1', message: '  Bitte auch die Doku  ' }), [
+    '-p',
+    'Bitte auch die Doku',
+    '--resume',
+    's-1',
+    ...stream
+  ])
 })
 
 test('session ids must look like ids (they end up in a terminal command)', () => {

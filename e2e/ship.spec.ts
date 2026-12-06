@@ -19,14 +19,14 @@ function fakeClaude(mode: 'ship' | 'hang'): { log: string } {
     { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'gh pr create --fill' } }] } },
     { type: 'user', message: { content: [{ type: 'tool_result', content: 'https://github.com/example/demo/pull/7', is_error: false }] } },
     { type: 'assistant', message: { content: [{ type: 'text', text: 'Pull request opened and reviewed.' }] } },
-    { type: 'result', subtype: 'success', is_error: false, result: 'PR #7 was merged.', total_cost_usd: 0.42 },
+    { type: 'result', subtype: 'success', is_error: false, result: 'PR #7 was merged.', total_cost_usd: 0.42 }
   ]
   const script = [
     '#!/usr/bin/env node',
     `require('fs').appendFileSync(${JSON.stringify(log)}, process.cwd() + ' ' + process.argv.slice(2).join(' ') + '\\n')`,
     mode === 'hang'
       ? `console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's-2' })); setInterval(() => {}, 1000)`
-      : `const lines = ${JSON.stringify(lines)}; let i = 0; const t = setInterval(() => { if (i < lines.length) console.log(JSON.stringify(lines[i++])); else { clearInterval(t); process.exit(0) } }, 120)`,
+      : `const lines = ${JSON.stringify(lines)}; let i = 0; const t = setInterval(() => { if (i < lines.length) console.log(JSON.stringify(lines[i++])); else { clearInterval(t); process.exit(0) } }, 120)`
   ].join('\n')
   const file = join(bin, 'claude')
   writeFileSync(file, script)
@@ -40,7 +40,13 @@ function fakeTerminal(userData: string): { log: string } {
   const bin = tempDir('term')
   const log = join(bin, 'terminal.txt')
   const file = join(bin, 'fake-terminal')
-  writeFileSync(file, ['#!/usr/bin/env node', `require('fs').appendFileSync(${JSON.stringify(log)}, process.cwd() + ' ' + process.argv.slice(2).join(' ') + '\\n')`].join('\n'))
+  writeFileSync(
+    file,
+    [
+      '#!/usr/bin/env node',
+      `require('fs').appendFileSync(${JSON.stringify(log)}, process.cwd() + ' ' + process.argv.slice(2).join(' ') + '\\n')`
+    ].join('\n')
+  )
   chmodSync(file, 0o755)
   writeFileSync(join(userData, 'settings.json'), JSON.stringify({ tools: { terminal: 'custom', terminalCommand: file } }))
   return { log }
@@ -138,7 +144,10 @@ test('ship: /steward from the split menu and "fix CI" from the palette use the s
   const panel = page.locator('.ship-modal')
 
   await page.locator('.titlebar .ship-more').click()
-  await page.locator('.ctx').getByRole('menuitem', { name: /\/steward: bestehenden PR betreuen/ }).click()
+  await page
+    .locator('.ctx')
+    .getByRole('menuitem', { name: /\/steward: bestehenden PR betreuen/ })
+    .click()
   await expect(panel.locator('h2')).toHaveText('🚀 Claude Code /steward')
   await expect(panel).toContainText('betreut den bestehenden Pull Request von „feat/ship“')
   await panel.getByRole('button', { name: '/steward starten' }).click()

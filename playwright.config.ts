@@ -10,5 +10,5 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]] : 'list',
   // screenshots of failed tests (see e2e/fixtures.ts)
-  outputDir: 'test-results',
+  outputDir: 'test-results'
 })

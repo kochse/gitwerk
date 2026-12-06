@@ -22,8 +22,8 @@ function sh(dir: string, author: string, ...args: string[]): string {
       GIT_AUTHOR_NAME: author,
       GIT_AUTHOR_EMAIL: `${author.toLowerCase()}@example.com`,
       GIT_COMMITTER_NAME: author,
-      GIT_COMMITTER_EMAIL: `${author.toLowerCase()}@example.com`,
-    },
+      GIT_COMMITTER_EMAIL: `${author.toLowerCase()}@example.com`
+    }
   })
 }
 
@@ -65,11 +65,23 @@ test('first look remembers the tips; later commits, branches and deletions show 
   const n = await whatsNew(store, repo)
   assert.ok(n)
   assert.equal(n.defaultBranch, 'main')
-  assert.deepEqual(n.onDefault.map((c) => c.subject), ['Ben auf main', 'Anna auf main'])
-  assert.deepEqual(n.others.map((o) => [o.branch, o.commits.map((c) => c.subject)]), [['feature', ['Ben im Feature']]])
+  assert.deepEqual(
+    n.onDefault.map((c) => c.subject),
+    ['Ben auf main', 'Anna auf main']
+  )
+  assert.deepEqual(
+    n.others.map((o) => [o.branch, o.commits.map((c) => c.subject)]),
+    [['feature', ['Ben im Feature']]]
+  )
   assert.deepEqual(n.added, ['feature'])
   assert.deepEqual(n.removed, ['old'])
-  assert.deepEqual(n.byAuthor.map((a) => [a.author, a.count]), [['Ben', 2], ['Anna', 1]])
+  assert.deepEqual(
+    n.byAuthor.map((a) => [a.author, a.count]),
+    [
+      ['Ben', 2],
+      ['Anna', 1]
+    ]
+  )
   assert.equal(n.hashes.length, 3)
 
   const t = await newsText(store, repo)

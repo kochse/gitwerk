@@ -18,7 +18,7 @@ Aborting`
 
 test('rejected push, divergent pull, identity, auth, network, lock', () => {
   const cases: [string, string][] = [
-    [' ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to \'origin\'', 'push-rejected'],
+    [" ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to 'origin'", 'push-rejected'],
     ['hint: Updates were rejected because the tip of your current branch is behind', 'push-rejected'],
     ['fatal: Not possible to fast-forward, aborting.', 'no-ff'],
     ['Author identity unknown\n\n*** Please tell me who you are.', 'identity'],
@@ -29,7 +29,7 @@ test('rejected push, divergent pull, identity, auth, network, lock', () => {
     ["error: The branch 'spike' is not fully merged.", 'not-merged'],
     ['fatal: You are not currently on a branch.', 'detached'],
     ["fatal: couldn't find remote ref feature/x", 'no-remote-ref'],
-    ['fatal: not a git repository (or any of the parent directories): .git', 'not-a-repo'],
+    ['fatal: not a git repository (or any of the parent directories): .git', 'not-a-repo']
   ]
   for (const [raw, code] of cases) assert.equal(explainError(raw).code, code, raw)
   assert.match(explainError("error: The branch 'spike' is not fully merged.").message, /„spike“/)

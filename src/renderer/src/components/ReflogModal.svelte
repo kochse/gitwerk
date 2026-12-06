@@ -39,7 +39,7 @@
     pull: tr('Pull'),
     'cherry-pick': tr('Cherry-Pick'),
     revert: tr('Revert'),
-    branch: tr('Branch'),
+    branch: tr('Branch')
   })
   function label(a: string): string {
     if (ACTION[a]) return ACTION[a]
@@ -60,7 +60,9 @@
   <div class="modal wide reflog" onmousedown={(e) => e.stopPropagation()}>
     <h2>{tr('Zeitmaschine')}</h2>
     <p class="dim hint">
-      {tr('Jeder Stand, auf dem HEAD in letzter Zeit war (Reflog). Auch Commits, die nach Reset, Rebase oder Amend in keinem Branch mehr stecken, lassen sich hier zurückholen.')}
+      {tr(
+        'Jeder Stand, auf dem HEAD in letzter Zeit war (Reflog). Auch Commits, die nach Reset, Rebase oder Amend in keinem Branch mehr stecken, lassen sich hier zurückholen.'
+      )}
     </p>
 
     {#if error}
@@ -85,7 +87,9 @@
 
       <div class="sec rl-sec">
         {tr('Verlauf von HEAD')}
-        <label class="rl-filter"><input type="checkbox" bind:checked={onlyLost} /> {tr('nur nicht erreichbare ({lostCount})', { lostCount })}</label>
+        <label class="rl-filter"
+          ><input type="checkbox" bind:checked={onlyLost} /> {tr('nur nicht erreichbare ({lostCount})', { lostCount })}</label
+        >
       </div>
       <div class="rl-list">
         {#each shown as e (e.selector)}
@@ -93,15 +97,23 @@
             <span class="rl-action">{label(e.action)}</span>
             <span class="mono dim">{e.hash.slice(0, 7)}</span>
             <span class="rl-msg" title="{e.action}: {e.message}{e.subject && e.subject !== e.message ? `\n${e.subject}` : ''}">
-              {#if e.lost}<span class="rl-lost" title={tr('Kein Branch und kein Tag enthält diesen Commit mehr')}>{tr('nicht erreichbar')}</span>{/if}
+              {#if e.lost}<span class="rl-lost" title={tr('Kein Branch und kein Tag enthält diesen Commit mehr')}
+                  >{tr('nicht erreichbar')}</span
+                >{/if}
               {e.message || e.subject}
             </span>
             <span class="dim" title={date(e.date)}>{relTime(e.date)}</span>
             <span class="rl-acts">
               {#if !e.lost}<button class="iconbtn" title={tr('Im Verlauf zeigen')} onclick={() => onShow(e.hash)}>⌖</button>{/if}
-              <button class="iconbtn" title={tr('Neuen Branch auf diesem Stand erstellen')} onclick={() => onBranch(e)}>{tr('⑂ Branch')}</button>
-              <button class="iconbtn" title={tr('Diesen Stand auschecken (detached HEAD)')} onclick={() => onCheckout(e)}>{tr('Auschecken')}</button>
-              <button class="iconbtn" title={tr('Aktuellen Branch auf diesen Stand zurücksetzen')} onclick={() => onReset(e)}>{tr('Zurücksetzen')}</button>
+              <button class="iconbtn" title={tr('Neuen Branch auf diesem Stand erstellen')} onclick={() => onBranch(e)}
+                >{tr('⑂ Branch')}</button
+              >
+              <button class="iconbtn" title={tr('Diesen Stand auschecken (detached HEAD)')} onclick={() => onCheckout(e)}
+                >{tr('Auschecken')}</button
+              >
+              <button class="iconbtn" title={tr('Aktuellen Branch auf diesen Stand zurücksetzen')} onclick={() => onReset(e)}
+                >{tr('Zurücksetzen')}</button
+              >
             </span>
           </div>
         {:else}

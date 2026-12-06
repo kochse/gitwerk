@@ -13,14 +13,14 @@ const EDITORS: Record<Exclude<EditorChoice, 'system' | 'custom'>, { cli: string;
   zed: { cli: 'zed', app: 'Zed' },
   sublime: { cli: 'subl', app: 'Sublime Text' },
   webstorm: { cli: 'webstorm', app: 'WebStorm' },
-  idea: { cli: 'idea', app: 'IntelliJ IDEA' },
+  idea: { cli: 'idea', app: 'IntelliJ IDEA' }
 }
 
 const MAC_TERMINALS: Partial<Record<TerminalChoice, string>> = {
   terminal: 'Terminal',
   iterm: 'iTerm',
   warp: 'Warp',
-  ghostty: 'Ghostty',
+  ghostty: 'Ghostty'
 }
 
 export const DEFAULT_TOOLS: ToolSettings = { editor: 'vscode', editorCommand: '', terminal: 'auto', terminalCommand: '' }
@@ -33,7 +33,7 @@ export function cleanTools(t: Partial<ToolSettings> | undefined): ToolSettings {
     editor,
     editorCommand: String(t?.editorCommand ?? '').trim(),
     terminal,
-    terminalCommand: String(t?.terminalCommand ?? '').trim(),
+    terminalCommand: String(t?.terminalCommand ?? '').trim()
   }
 }
 
@@ -79,7 +79,13 @@ export async function openInEditor(t: ToolSettings, target: string, root: string
     await launch(e.cli, target === root ? [root] : [root, target], root)
   } catch {
     if (process.platform === 'darwin') return launch('open', ['-a', e.app, target])
-    throw new Error(tr('„{cli}“ wurde nicht gefunden. Ist {app} installiert und der Befehl „{cli2}“ eingerichtet?', { cli: e.cli, app: e.app, cli2: e.cli }))
+    throw new Error(
+      tr('„{cli}“ wurde nicht gefunden. Ist {app} installiert und der Befehl „{cli2}“ eingerichtet?', {
+        cli: e.cli,
+        app: e.app,
+        cli2: e.cli
+      })
+    )
   }
 }
 
@@ -123,7 +129,9 @@ export async function openTerminal(t: ToolSettings, dir: string, command?: strin
     if (t.terminal === 'cmd') return launch('cmd.exe', ['/c', 'start', '""', '/D', dir, ...cmdExe], dir)
     if (t.terminal === 'powershell') return launch('cmd.exe', ['/c', 'start', '""', '/D', dir, ...ps], dir)
     // Windows Terminal, else PowerShell
-    return launch('wt.exe', ['-d', dir, ...(run ? ['cmd.exe', '/k', line] : [])], dir).catch(() => launch('cmd.exe', ['/c', 'start', '""', '/D', dir, ...ps], dir))
+    return launch('wt.exe', ['-d', dir, ...(run ? ['cmd.exe', '/k', line] : [])], dir).catch(() =>
+      launch('cmd.exe', ['/c', 'start', '""', '/D', dir, ...ps], dir)
+    )
   }
   // Linux: the usual terminal emulators, the first that starts wins
   const r = run ?? []
@@ -134,7 +142,7 @@ export async function openTerminal(t: ToolSettings, dir: string, command?: strin
     ['xfce4-terminal', [`--working-directory=${dir}`, ...(run ? ['-x', ...r] : [])]],
     ['kitty', ['--directory', dir, ...r]],
     ['alacritty', ['--working-directory', dir, ...(run ? ['-e', ...r] : [])]],
-    ['xterm', run ? ['-e', ...r] : []],
+    ['xterm', run ? ['-e', ...r] : []]
   ]
   for (const [cmd, args] of tries) {
     try {

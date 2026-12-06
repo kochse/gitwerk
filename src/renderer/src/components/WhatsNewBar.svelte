@@ -15,22 +15,40 @@
 
   let open = $state(false)
 
-  const commitsOn = (n: number, branch: string) => (n === 1 ? tr('1 neuer Commit auf {branch}', { branch }) : tr('{n} neue Commits auf {branch}', { n, branch }))
+  const commitsOn = (n: number, branch: string) =>
+    n === 1 ? tr('1 neuer Commit auf {branch}', { branch }) : tr('{n} neue Commits auf {branch}', { n, branch })
   const otherCount = $derived(news.others.reduce((n, o) => n + o.commits.length, 0))
   const parts = $derived(
     [
       news.onDefault.length ? commitsOn(news.onDefault.length, news.defaultBranch ?? '') : '',
-      news.others.length === 1 ? commitsOn(otherCount, news.others[0].branch) : otherCount ? tr('{n} Commits in {b} anderen Branches', { n: otherCount, b: news.others.length }) : '',
-      news.added.length === 1 ? tr('neuer Branch {name}', { name: news.added[0] }) : news.added.length ? tr('{n} neue Branches', { n: news.added.length }) : '',
-      news.removed.length === 1 ? tr('Branch {name} gelöscht', { name: news.removed[0] }) : news.removed.length ? tr('{n} gelöschte Branches', { n: news.removed.length }) : '',
-    ].filter(Boolean),
+      news.others.length === 1
+        ? commitsOn(otherCount, news.others[0].branch)
+        : otherCount
+          ? tr('{n} Commits in {b} anderen Branches', { n: otherCount, b: news.others.length })
+          : '',
+      news.added.length === 1
+        ? tr('neuer Branch {name}', { name: news.added[0] })
+        : news.added.length
+          ? tr('{n} neue Branches', { n: news.added.length })
+          : '',
+      news.removed.length === 1
+        ? tr('Branch {name} gelöscht', { name: news.removed[0] })
+        : news.removed.length
+          ? tr('{n} gelöschte Branches', { n: news.removed.length })
+          : ''
+    ].filter(Boolean)
   )
   const SHOW = 8
 </script>
 
 {#snippet commitList(list: NewCommit[])}
   {#each list.slice(0, SHOW) as c (c.hash)}
-    <button class="wn-commit" disabled={!known.has(c.hash)} title={known.has(c.hash) ? tr('Im Verlauf zeigen') : tr('Nicht im angezeigten Verlauf')} onclick={() => onShow(c.hash)}>
+    <button
+      class="wn-commit"
+      disabled={!known.has(c.hash)}
+      title={known.has(c.hash) ? tr('Im Verlauf zeigen') : tr('Nicht im angezeigten Verlauf')}
+      onclick={() => onShow(c.hash)}
+    >
       <span class="mono dim">{c.hash.slice(0, 7)}</span>
       <span class="wn-subj">{c.subject}</span>
       <span class="dim">{c.author} · {relTime(c.date)}</span>
@@ -41,7 +59,12 @@
 
 <div class="whatsnew" role="region" aria-label={tr('Neu seit deinem letzten Blick')}>
   <div class="wn-head">
-    <button class="wn-toggle" onclick={() => (open = !open)} aria-expanded={open} title={open ? tr('Details ausblenden') : tr('Details zeigen')}>
+    <button
+      class="wn-toggle"
+      onclick={() => (open = !open)}
+      aria-expanded={open}
+      title={open ? tr('Details ausblenden') : tr('Details zeigen')}
+    >
       <span class="wn-dot"></span>
       <b>{tr('Neu seit deinem letzten Blick')}</b>
       <span class="dim">({relTime(news.since)})</span>
@@ -50,7 +73,12 @@
     </button>
     <span class="wn-authors">
       {#each news.byAuthor.slice(0, 5) as a (a.email || a.author)}
-        <span class="avatar" style:background="var(--lane{personColor(a.email || a.author)})" title={tr('{author}: {n} Commits ({branches})', { author: a.author, n: a.count, branches: a.branches.join(', ') })}>{initials(a.author)}</span>
+        <span
+          class="avatar"
+          style:background="var(--lane{personColor(a.email || a.author)})"
+          title={tr('{author}: {n} Commits ({branches})', { author: a.author, n: a.count, branches: a.branches.join(', ') })}
+          >{initials(a.author)}</span
+        >
       {/each}
     </span>
     {#if news.hashes.length}
@@ -97,21 +125,118 @@
 </div>
 
 <style>
-  .whatsnew { border-bottom: 1px solid var(--line); background: var(--acc-bg); font-size: 12px; flex: none; max-height: 45%; display: flex; flex-direction: column }
-  .wn-head { display: flex; align-items: center; gap: 8px; padding: 5px 10px; min-width: 0 }
-  .wn-toggle { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; background: none; border: 0; color: var(--text); padding: 0; text-align: left; cursor: pointer }
-  .wn-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--acc-soft-fg) }
-  .wn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--acc); flex: none }
-  .wn-authors { display: flex; gap: 2px; flex: none }
-  .avatar { width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: 9px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; flex: none }
-  .wn-body { overflow: auto; padding: 0 10px 8px 23px; display: flex; flex-direction: column; gap: 8px }
-  .wn-title { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 2px }
-  .wn-author, .wn-branch { display: flex; align-items: center; gap: 6px; padding: 1px 0 }
-  .wn-commit { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; gap: 8px; width: 100%; background: none; border: 0; color: var(--text); padding: 2px 4px; border-radius: 4px; text-align: left; font-size: 12px }
-  .wn-commit:not(:disabled):hover { background: var(--hover) }
-  .wn-commit:disabled { opacity: .7 }
-  .wn-subj { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  .wn-more { padding-left: 4px }
-  .wn-plus { color: var(--green) }
-  .wn-minus { color: var(--red) }
+  .whatsnew {
+    border-bottom: 1px solid var(--line);
+    background: var(--acc-bg);
+    font-size: 12px;
+    flex: none;
+    max-height: 45%;
+    display: flex;
+    flex-direction: column;
+  }
+  .wn-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px;
+    min-width: 0;
+  }
+  .wn-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+    background: none;
+    border: 0;
+    color: var(--text);
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+  }
+  .wn-sum {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    color: var(--acc-soft-fg);
+  }
+  .wn-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--acc);
+    flex: none;
+  }
+  .wn-authors {
+    display: flex;
+    gap: 2px;
+    flex: none;
+  }
+  .avatar {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    color: #fff;
+    font-size: 9px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+  .wn-body {
+    overflow: auto;
+    padding: 0 10px 8px 23px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .wn-title {
+    color: var(--dim);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 2px;
+  }
+  .wn-author,
+  .wn-branch {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 1px 0;
+  }
+  .wn-commit {
+    display: grid;
+    grid-template-columns: 60px minmax(0, 1fr) auto;
+    gap: 8px;
+    width: 100%;
+    background: none;
+    border: 0;
+    color: var(--text);
+    padding: 2px 4px;
+    border-radius: 4px;
+    text-align: left;
+    font-size: 12px;
+  }
+  .wn-commit:not(:disabled):hover {
+    background: var(--hover);
+  }
+  .wn-commit:disabled {
+    opacity: 0.7;
+  }
+  .wn-subj {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .wn-more {
+    padding-left: 4px;
+  }
+  .wn-plus {
+    color: var(--green);
+  }
+  .wn-minus {
+    color: var(--red);
+  }
 </style>
