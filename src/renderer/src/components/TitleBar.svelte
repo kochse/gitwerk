@@ -117,13 +117,17 @@
     {@render tabs()}
     {#if gh?.current}
       {@const pr = gh.current}
-      <button class="chip gh-chip" onclick={() => onOpenUrl(pr.url)} title={tr('{title}\nAuf GitHub öffnen', { title: pr.title })}>⇄ #{pr.number}</button>
+      <button class="chip gh-chip" onclick={() => onOpenUrl(pr.url)} title={tr('{title}\nAuf GitHub öffnen', { title: pr.title })}
+        >⇄ #{pr.number}</button
+      >
     {/if}
     {#if gh?.error}<span class="gh-err" title={gh.error}>{tr('GitHub ⚠')}</span>{/if}
   </div>
   <div class="tb-tools" bind:this={toolsEl}>
     <button class="cmdbar" onclick={onPalette} title={tr('Befehlspalette ({p0}K)', { p0: mod })}>
-      <span class="cmd-ico">⌕</span><span class="cmd-text">{tr('Suchen, Branch wechseln oder Befehl ausführen…')}</span><kbd>{isMac ? '⌘K' : tr('Strg+K')}</kbd>
+      <span class="cmd-ico">⌕</span><span class="cmd-text">{tr('Suchen, Branch wechseln oder Befehl ausführen…')}</span><kbd
+        >{isMac ? '⌘K' : tr('Strg+K')}</kbd
+      >
     </button>
     <div class="spacer"></div>
     {#if busy}<span class="spin" title={busy}></span>{/if}
@@ -137,6 +141,14 @@
     >
     <button class="btn" disabled={!!busy} onclick={onNewBranch}>{tr('⑂ Branch')}</button>
     <button class="btn" disabled={!!busy || changeCount === 0} onclick={onStash}>{tr('⊟ Stash')}</button>
+    <button
+      class="btn checks-btn {checks ? (checks.running ? 'running' : checks.outcome) : ''}"
+      onclick={onChecks}
+      title={checks ? checksSummary(checks) : tr('Lokale Checks: Tests und Builds auf diesem Rechner statt in GitHub Actions')}
+    >
+      {#if checks?.running}<span class="ship-dot"></span>{/if}{checks && !checks.running ? (checks.outcome === 'success' ? '✓' : '✕') : '✓'}
+      {tr('Checks')}
+    </button>
     <span class="ship-split">
       <button
         class="btn ship-btn"
@@ -162,7 +174,9 @@
         {tr('⇅ Synchronisieren')}
         {#if status?.ahead}<span class="pill" title={tr('Noch nicht gepusht')}>↑{status.ahead}</span>{/if}
         {#if status?.behind}<span class="pill" title={tr('Auf dem Remote neu')}>↓{status.behind}</span>{/if}
-        {#if hasRemote && status?.branch && !status.tracking && !status.detached}<span class="pill" title={tr('Noch nicht auf dem Remote')}>{tr('neu')}</span>{/if}
+        {#if hasRemote && status?.branch && !status.tracking && !status.detached}<span class="pill" title={tr('Noch nicht auf dem Remote')}
+            >{tr('neu')}</span
+          >{/if}
       </button>
       <button
         class="btn sync-more"
