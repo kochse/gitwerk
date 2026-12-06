@@ -719,7 +719,17 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
 :root[data-theme="light"] { --chrome: #eef0f4; --panel: #f7f8fa; --card: #ffffff; --card-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .07) }
 
 /* title bar */
-.titlebar { height: 52px; background: var(--chrome); gap: 6px; overflow: hidden }
+.titlebar { height: 52px; background: var(--chrome); gap: 8px; overflow: hidden }
+.titlebar.stacked { height: auto; flex-direction: column; align-items: stretch; gap: 0; padding: 0 }
+.tb-tabs { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 0%; -webkit-app-region: drag }
+.tb-tabs > * { -webkit-app-region: no-drag }
+.tb-tools { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; -webkit-app-region: drag }
+.tb-tools > * { -webkit-app-region: no-drag }
+.titlebar.stacked .tb-tabs { flex: none; width: 100%; height: 44px; padding: 0 12px }
+.titlebar.mac.stacked .tb-tabs { padding-left: 84px }
+.titlebar.stacked .tb-tools { flex: none; width: 100%; height: 44px; padding: 0 12px; border-top: 1px solid var(--line) }
+.titlebar.stacked .tb-tools .cmdbar { flex: 1 1 280px; max-width: 440px }
+.titlebar.stacked .tb-tools .spacer { flex: 1 1 0% }
 .titlebar .btn { height: 32px; border-radius: var(--radius); background: var(--card); box-shadow: var(--card-shadow); padding: 0 11px; font-weight: 500; flex: none; white-space: nowrap }
 .titlebar .btn.icon-only { width: 32px; padding: 0; justify-content: center; font-size: 15px }
 .titlebar .btn.ghost { background: none; border-color: transparent; box-shadow: none }
@@ -728,13 +738,13 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
 .rtabs-wrap { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1 1 0%; -webkit-app-region: drag }
 .rtabs-wrap > * { -webkit-app-region: no-drag }
 .rtabs { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto; max-width: 100%; overflow-x: auto; scrollbar-width: none; padding: 8px 8px 8px 0; margin: -8px 0 }
-.rtab { padding: 6px 6px 6px 10px; font-weight: 500; flex: 0 1 auto; min-width: 72px; max-width: 155px }
-.crumb { padding: 0; gap: 0; background: var(--card) !important; border: 1px solid var(--line) !important; border-radius: var(--radius); box-shadow: var(--card-shadow); height: 32px; flex: 0 0 auto; min-width: 0; max-width: 310px; margin-right: 4px; position: relative }
+.rtab { padding: 6px 6px 6px 10px; font-weight: 500; flex: 0 0 auto; max-width: 240px }
+.crumb { padding: 0; gap: 0; background: var(--card) !important; border: 1px solid var(--line) !important; border-radius: var(--radius); box-shadow: var(--card-shadow); height: 32px; flex: 0 0 auto; min-width: 0; max-width: 360px; margin-right: 4px; position: relative }
 .crumb-part { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 9px; background: none; border: 0; font-weight: 600; color: var(--text-strong); min-width: 0; white-space: nowrap; overflow: hidden }
 .crumb-part:hover { background: var(--hover) }
-.crumb-part:first-child { border-radius: var(--radius) 0 0 var(--radius); max-width: 190px }
+.crumb-part:first-child { border-radius: var(--radius) 0 0 var(--radius); max-width: 230px }
 .crumb-part + .crumb-part { border-left: 1px solid var(--line) }
-.crumb-branch { color: var(--acc); border-radius: 0 var(--radius) var(--radius) 0; max-width: 130px }
+.crumb-branch { color: var(--acc); border-radius: 0 var(--radius) var(--radius) 0; max-width: 150px }
 .crumb-br-text { overflow: hidden; text-overflow: ellipsis }
 .crumb-branch.detached { color: var(--yellow) }
 .crumb .chev { color: var(--dim); font-size: 9px; font-weight: 400; flex: none }
@@ -742,7 +752,7 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
 .rtab.on.crumb .rtab-x { opacity: 0 }
 .rtab.on.crumb:hover .rtab-x { opacity: 1 }
 .repo-ic { width: 18px; height: 18px; border-radius: 5px; color: #fff; display: grid; place-items: center; font-size: 11px; font-weight: 700; flex: none }
-.cmdbar { display: flex; align-items: center; gap: 6px; flex: 0 1 260px; width: auto; min-width: 68px; height: 32px; padding: 0 6px 0 10px; border-radius: var(--radius); background: var(--panel2); border: 1px solid var(--line); color: var(--dim); text-align: left; overflow: hidden }
+.cmdbar { display: flex; align-items: center; gap: 6px; flex: 0 1 260px; width: min(260px, 24vw); min-width: 120px; height: 32px; padding: 0 6px 0 10px; border-radius: var(--radius); background: var(--panel2); border: 1px solid var(--line); color: var(--dim); text-align: left; overflow: hidden }
 :root[data-theme="light"] .cmdbar { background: #f7f8fa }
 .cmdbar:hover { border-color: var(--line-strong); color: var(--text) }
 .cmd-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
@@ -763,7 +773,7 @@ kbd { font: 11px 'SF Mono', Menlo, Consolas, monospace; padding: 1px 6px; border
 .sync.due .pill { background: color-mix(in srgb, var(--on-acc) 22%, transparent); color: var(--on-acc) }
 .me { width: 28px; height: 28px; border-radius: 50%; border: 0; color: #fff; font-size: 11px; font-weight: 700; flex: none; margin-left: 2px; text-shadow: 0 1px 1px rgba(0, 0, 0, .2) }
 .me:hover { box-shadow: 0 0 0 3px var(--hover2) }
-@media (max-width: 1280px) { .cmd-text { display: none } .cmdbar { flex: none; width: auto; min-width: 0; padding: 0 7px } }
+@media (max-width: 960px) { .cmd-text { display: none } .cmdbar { flex: none; width: auto; min-width: 0; padding: 0 7px } }
 
 /* sidebar */
 .side { background: var(--chrome); padding: 0; display: flex; flex-direction: column; overflow: hidden }
